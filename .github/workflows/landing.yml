@@ -1,0 +1,107 @@
+name: Landing page + backend sync
+
+# Builds the RetailPulse landing page into backend/public/, then commits the whole
+# backend folder (server + fresh landing-page build) onto the `backend` branch as a
+# normal fast-forward commit. The Plesk/IIS host at orderbooking.vengurlatech.com
+# runs `git pull origin backend` to deploy, so history is preserved (no orphan
+# force-push — a plain pull would otherwise fail with "unrelated histories").
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'landingPage/**'
+      - 'backend/**'
+      - '.github/workflows/landing.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BACKEND_DIR: backend
+  BACKEND_BRANCH: backend
+
+jobs:
+  sync-backend:
+    name: Build landing page + sync backend branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # Full history so we can fast-forward the long-lived `backend` branch.
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: landingPage/package-lock.json
+
+      - name: Install landing page dependencies
+        working-directory: landingPage
+        # npm ci once a package-lock.json is committed; falls back to install
+        # so the first run works before the lockfile exists.
+        run: npm ci || npm install
+
+      - name: Build landing page (outputs to backend/public/)
+        working-directory: landingPage
+        run: npm run build
+        env:
+          # The landing page is served from the backend's own domain, so API
+          # calls go to the same origin — no prefix needed.
+          VITE_API_URL: ''
+
+      # NOTE: node_modules is intentionally NOT installed or committed here. The
+      # server runs `npm ci` after pulling. If you'd rather ship node_modules in
+      # the branch (so the host doesn't need npm), uncomment the step below and
+      # remove `backend/node_modules` from the .gitignore used for the branch.
+      # - name: Install backend production dependencies
+      #   working-directory: backend
+      #   run: npm ci --omit=dev || npm install --omit=dev
+
+      - name: Commit backend folder to backend branch (normal history)
+        env:
+          BRANCH: ${{ env.BACKEND_BRANCH }}
+          DIR: ${{ env.BACKEND_DIR }}
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Snapshot the freshly-built backend folder outside the work tree.
+          # Exclude node_modules (server reinstalls), .env (secrets stay on host),
+          # and runtime upload content.
+          tmp="$(mktemp -d)"
+          rsync -a --delete \
+            --exclude '.git' \
+            --exclude 'node_modules' \
+            --exclude '.env' \
+            --exclude '.env.*' \
+            --exclude 'uploads/*' \
+            "$DIR"/ "$tmp"/
+
+          # Check out (or create) the long-lived backend branch.
+          git fetch origin "$BRANCH" || true
+          if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
+            git checkout -B "$BRANCH" "origin/$BRANCH"
+          else
+            git checkout --orphan "$BRANCH"
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          # Replace working tree with the snapshot (backend folder becomes repo root).
+          find . -maxdepth 1 -mindepth 1 -not -name '.git' -exec rm -rf {} +
+          rsync -a "$tmp"/ ./
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+            exit 0
+          fi
+          git commit -m "sync: backend + landing page from ${{ github.ref_name }} @ ${{ github.sha }}"
+          git push origin "$BRANCH"
