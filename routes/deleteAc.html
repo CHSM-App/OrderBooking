@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Delete Account – Retail Pulse</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:wght@300;400;500;600&family=Nunito:wght@800;900&display=swap" rel="stylesheet"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --ink: #0f1117;
+      --ink-soft: #3b3f4d;
+      --ink-muted: #7a7f90;
+      --danger: #dc2626;
+      --danger-light: #fef2f2;
+      --danger-border: #fecaca;
+      --accent: #1a56db;
+      --accent-light: #e8effe;
+      --border: #e2e5ed;
+      --bg: #f7f8fc;
+      --white: #ffffff;
+      --radius: 14px;
+      --success: #16a34a;
+      --success-light: #f0fdf4;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: 'DM Sans', sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.7;
+      font-size: 16px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── HEADER ── */
+    header {
+      background: var(--white);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+    }
+
+    .header-inner {
+      max-width: 560px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      height: 64px;
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+    }
+
+    .logo-icon {
+      width: 40px;
+      height: 40px;
+      background: #e8701a;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      flex-shrink: 0;
+      padding: 5px 4px;
+    }
+
+    .logo-icon span {
+      font-family: 'Nunito', sans-serif;
+      font-weight: 900;
+      font-size: 8px;
+      color: #fff;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      display: block;
+      line-height: 1.2;
+      text-align: center;
+    }
+
+    .logo-text {
+      font-family: 'Nunito', sans-serif;
+      font-weight: 900;
+      font-size: 18px;
+      color: var(--ink);
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+    }
+
+    .logo-text em { color: #e8701a; font-style: normal; }
+
+    /* ── MAIN ── */
+    main {
+      flex: 1;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 48px 24px 64px;
+    }
+
+    .card {
+      background: var(--white);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      width: 100%;
+      max-width: 520px;
+      overflow: hidden;
+      animation: fadeUp 0.45s ease forwards;
+      opacity: 0;
+      transform: translateY(20px);
+    }
+
+    @keyframes fadeUp {
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Warning banner at top of card */
+    .card-warning {
+      background: var(--danger-light);
+      border-bottom: 1px solid var(--danger-border);
+      padding: 18px 32px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .warning-icon {
+      width: 36px;
+      height: 36px;
+      background: var(--danger);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .warning-icon svg { color: white; }
+
+    .warning-text {
+      font-size: 13.5px;
+      color: var(--danger);
+      font-weight: 500;
+    }
+
+    .card-body {
+      padding: 36px 32px 32px;
+    }
+
+    .card-title {
+      font-family: 'DM Serif Display', serif;
+      font-size: 26px;
+      color: var(--ink);
+      margin-bottom: 8px;
+      letter-spacing: -0.3px;
+    }
+
+    .card-subtitle {
+      font-size: 14.5px;
+      color: var(--ink-muted);
+      margin-bottom: 28px;
+      line-height: 1.6;
+    }
+
+    /* What gets deleted */
+    .deletion-list {
+      background: var(--danger-light);
+      border: 1px solid var(--danger-border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      margin-bottom: 28px;
+    }
+
+    .deletion-list-title {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--danger);
+      margin-bottom: 10px;
+    }
+
+    .deletion-list ul {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+
+    .deletion-list ul li {
+      font-size: 13.5px;
+      color: var(--ink-soft);
+      padding: 4px 0;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .deletion-list ul li::before {
+      content: '';
+      width: 5px;
+      height: 5px;
+      background: var(--danger);
+      border-radius: 50%;
+      margin-top: 8px;
+      flex-shrink: 0;
+    }
+
+    /* Form fields */
+    .field {
+      margin-bottom: 18px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-soft);
+      margin-bottom: 7px;
+      letter-spacing: 0.2px;
+    }
+
+    label span {
+      color: var(--danger);
+      margin-left: 2px;
+    }
+
+    input[type="text"],
+    input[type="email"],
+    input[type="tel"],
+    select,
+    textarea {
+      width: 100%;
+      font-family: 'DM Sans', sans-serif;
+      font-size: 15px;
+      color: var(--ink);
+      background: var(--bg);
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 14px;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+      appearance: none;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-light);
+      background: var(--white);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 90px;
+    }
+
+    select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' viewBox='0 0 24 24' stroke='%237a7f90' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 14px center;
+      padding-right: 36px;
+      cursor: pointer;
+    }
+
+    /* Confirm checkbox */
+    .confirm-box {
+      background: #fffbeb;
+      border: 1.5px solid #fcd34d;
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 22px;
+      cursor: pointer;
+    }
+
+    .confirm-box input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      margin-top: 1px;
+      flex-shrink: 0;
+      accent-color: var(--danger);
+      cursor: pointer;
+    }
+
+    .confirm-box-label {
+      font-size: 13.5px;
+      color: var(--ink-soft);
+      line-height: 1.55;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .confirm-box-label strong { color: var(--ink); }
+
+    /* Submit button */
+    .btn-delete {
+      width: 100%;
+      font-family: 'DM Sans', sans-serif;
+      font-size: 15px;
+      font-weight: 600;
+      color: white;
+      background: var(--danger);
+      border: none;
+      border-radius: 10px;
+      padding: 13px 20px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background 0.2s, transform 0.1s, opacity 0.2s;
+    }
+
+    .btn-delete:hover:not(:disabled) { background: #b91c1c; }
+    .btn-delete:active:not(:disabled) { transform: scale(0.99); }
+    .btn-delete:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-delete svg { flex-shrink: 0; }
+
+    /* Info note */
+    .info-note {
+      margin-top: 16px;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      line-height: 1.55;
+    }
+
+    .info-note svg { flex-shrink: 0; margin-top: 1px; }
+
+    /* ── SUCCESS STATE ── */
+    .success-state {
+      display: none;
+      padding: 48px 32px;
+      text-align: center;
+    }
+
+    .success-icon {
+      width: 64px;
+      height: 64px;
+      background: var(--success-light);
+      border: 2px solid #bbf7d0;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 20px;
+    }
+
+    .success-icon svg { color: var(--success); }
+
+    .success-title {
+      font-family: 'DM Serif Display', serif;
+      font-size: 24px;
+      color: var(--ink);
+      margin-bottom: 10px;
+    }
+
+    .success-desc {
+      font-size: 14.5px;
+      color: var(--ink-muted);
+      max-width: 340px;
+      margin: 0 auto;
+      line-height: 1.6;
+    }
+
+    .success-ref {
+      margin-top: 20px;
+      display: inline-block;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-size: 13px;
+      color: var(--ink-soft);
+    }
+
+    .success-ref strong { color: var(--ink); }
+
+    /* ── FOOTER ── */
+    footer {
+      border-top: 1px solid var(--border);
+      background: var(--white);
+      padding: 20px 24px;
+      text-align: center;
+    }
+
+    .footer-inner {
+      max-width: 560px;
+      margin: 0 auto;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .footer-inner a { color: var(--accent); text-decoration: none; }
+    .footer-inner a:hover { text-decoration: underline; }
+
+    /* ── RESPONSIVE ── */
+    @media (max-width: 560px) {
+      main { padding: 24px 16px 48px; }
+      .card-body { padding: 28px 20px 24px; }
+      .card-warning { padding: 14px 20px; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="header-inner">
+    <a class="logo" href="#">
+      <div class="logo-icon">
+        <span>RETAIL</span>
+        <span>PULSE</span>
+      </div>
+      <span class="logo-text">Retail<em>Pulse</em></span>
+    </a>
+  </div>
+</header>
+
+<main>
+  <div class="card" id="mainCard">
+
+    <!-- Warning Banner -->
+    <div class="card-warning">
+      <div class="warning-icon">
+        <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+        </svg>
+      </div>
+      <div class="warning-text">This action is permanent and cannot be undone.</div>
+    </div>
+
+    <!-- Form Body -->
+    <div class="card-body" id="formBody">
+      <div class="card-title">Delete Your Account</div>
+      <div class="card-subtitle">Submit this form to request the permanent deletion of your Retail Pulse account and all associated data.</div>
+
+      <!-- What gets deleted -->
+      <div class="deletion-list">
+        <div class="deletion-list-title">What will be deleted</div>
+        <ul>
+          <li>Your profile — name, phone number, and address</li>
+          <li>All attendance records and daily check-in / check-out history</li>
+          <li>All shop visit records, punch-in locations, and selfie photographs</li>
+          <li>All orders placed through your account</li>
+          <li>Your identity document (Aadhaar / PAN) if uploaded</li>
+        </ul>
+      </div>
+
+      <!-- Form -->
+      <div id="deleteForm">
+
+        <div class="field">
+          <label for="fullName">Full Name <span>*</span></label>
+          <input type="text" id="fullName" placeholder="Enter your registered name" autocomplete="name" />
+        </div>
+
+        <div class="field">
+          <label for="phone">Registered Mobile Number <span>*</span></label>
+          <input type="tel" id="phone" placeholder="+91 98765 43210" autocomplete="tel" />
+        </div>
+
+        <div class="field">
+          <label for="email">Email Address</label>
+          <input type="email" id="email" placeholder="you@example.com (optional)" autocomplete="email" />
+        </div>
+
+        <div class="field">
+          <label for="role">Your Role <span>*</span></label>
+          <select id="role">
+            <option value="" disabled selected>Select your role</option>
+            <option value="employee">Employee (Field Sales)</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="reason">Reason for Deletion</label>
+          <textarea id="reason" placeholder="Optional — let us know why you're leaving..."></textarea>
+        </div>
+
+        <!-- Confirmation checkbox -->
+        <label class="confirm-box" for="confirmCheck">
+          <input type="checkbox" id="confirmCheck" onchange="toggleBtn()" />
+          <span class="confirm-box-label">
+            I understand that <strong>all my data will be permanently deleted</strong> and this action cannot be reversed. I confirm this is my own account.
+          </span>
+        </label>
+
+        <!-- Submit button -->
+        <button class="btn-delete" id="submitBtn" disabled onclick="handleSubmit()">
+          <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
+          </svg>
+          Submit Deletion Request
+        </button>
+
+        <div class="info-note">
+          <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+          </svg>
+          Your request will be processed within <strong>30 days</strong>. Our team may contact you on your registered number to verify identity before deletion.
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Success State -->
+    <div class="success-state" id="successState">
+      <div class="success-icon">
+        <svg width="28" height="28" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+        </svg>
+      </div>
+      <div class="success-title">Request Submitted</div>
+      <div class="success-desc">
+        We've received your account deletion request. Our team will review it and complete the process within 30 days. You may be contacted for identity verification.
+      </div>
+      <div class="success-ref">Reference: <strong id="refNumber"></strong></div>
+    </div>
+
+  </div>
+</main>
+
+<footer>
+  <div class="footer-inner">
+    Questions? Email us at <a href="mailto:support@vengurlatech.com">support@vengurlatech.com</a> &nbsp;·&nbsp;
+    <a href="#">Privacy Policy</a>
+    <br style="margin-bottom:6px"/>
+    © 2025 Vengurla Tech Pvt. Ltd.
+  </div>
+</footer>
+
+<script>
+  function toggleBtn() {
+    const checked = document.getElementById('confirmCheck').checked;
+    document.getElementById('submitBtn').disabled = !checked;
+  }
+
+  function generateRef() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let ref = 'DEL-';
+    for (let i = 0; i < 8; i++) ref += chars[Math.floor(Math.random() * chars.length)];
+    return ref;
+  }
+
+  function handleSubmit() {
+    const name = document.getElementById('fullName').value.trim();
+    const phone = document.getElementById('phone').value.trim();
+    const role = document.getElementById('role').value;
+
+    if (!name) { highlight('fullName'); return; }
+    if (!phone) { highlight('phone'); return; }
+    if (!role) { highlight('role'); return; }
+
+    // Show success
+    document.getElementById('formBody').style.display = 'none';
+    const success = document.getElementById('successState');
+    success.style.display = 'block';
+    document.getElementById('refNumber').textContent = generateRef();
+
+    // Remove warning banner
+    document.querySelector('.card-warning').style.display = 'none';
+  }
+
+  function highlight(id) {
+    const el = document.getElementById(id);
+    el.style.borderColor = 'var(--danger)';
+    el.style.boxShadow = '0 0 0 3px var(--danger-light)';
+    el.focus();
+    setTimeout(() => {
+      el.style.borderColor = '';
+      el.style.boxShadow = '';
+    }, 2000);
+  }
+</script>
+
+</body>
+</html>

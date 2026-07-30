@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Vengurla Tech — Admin Login</title>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #f5f7fb;
+  --panel: #ffffff;
+  --border: #dde3ed;
+  --accent: #00a88d;
+  --accent2: #0062d6;
+  --text: #1a2233;
+  --muted: #7a8ba8;
+  --danger: #e0264a;
+  --radius: 14px;
+}
+
+    body {
+      font-family: sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* Animated background */
+    .bg-grid {
+      position: fixed; inset: 0; z-index: 0;
+      background-image:
+        linear-gradient(rgba(0,198,167,0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,198,167,0.04) 1px, transparent 1px);
+      background-size: 48px 48px;
+      animation: gridMove 20s linear infinite;
+    }
+    @keyframes gridMove {
+      from { background-position: 0 0; }
+      to { background-position: 48px 48px; }
+    }
+
+    .glow {
+      position: fixed;
+      width: 500px; height: 500px;
+      border-radius: 50%;
+      filter: blur(120px);
+      z-index: 0;
+      pointer-events: none;
+    }
+   .glow-1 { background: rgba(0,168,141,0.12); }
+.glow-2 { background: rgba(0,98,214,0.10); }
+    .login-wrap {
+      position: relative; z-index: 1;
+      width: 100%; max-width: 440px;
+      padding: 20px;
+      animation: fadeUp 0.6s ease both;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(24px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .brand {
+      text-align: center;
+      margin-bottom: 36px;
+    }
+
+    .brand-logo {
+  width: 64px;
+  height: auto;
+  object-fit: contain;
+  margin-bottom: 14px;
+}
+
+    .brand-icon {
+      width: 52px; height: 52px;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      border-radius: 14px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 22px;
+      margin-bottom: 14px;
+      box-shadow: 0 0 30px rgba(0,198,167,0.3);
+    }
+    .brand h1 {
+      font-family: sans-serif;
+      font-size: 1.5rem; font-weight: 800;
+      letter-spacing: -0.5px;
+    }
+    .brand p {
+      color: var(--muted); font-size: 0.85rem; margin-top: 4px;
+    }
+
+
+
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 36px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+  backdrop-filter: blur(10px);
+}
+
+    .field { margin-bottom: 20px; }
+    .field label {
+      display: block;
+      font-size: 0.78rem; font-weight: 500;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 8px;
+    }
+.field input {
+  width: 100%;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 12px 16px;
+  font-size: 0.95rem;
+  color: var(--text);
+}
+    .field input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(0,168,141,0.1);
+}
+    .field input::placeholder { color: var(--muted); opacity: 0.6; }
+
+    .btn {
+      width: 100%;
+      padding: 13px;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      border: none; border-radius: 9px;
+      color: #fff;
+      font-family: sans-serif;
+      font-size: 0.95rem; font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      margin-top: 8px;
+      transition: opacity 0.2s, transform 0.15s;
+      position: relative;
+    }
+    .btn:hover { opacity: 0.9; transform: translateY(-1px); }
+    .btn:active { transform: translateY(0); }
+    .btn.loading { opacity: 0.7; pointer-events: none; }
+
+    .spinner {
+      display: inline-block;
+      width: 16px; height: 16px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      vertical-align: middle; margin-right: 8px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #msg {
+      margin-top: 16px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      display: none;
+    }
+    #msg.error { background: rgba(255,77,109,0.12); border: 1px solid rgba(255,77,109,0.3); color: #ff8099; display: block; }
+    #msg.success { background: rgba(0,198,167,0.1); border: 1px solid rgba(0,198,167,0.25); color: var(--accent); display: block; }
+
+    .footer-note {
+      text-align: center;
+      margin-top: 20px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+  </style>
+
+</head>
+<body>
+
+<div class="bg-grid"></div>
+<div class="glow glow-1"></div>
+<div class="glow glow-2"></div>
+
+<div class="login-wrap">
+  <div class="brand">
+    <img src="Logo-removebg-preview.png" alt="VT Logo" class="brand-logo" />
+    <h1>Vengurla Tech</h1>
+    <p>Super Admin Panel</p>
+  </div>
+
+  <div class="card">
+    <div class="field">
+      <label>Username</label>
+      <input type="text" id="username" placeholder="Enter username" autocomplete="off"/>
+    </div>
+    <div class="field">
+      <label>Password</label>
+      <input type="password" id="password" placeholder="Enter password"/>
+    </div>
+
+    <button class="btn" onclick="login()" id="loginBtn">Login</button>
+    <div id="msg"></div>
+  </div>
+
+  <div class="footer-note">Vengurla Tech Pvt. Ltd. &copy; 2025</div>
+</div>
+  <script src="admin.js" defer ></script>
+
+</body>
+</html>
