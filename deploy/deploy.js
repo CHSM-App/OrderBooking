@@ -1,5 +1,5 @@
 /**
- * Vittam — Play Store Deploy Script
+ * retail_pulse — Play Store Deploy Script
  * VengurlaTech
  *
  * USAGE:
@@ -17,7 +17,7 @@ const readline   = require('readline');
 
 // ─── CONFIGURATION ────────────────────────────────────────────────────────────
 
-const PACKAGE_NAME    = 'com.vengurlatech.Vittam';
+const PACKAGE_NAME    = 'com.vengurlatech.retail_pulse';
 const SERVICE_ACCOUNT = path.join(__dirname, 'service-account.json');
 const AAB_PATH        = path.join(__dirname, '../frontend/build/app/outputs/bundle/release/app-release.aab');
 
@@ -78,7 +78,7 @@ async function main() {
 
   console.log('\n');
   console.log('  ══════════════════════════════════════════════════');
-  console.log('         Vittam — Play Store Deploy                 ');
+  console.log('         retail_pulse — Play Store Deploy                 ');
   console.log('  ══════════════════════════════════════════════════');
   console.log('\n');
 

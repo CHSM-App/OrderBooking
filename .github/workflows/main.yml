@@ -1,16 +1,15 @@
 name: "Build & Release"
 
 on:
-  pull_request:
-    branches:
-      - main
-      - master
+  # Tag push → build the full set of mobile artifacts (AAB + APK + IPA) and
+  # publish them to GitHub Releases. Ordinary branch pushes are handled by
+  # landing.yml (landing page + backend branch), so they are intentionally
+  # NOT a trigger here.
   push:
-    branches:
-      - main
-      - master
-      - develop
-  # Manual run: build the signed AAB and publish it to Google Play via deploy/deploy.js.
+    tags:
+      - 'v*'
+  # Manual run → build the signed AAB only and publish it to Google Play via
+  # deploy/deploy.js. No APK/IPA and no GitHub Release on this path.
   workflow_dispatch:
     inputs:
       target:
@@ -44,8 +43,10 @@ env:
   FLUTTER_CHANNEL: 'stable'
 
 jobs:
-  build:
-    name: Build & Release (signed)
+  # ── TAG PUSH: build AAB + APK + IPA → GitHub Releases ──────────────────────
+  release:
+    name: Release build (AAB + APK + IPA)
+    if: github.event_name == 'push'
     runs-on: macos-latest
     defaults:
       run:
@@ -108,28 +109,80 @@ jobs:
         uses: ncipollo/release-action@v1
         with:
           artifacts: "frontend/build/app/outputs/apk/release/*,frontend/build/app/outputs/bundle/release/*.aab,frontend/build/ios/iphoneos/app.ipa"
-          tag: v1.0.${{ github.run_number }}
+          # The release is tagged with the pushed git tag (e.g. v1.2.3).
+          tag: ${{ github.ref_name }}
           token: ${{ secrets.TOKEN }}
 
-      # Publishing to Google Play only happens on a manual run (workflow_dispatch),
-      # so ordinary pushes/PRs never touch the store. deploy/deploy.js handles both
-      # Internal App Sharing (returns a link) and production track releases. The
-      # service account key is provided via the PLAY_SERVICE_ACCOUNT_JSON secret
-      # (the raw JSON content) and written to the path deploy.js expects.
+      - name: Clean up secrets
+        if: always()
+        run: |
+          rm -f android/key.properties
+          rm -f android/app/upload-keystore.jks
+
+  # ── MANUAL RUN: build AAB only → Google Play ──────────────────────────────
+  playstore:
+    name: Publish to Google Play (AAB)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
+
+      - name: Create key.properties
+        env:
+          STORE_PASSWORD: ${{ secrets.STOREPASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEYPASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEYALIAS }}
+        run: |
+          {
+            printf 'storePassword=%s\n' "$STORE_PASSWORD"
+            printf 'keyPassword=%s\n'   "$KEY_PASSWORD"
+            printf 'keyAlias=%s\n'      "$KEY_ALIAS"
+            printf 'storeFile=upload-keystore.jks\n'
+          } > android/key.properties
+
+      # AAB only — no APK, no IPA, no GitHub Release on the manual path.
+      - name: Build AAB (release, signed)
+        run: flutter build appbundle --release
+
+      # deploy/deploy.js handles both Internal App Sharing (returns a link) and
+      # production track releases. The service account key is provided via the
+      # PLAY_SERVICE_ACCOUNT_JSON secret (raw JSON) and written where it expects.
       - name: Install deploy script dependencies
-        if: github.event_name == 'workflow_dispatch'
         working-directory: deploy
         run: npm ci
 
       - name: Write Play service account key
-        if: github.event_name == 'workflow_dispatch'
         working-directory: deploy
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > service-account.json
 
       - name: Publish to Google Play
-        if: github.event_name == 'workflow_dispatch'
         working-directory: deploy
         env:
           TARGET:   ${{ github.event.inputs.target }}
