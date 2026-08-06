@@ -13,7 +13,7 @@ app.set('view engine', 'pug');
 // web panel can send its httpOnly auth cookie. The Flutter mobile app sends no
 // Origin header (native HTTP), so it is unaffected by this allowlist.
 const ALLOWED_ORIGINS = [
-  'https://orderbooking.vengurlatech.com',
+  'https://retailpulse.vengurlatech.com',
   'http://localhost:5173', // Vite dev server
   'http://localhost:8000', // local backend
 ];
