@@ -78,7 +78,7 @@ async function main() {
 
   console.log('\n');
   console.log('  ══════════════════════════════════════════════════');
-  console.log('         retail_pulse — Play Store Deploy                 ');
+  console.log('         retail_pulse — Play Store Deploy           ');
   console.log('  ══════════════════════════════════════════════════');
   console.log('\n');
 
