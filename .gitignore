@@ -31,6 +31,10 @@ backend/uploads/*
 **/*.jks
 **/*.keystore
 
+# Play Store service account key (never commit — provided via CI secret)
+deploy/service-account.json
+**/service-account.json
+
 # OS / editor
 .DS_Store
 Thumbs.db

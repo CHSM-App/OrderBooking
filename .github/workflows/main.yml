@@ -10,6 +10,32 @@ on:
       - main
       - master
       - develop
+  # Manual run: build the signed AAB and publish it to Google Play via deploy/deploy.js.
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Target: sharing (Internal App Sharing link) or production'
+        type: choice
+        required: true
+        default: sharing
+        options:
+          - sharing
+          - production
+      priority:
+        description: 'In-app update priority (0-5). 5 = forced full-screen update. Production only.'
+        type: string
+        required: true
+        default: '3'
+      fraction:
+        description: 'Staged rollout fraction for production (e.g. 0.1 = 10%). Ignored for sharing.'
+        type: string
+        required: true
+        default: '0.1'
+      dry_run:
+        description: 'Dry run — validate + authenticate but do NOT upload.'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -85,8 +111,42 @@ jobs:
           tag: v1.0.${{ github.run_number }}
           token: ${{ secrets.TOKEN }}
 
+      # Publishing to Google Play only happens on a manual run (workflow_dispatch),
+      # so ordinary pushes/PRs never touch the store. deploy/deploy.js handles both
+      # Internal App Sharing (returns a link) and production track releases. The
+      # service account key is provided via the PLAY_SERVICE_ACCOUNT_JSON secret
+      # (the raw JSON content) and written to the path deploy.js expects.
+      - name: Install deploy script dependencies
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: deploy
+        run: npm ci
+
+      - name: Write Play service account key
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: deploy
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > service-account.json
+
+      - name: Publish to Google Play
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: deploy
+        env:
+          TARGET:   ${{ github.event.inputs.target }}
+          PRIORITY: ${{ github.event.inputs.priority }}
+          FRACTION: ${{ github.event.inputs.fraction }}
+          DRY_RUN:  ${{ github.event.inputs.dry_run }}
+        # --yes auto-confirms the interactive prompts (CI has no stdin).
+        # --dry-run is appended only when the checkbox was ticked.
+        run: |
+          ARGS="--track=$TARGET --priority=$PRIORITY --fraction=$FRACTION --yes"
+          if [ "$DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          echo "Running: node deploy.js $ARGS"
+          node deploy.js $ARGS
+
       - name: Clean up secrets
         if: always()
         run: |
           rm -f android/key.properties
           rm -f android/app/upload-keystore.jks
+          rm -f ../deploy/service-account.json
