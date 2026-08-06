@@ -41,7 +41,7 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
 
   Future<void> _openPrivacyPolicy() async {
     final uri = Uri.parse(
-      'https://orderbooking.vengurlatech.com/login/privacy',
+      'https://retailpulse.vengurlatech.com/login/privacy',
     );
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }

@@ -35,7 +35,7 @@ router.post('/EmployeeIdProof', upload.array('image', 10), async function(req, r
         }
 
         // Build public URLs
-        const fileUrls = movedFiles.map(f => `https://orderbooking.vengurlatech.com/upload/EmployeeIdProof/${empId}/${f}`);
+        const fileUrls = movedFiles.map(f => `https://retailpulse.vengurlatech.com/upload/EmployeeIdProof/${empId}/${f}`);
 		   
 
         // --- Save URLs to database ---

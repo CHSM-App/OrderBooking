@@ -26,6 +26,11 @@ backend/iisnode/
 backend/uploads/*
 !backend/uploads/.gitkeep
 
+# Android signing secrets (never commit — provided via CI secrets)
+**/key.properties
+**/*.jks
+**/*.keystore
+
 # OS / editor
 .DS_Store
 Thumbs.db

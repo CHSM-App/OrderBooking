@@ -316,7 +316,7 @@ router.post("/addShopDetails", upload.single("image"), async (req, res) => {
 
       await fs.move(sourcePath, destinationPath, { overwrite: true });
 
-      imageUrl = `https://orderbooking.vengurlatech.com/uploads/shop_images/${shopId}/${req.file.filename}`;
+      imageUrl = `https://retailpulse.vengurlatech.com/uploads/shop_images/${shopId}/${req.file.filename}`;
 
       // =========================
       // 3️⃣ UPDATE IMAGE URL

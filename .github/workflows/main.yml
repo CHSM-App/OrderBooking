@@ -1,3 +1,5 @@
+name: "Build & Release"
+
 on:
   pull_request:
     branches:
@@ -8,22 +10,60 @@ on:
       - main
       - master
       - develop
-name: "Build & Release"
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_CHANNEL: 'stable'
+
 jobs:
   build:
-    name: Build & Release
+    name: Build & Release (signed)
     runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v5
+
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
+
       - uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
 
-      - run: |
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        # tr -d whitespace strips any stray spaces/newlines the secret box may
+        # have added, which would otherwise corrupt the decoded .jks.
+        run: printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
+
+      - name: Create key.properties
+        env:
+          STORE_PASSWORD: ${{ secrets.STOREPASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEYPASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEYALIAS }}
+        # Reference the env vars (not ${{ }} inline) so no shell expansion mangles
+        # special characters like '@' in the password.
+        run: |
+          {
+            printf 'storePassword=%s\n' "$STORE_PASSWORD"
+            printf 'keyPassword=%s\n'   "$KEY_PASSWORD"
+            printf 'keyAlias=%s\n'      "$KEY_ALIAS"
+            printf 'storeFile=upload-keystore.jks\n'
+          } > android/key.properties
+
+      - name: Build iOS (unsigned)
+        run: |
           flutter build ios --no-codesign
           cd build/ios/iphoneos
           mkdir Payload
@@ -31,21 +71,22 @@ jobs:
           ln -s ../Runner.app
           cd ..
           zip -r app.ipa Payload
-      - run: flutter build apk --release --split-per-abi
-      - run: flutter build appbundle --release
+
+      - name: Build APK (release, signed)
+        run: flutter build apk --release --split-per-abi
+
+      - name: Build AAB (release, signed)
+        run: flutter build appbundle --release
+
       - name: Push to Releases
         uses: ncipollo/release-action@v1
-
-
         with:
-          artifacts: "build/app/outputs/apk/release/*,build/app/outputs/bundle/release/*.aab,build/ios/iphoneos/app.ipa"
+          artifacts: "frontend/build/app/outputs/apk/release/*,frontend/build/app/outputs/bundle/release/*.aab,frontend/build/ios/iphoneos/app.ipa"
           tag: v1.0.${{ github.run_number }}
           token: ${{ secrets.TOKEN }}
 
-
-
-
-
-
-# push to master, main, develop
-# pull request on main master
+      - name: Clean up secrets
+        if: always()
+        run: |
+          rm -f android/key.properties
+          rm -f android/app/upload-keystore.jks
