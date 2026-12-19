@@ -1,0 +1,67 @@
+// Shops and distributors (type 1 = shop, 2 = distributor). Replaces sp_shop_details.
+const { sql, getPool } = require('../db');
+const { notFound } = require('../lib/errors');
+const { audit } = require('../lib/audit');
+const { assertOwned } = require('./scope');
+
+const COLUMNS = `s.shop_id, s.shop_name, s.owner_name, s.address, s.mobile_no, s.email, s.region_id, s.created_by,
+  s.latitude, s.longitude, s.type, s.company_id, s.active_status, s.shop_image`;
+
+async function list(companyId) {
+  const pool = await getPool();
+  const r = await pool.request().input('cid', sql.NVarChar(30), companyId).query(`
+    SELECT ${COLUMNS}, s.shop_image AS shop_selfie, r.region_name
+    FROM dbo.shop_details s LEFT JOIN dbo.region r ON r.region_id = s.region_id
+    WHERE s.company_id = @cid AND s.active_status = 0`);
+  return r.recordset;
+}
+
+async function inRegion(companyId, regionId, type) {
+  const pool = await getPool();
+  const r = await pool.request().input('cid', sql.NVarChar(30), companyId)
+    .input('region', sql.Int, regionId).input('type', sql.Int, type).query(`
+      SELECT ${COLUMNS} FROM dbo.shop_details s
+      WHERE s.company_id = @cid AND s.region_id = @region AND s.type = @type AND s.active_status = 0
+      ORDER BY s.shop_name`);
+  return r.recordset;
+}
+
+async function create(user, b) {
+  const pool = await getPool();
+  if (b.region_id) await assertOwned(pool, 'region', b.region_id, user.company_id, 'region');
+  const r = await pool.request()
+    .input('name', sql.NVarChar(50), b.shop_name).input('owner', sql.NVarChar(50), b.owner_name)
+    .input('addr', sql.NVarChar(50), b.address).input('m', sql.NVarChar(50), b.mobile_no)
+    .input('email', sql.NVarChar(50), b.email).input('region', sql.Int, b.region_id)
+    .input('by', sql.Int, user.id).input('cid', sql.NVarChar(30), user.company_id)
+    .input('img', sql.NVarChar(500), b.shop_image).input('lat', sql.Decimal(10, 6), b.latitude)
+    .input('lng', sql.Decimal(10, 6), b.longitude).input('type', sql.Int, b.type)
+    .query(`INSERT INTO dbo.shop_details (shop_name, owner_name, address, mobile_no, email, region_id, created_by,
+              company_id, shop_image, latitude, longitude, type, active_status)
+            OUTPUT inserted.shop_id
+            VALUES (@name, @owner, @addr, @m, @email, @region, @by, @cid, @img, @lat, @lng, @type, 0)`);
+  const shopId = r.recordset[0].shop_id;
+  await audit(user, 'shop.create', { entityId: shopId, label: b.shop_name });
+  return shopId;
+}
+
+async function setImage(user, shopId, url) {
+  const pool = await getPool();
+  const r = await pool.request().input('id', sql.Int, shopId).input('cid', sql.NVarChar(30), user.company_id)
+    .input('img', sql.NVarChar(500), url)
+    .query('UPDATE dbo.shop_details SET shop_image = @img WHERE shop_id = @id AND company_id = @cid AND active_status = 0');
+  if (r.rowsAffected[0] !== 1) throw notFound('Shop not found');
+  await audit(user, 'shop.update', { entityId: shopId, newValues: { shop_image: url } });
+}
+
+// Soft delete: past visits and orders keep pointing at the shop.
+async function remove(user, shopId) {
+  const pool = await getPool();
+  const r = await pool.request().input('id', sql.Int, shopId).input('cid', sql.NVarChar(30), user.company_id).query(`
+    UPDATE dbo.shop_details SET active_status = 1 OUTPUT inserted.shop_name
+    WHERE shop_id = @id AND company_id = @cid AND active_status = 0`);
+  if (!r.recordset.length) throw notFound('Shop not found');
+  await audit(user, 'shop.delete', { entityId: shopId, label: r.recordset[0].shop_name });
+}
+
+module.exports = { list, inRegion, create, setImage, remove };

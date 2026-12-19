@@ -63,7 +63,7 @@ async function runFile(sql, pool, file, after) {
     await tx.commit();
   } catch (err) {
     try { await tx.rollback(); } catch { /* server already aborted it */ }
-    throw new Error(`${path.basename(file)} failed: ${err.message}`);
+    throw new Error(`${path.basename(file)} failed: ${err.message}`, { cause: err });
   }
 }
 

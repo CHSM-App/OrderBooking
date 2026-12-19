@@ -1,0 +1,80 @@
+const express = require('express');
+const shops = require('../services/shops');
+const uploads = require('../lib/uploads');
+const limits = require('../middleware/limits');
+const { requireRole } = require('../middleware/auth');
+const { badRequest } = require('../lib/errors');
+const v = require('../lib/validate');
+
+const router = express.Router();
+const SHOP_TYPES = [1, 2]; // 1 = shop, 2 = distributor/godown
+
+router.get('/', requireRole('admin'), async (req, res) => {
+  res.json(await shops.list(req.user.company_id));
+});
+
+// Shops of one region and type (employee shop list).
+router.get('/by-region', async (req, res) => {
+  v.assert(v.id(req.query.region_id, 'region_id', { required: true }), v.oneOf(req.query.type, 'type', SHOP_TYPES, { required: true }));
+  res.json(await shops.inRegion(req.user.company_id, Number(req.query.region_id), Number(req.query.type)));
+});
+
+// Multipart form (fields + optional "image"), as the app sends it.
+router.post('/', limits.upload, uploads.single('shop_images'), async (req, res) => {
+  const b = req.body;
+  try {
+    v.assert(
+      v.str(b.shop_name, 'shop_name', { required: true, max: 50 }),
+      v.str(b.owner_name, 'owner_name', { max: 50 }),
+      v.str(b.address, 'address', { max: 50 }),
+      v.mobile(b.mobile_no, 'mobile_no'),
+      v.email(b.email, 'email'),
+      v.id(b.region_id, 'region_id'),
+      v.lat(b.latitude), v.lng(b.longitude),
+      v.oneOf(b.type, 'type', SHOP_TYPES, { required: true }),
+    );
+    await uploads.verifyStored(req.file);
+    const shopId = await shops.create(req.user, {
+      shop_name: b.shop_name.trim(),
+      owner_name: v.blankToNull(b.owner_name),
+      address: v.blankToNull(b.address),
+      mobile_no: v.blankToNull(b.mobile_no),
+      email: v.blankToNull(b.email),
+      region_id: v.isBlank(b.region_id) ? null : Number(b.region_id),
+      latitude: v.isBlank(b.latitude) ? null : Number(b.latitude),
+      longitude: v.isBlank(b.longitude) ? null : Number(b.longitude),
+      type: Number(b.type),
+      shop_image: req.file ? uploads.urlFor('shop_images', req.user.company_id, req.file.filename) : null,
+    });
+    res.status(201).json({
+      success: true,
+      shop_id: shopId,
+      image_url: req.file ? uploads.urlFor('shop_images', req.user.company_id, req.file.filename) : null,
+      message: 'Shop created successfully',
+    });
+  } catch (err) {
+    await uploads.discard(req.file);
+    throw err;
+  }
+});
+
+router.post('/:id/image', limits.upload, uploads.single('shop_images'), async (req, res) => {
+  try {
+    const shopId = v.idParam(req.params.id, 'shop_id');
+    if (!req.file) throw badRequest('No file uploaded');
+    await uploads.verifyStored(req.file);
+    const url = uploads.urlFor('shop_images', req.user.company_id, req.file.filename);
+    await shops.setImage(req.user, shopId, url);
+    res.status(201).json({ success: true, shop_id: shopId, image_url: url });
+  } catch (err) {
+    await uploads.discard(req.file);
+    throw err;
+  }
+});
+
+router.delete('/:id', requireRole('admin'), async (req, res) => {
+  await shops.remove(req.user, v.idParam(req.params.id, 'shop_id'));
+  res.json({ success: true, message: 'Shop deleted successfully' });
+});
+
+module.exports = router;

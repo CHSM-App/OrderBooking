@@ -39,6 +39,10 @@ function load() {
   const trustProxy = Number(env.TRUST_PROXY ?? 1);
   if (!Number.isInteger(trustProxy) || trustProxy < 0) problems.push('TRUST_PROXY must be a non-negative integer');
 
+  const demoMobiles = (env.DEMO_MOBILES || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (demoMobiles.some(m => !/^\d{10}$/.test(m))) problems.push('DEMO_MOBILES must be 10-digit numbers');
+  if (demoMobiles.length && !/^\d{6}$/.test(env.DEMO_OTP || '')) problems.push('DEMO_OTP must be 6 digits when DEMO_MOBILES is set');
+
   return {
     problems,
     config: {
@@ -66,6 +70,8 @@ function load() {
       jwtSecret: secret,
       superadmin: { id: env.SUPERADMIN_ID, passwordHash: env.SUPERADMIN_PASSWORD_HASH || '' },
       whatsappToken: env.WHATSAPP_API_TOKEN,
+      // Store-review demo accounts: fixed OTP, no WhatsApp message sent.
+      demo: { mobiles: demoMobiles, otp: env.DEMO_OTP },
       googleMapsKey: env.GOOGLE_MAP_DIRECTIONS_API_KEY,
       sentryDsn: env.SENTRY_DSN,
       logDir: env.LOG_DIR || require('path').join(__dirname, '..', 'logs'),
