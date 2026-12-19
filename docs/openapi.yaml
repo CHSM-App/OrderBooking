@@ -1,0 +1,397 @@
+openapi: 3.0.3
+info:
+  title: RetailPulse API
+  version: '2.0'
+  description: |
+    Contract between the Flutter app (frontend/lib/data/api/api_service.dart)
+    and the backend (backend/src/routes). The company and the signed-in user
+    always come from the access token; no endpoint takes a company id.
+
+    Errors: JSON `{ "error": "<readable message>", "code": "<MACHINE_CODE>" }`
+    (code optional). 401 = sign in / refresh, 403 = not allowed (or
+    SUBSCRIPTION_INACTIVE on writes), 404 = not found or another company's
+    record, 409 = conflict, 423 = number locked (Retry-After), 429 = rate
+    limited (Retry-After).
+
+    Offline-safe creates: orders (`localOrderId`), visits (`localId`) and
+    shops (`localId`) return 201 when created and 200 with the existing
+    record when the same id is sent again.
+servers:
+  - url: https://retailpulse.vengurlatech.com
+security:
+  - bearer: []
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    superadminCookie: { type: apiKey, in: cookie, name: sa_token }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    CompanyId: { name: companyId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,30}$' } }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties: { error: { type: string }, code: { type: string } }
+    Ok:
+      type: object
+      properties: { success: { oneOf: [{ type: boolean }, { type: integer }] }, message: { type: string } }
+    Session:
+      type: object
+      properties:
+        status: { type: integer }
+        message: { type: string }
+        registered: { type: boolean }
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        roleId: { type: integer, description: '1 admin, 2 sales, 3 distributor staff' }
+        mobile: { type: string }
+        signupToken: { type: string, description: 'Only when registered = false' }
+        user: { $ref: '#/components/schemas/Profile' }
+    Tokens:
+      type: object
+      properties: { accessToken: { type: string }, refreshToken: { type: string }, roleId: { type: integer }, mobile: { type: string } }
+    Profile:
+      type: object
+      description: Shape of the app's LoginInfo model.
+      properties:
+        user_id: { type: integer }
+        name: { type: string }
+        mobile_no: { type: string }
+        email: { type: string, nullable: true }
+        role_id: { type: integer }
+        role: { type: string }
+        company_id: { type: string }
+        company_name: { type: string }
+        gstin_no: { type: string, nullable: true }
+        region_id: { type: integer, nullable: true }
+        joining_date: { type: string, format: date, nullable: true }
+        active_status: { type: integer, description: '0 active, 1 deactivated' }
+        is_superadmin: { type: boolean, nullable: true, description: 'Company owner (not the platform superadmin)' }
+    Employee:
+      type: object
+      properties:
+        emp_id: { type: integer }
+        emp_name: { type: string, maxLength: 50 }
+        emp_mobile: { type: string, pattern: '^[6-9][0-9]{9}$' }
+        role_id: { type: integer, enum: [2, 3] }
+        emp_address: { type: string, maxLength: 50 }
+        emp_email: { type: string, maxLength: 50 }
+        region_id: { type: integer }
+        region_name: { type: string }
+        id_proof: { type: string, description: 'URL under /api/files' }
+        joining_date: { type: string, format: date }
+        company_id: { type: string }
+        active_status: { type: integer }
+        checkin_status: { type: integer }
+    Region:
+      type: object
+      required: [region_name]
+      properties:
+        region_id: { type: integer }
+        region_name: { type: string, maxLength: 100 }
+        pincode: { type: string, pattern: '^[0-9]{6}$' }
+        district: { type: string, maxLength: 50 }
+        state: { type: string, maxLength: 50 }
+    Shop:
+      type: object
+      properties:
+        shop_id: { type: integer }
+        shop_name: { type: string }
+        owner_name: { type: string }
+        address: { type: string }
+        mobile_no: { type: string }
+        email: { type: string }
+        region_id: { type: integer }
+        region_name: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+        type: { type: integer, enum: [1, 2], description: '1 shop, 2 distributor' }
+        shop_image: { type: string, nullable: true }
+    Product:
+      type: object
+      properties:
+        product_id: { type: integer }
+        product_name: { type: string, maxLength: 100 }
+        quantity_per_box: { type: integer }
+        subtypes:
+          type: array
+          items:
+            type: object
+            properties:
+              sub_item_id: { type: integer }
+              measuring_unit: { type: string }
+              available_unit: { type: number }
+              price: { type: number, nullable: true }
+    OrderInput:
+      type: object
+      required: [shop_id, items]
+      properties:
+        localOrderId: { type: string, pattern: '^[\w-]{1,64}$', description: 'Idempotency key (UUID from the app)' }
+        shop_id: { type: integer }
+        employee_id: { type: integer, description: 'Admins only; employees always order as themselves' }
+        order_date: { type: string, description: 'ISO time; without a zone = India time. Outside -30 d..+10 min becomes server time.' }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            required: [product_id, quantity, price]
+            properties:
+              product_id: { type: integer }
+              sub_item_id: { type: integer }
+              quantity: { type: integer, minimum: 1 }
+              price: { type: number, minimum: 0, description: 'Negotiated unit price, 2 decimals. Totals are computed by the server.' }
+    Order:
+      type: object
+      properties:
+        order_id: { type: integer }
+        order_date: { type: string }
+        shop_id: { type: integer }
+        shop_name: { type: string }
+        employee_id: { type: integer }
+        emp_name: { type: string }
+        total_price: { type: number }
+        is_delivered: { type: integer }
+        delivered_on: { type: string, nullable: true }
+        localOrderId: { type: string, nullable: true }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              order_item_id: { type: integer }
+              product_id: { type: integer, nullable: true }
+              product_name: { type: string, description: 'Snapshot at sale time' }
+              sub_item_id: { type: integer, nullable: true }
+              measuring_unit: { type: string, nullable: true }
+              quantity: { type: integer }
+              price: { type: number }
+              total_price: { type: number }
+    CheckinResult:
+      type: object
+      description: "Legacy contract: check-out answers success 0 on both outcomes; read message."
+      properties: { success: { type: integer }, message: { type: string } }
+    Coordinates:
+      type: object
+      required: [latitude, longitude]
+      properties: { latitude: { type: number, minimum: -90, maximum: 90 }, longitude: { type: number, minimum: -180, maximum: 180 } }
+  responses:
+    Error: { description: Error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Ok: { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+
+paths:
+  /api/health:
+    get:
+      security: []
+      summary: Liveness + database check (503 when the database is down)
+      responses: { '200': { description: OK }, '503': { $ref: '#/components/responses/Error' } }
+
+  /api/auth/otp/send:
+    post:
+      security: []
+      summary: Send a WhatsApp OTP (same answer for registered and new numbers)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [mobile_no], properties: { mobile_no: { type: string } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/Error' }, '423': { $ref: '#/components/responses/Error' }, '429': { $ref: '#/components/responses/Error' } }
+  /api/auth/otp/verify:
+    post:
+      security: []
+      summary: Verify the OTP; returns a session or a signup token
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [mobile_no, otp], properties: { mobile_no: { type: string }, otp: { type: string, pattern: '^[0-9]{6}$' }, deviceDetails: { type: string } } } } } }
+      responses:
+        '200': { description: Session, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '423': { $ref: '#/components/responses/Error' }
+  /api/auth/register:
+    post:
+      summary: Register a company and its owner (Bearer = signupToken)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [admin_name, company_name], properties: { admin_name: { type: string }, company_name: { type: string }, email: { type: string }, address: { type: string }, gstin_no: { type: string } } } } } }
+      responses: { '201': { description: Pending approval }, '401': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /api/auth/refresh:
+    post:
+      security: []
+      summary: Rotate the refresh token
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { refreshToken: { type: string } } } } } }
+      responses: { '200': { description: Tokens, content: { application/json: { schema: { $ref: '#/components/schemas/Tokens' } } } }, '401': { $ref: '#/components/responses/Error' } }
+  /api/auth/logout:
+    post:
+      security: []
+      requestBody: { content: { application/json: { schema: { type: object, properties: { refreshToken: { type: string } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' } }
+  /api/auth/me:
+    get:
+      responses: { '200': { description: Profile, content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } } } }
+
+  /api/admins:
+    get: { summary: Company managers (admin), responses: { '200': { description: List } } }
+    post: { summary: Add a manager (admin), responses: { '201': { $ref: '#/components/responses/Ok' }, '409': { $ref: '#/components/responses/Error' } } }
+  /api/admins/me:
+    get: { summary: Own admin record with company details, responses: { '200': { description: One-element list } } }
+    put: { summary: Update own profile (company fields owner-only), responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /api/admins/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    put: { summary: Update a manager (not the owner), responses: { '200': { $ref: '#/components/responses/Ok' }, '403': { $ref: '#/components/responses/Error' } } }
+    delete: { summary: Remove a manager and end their sessions, responses: { '200': { $ref: '#/components/responses/Ok' }, '403': { $ref: '#/components/responses/Error' } } }
+
+  /api/employees:
+    get: { summary: All employees (admin), responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Employee' } } } } } } }
+    post:
+      summary: Add an employee (admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Employee' } } } }
+      responses: { '201': { $ref: '#/components/responses/Ok' }, '409': { $ref: '#/components/responses/Error' } }
+  /api/employees/me:
+    get: { summary: Own employee record (employee), responses: { '200': { description: One-element list } } }
+  /api/employees/mobile-check:
+    get:
+      summary: Is the mobile used by another employee of the company? (admin)
+      parameters: [{ name: mobile, in: query, required: true, schema: { type: string } }, { name: exclude_emp_id, in: query, schema: { type: integer } }]
+      responses: { '200': { description: '{ exists, status }' } }
+  /api/employees/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: One employee (admin, or the employee themself), responses: { '200': { description: One-element list }, '404': { $ref: '#/components/responses/Error' } } }
+    put: { summary: Partial update (employees may change only name, address, email), responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /api/employees/{id}/toggle-active:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post: { summary: Deactivate / re-activate (admin), responses: { '200': { description: '{ success, active_status, message }' } } }
+  /api/employees/{id}/id-proof:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: Upload ID proof (admin; JPG/PNG/PDF, 5 MB)
+      requestBody: { content: { multipart/form-data: { schema: { type: object, properties: { image: { type: string, format: binary } } } } } }
+      responses: { '201': { description: '{ success, urls }' }, '400': { $ref: '#/components/responses/Error' }, '413': { $ref: '#/components/responses/Error' } }
+  /api/employees/{id}/attendance:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: Check-ins of the last 12 months, responses: { '200': { description: List } } }
+  /api/employees/{id}/visits:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: Finished days with route polyline and shops visited, responses: { '200': { description: List } } }
+  /api/employees/{id}/visit-points:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: Every visit point with its shop, responses: { '200': { description: List } } }
+  /api/employees/{id}/visit-orders:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: Visits with the orders placed during them, responses: { '200': { description: List } } }
+
+  /api/attendance/check-in:
+    post:
+      summary: Start the day (employee)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Coordinates' } } } }
+      responses: { '200': { description: Result, content: { application/json: { schema: { $ref: '#/components/schemas/CheckinResult' } } } } }
+  /api/attendance/check-out:
+    post:
+      summary: End the day; computes route distance (employee)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Coordinates' } } } }
+      responses: { '200': { description: Result, content: { application/json: { schema: { $ref: '#/components/schemas/CheckinResult' } } } } }
+  /api/attendance/today:
+    get: { summary: Latest check-in row (employee), responses: { '200': { description: List } } }
+  /api/attendance/report:
+    get: { summary: Per employee per month — days, hours, km (admin), responses: { '200': { description: List } } }
+
+  /api/visits:
+    post:
+      summary: Record a shop visit / location point (employee; idempotent on localId)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng]
+              properties: { localId: { type: string }, shop_id: { type: integer }, lat: { type: number }, lng: { type: number }, punch_in: { type: string }, punch_out: { type: string }, accuracy: { type: number } }
+      responses: { '201': { description: Created }, '200': { description: Already recorded } }
+
+  /api/regions:
+    get: { responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Region' } } } } } } }
+    post:
+      summary: Add (admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Region' } } } }
+      responses: { '201': { $ref: '#/components/responses/Ok' } }
+  /api/regions/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    put: { summary: Update (admin), responses: { '200': { $ref: '#/components/responses/Ok' } } }
+    delete: { summary: Delete when unused (admin), responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { description: REGION_IN_USE } } }
+
+  /api/shops:
+    get: { summary: All active shops (admin), responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Shop' } } } } } } }
+    post:
+      summary: Create (multipart; optional image; idempotent on localId)
+      requestBody: { content: { multipart/form-data: { schema: { type: object, required: [shop_name, type], properties: { localId: { type: string }, shop_name: { type: string }, owner_name: { type: string }, address: { type: string }, mobile_no: { type: string }, email: { type: string }, region_id: { type: integer }, latitude: { type: number }, longitude: { type: number }, type: { type: integer }, image: { type: string, format: binary } } } } } }
+      responses: { '201': { description: Created }, '200': { description: Already created } }
+  /api/shops/by-region:
+    get:
+      parameters: [{ name: region_id, in: query, required: true, schema: { type: integer } }, { name: type, in: query, required: true, schema: { type: integer, enum: [1, 2] } }]
+      responses: { '200': { description: List } }
+  /api/shops/{id}/image:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post: { summary: Replace the shop photo (JPG/PNG, 5 MB), responses: { '201': { description: '{ image_url }' } } }
+  /api/shops/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    delete: { summary: Deactivate a shop, responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } } }
+
+  /api/products:
+    get: { responses: { '200': { description: Active products with units, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Product' } } } } } } }
+    post: { summary: Create or update (admin; units are added, never removed here), responses: { '201': { description: Created }, '200': { description: Updated } } }
+  /api/products/report:
+    get: { summary: Delivered order lines by region / employee / product (admin), responses: { '200': { description: List } } }
+  /api/products/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { responses: { '200': { description: '{ product, subitems }' } } }
+  /api/products/subtypes:
+    delete:
+      summary: Delete units; a product left without units is deactivated (admin)
+      requestBody: { required: true, content: { application/json: { schema: { type: array, items: { type: integer }, minItems: 1, maxItems: 100 } } } }
+      responses: { '200': { description: '{ success, product_id }' } }
+
+  /api/orders:
+    get: { summary: All company orders (admin), responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Order' } } } } } } }
+    post:
+      summary: Place an order (idempotent on localOrderId)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderInput' } } } }
+      responses: { '201': { description: Created }, '200': { description: Already placed }, '404': { $ref: '#/components/responses/Error' } }
+  /api/orders/mine:
+    get: { summary: This month's orders (employee), responses: { '200': { description: List } } }
+  /api/orders/deliver:
+    post:
+      summary: Mark delivered (admin any; employee own orders). All or nothing.
+      requestBody: { required: true, content: { application/json: { schema: { type: array, items: { type: object, properties: { order_id: { type: integer }, delivered_on: { type: string } } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } }
+
+  /api/files/{folder}/{companyId}/{name}:
+    get:
+      summary: Download an uploaded file of the caller's company
+      parameters:
+        - { name: folder, in: path, required: true, schema: { type: string, enum: [shop_images, id_proofs] } }
+        - { $ref: '#/components/parameters/CompanyId' }
+        - { name: name, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f-]{36}\.(jpg|png|pdf)$' } }
+      responses: { '200': { description: File }, '400': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+
+  /api/superadmin/login:
+    post:
+      security: []
+      summary: Platform operator sign-in; sets the sa_token cookie
+      requestBody: { content: { application/json: { schema: { type: object, properties: { username: { type: string }, password: { type: string } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '401': { $ref: '#/components/responses/Error' } }
+  /api/superadmin/logout:
+    post: { security: [], responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /api/superadmin/companies:
+    get: { security: [{ superadminCookie: [] }], responses: { '200': { description: Company owners with company details } } }
+  /api/superadmin/companies/{companyId}/users:
+    parameters: [{ $ref: '#/components/parameters/CompanyId' }]
+    get: { security: [{ superadminCookie: [] }], responses: { '200': { description: Admins and employees } } }
+  /api/superadmin/companies/{companyId}/verify:
+    parameters: [{ $ref: '#/components/parameters/CompanyId' }]
+    post: { security: [{ superadminCookie: [] }], responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /api/superadmin/companies/{companyId}/paid:
+    parameters: [{ $ref: '#/components/parameters/CompanyId' }]
+    post:
+      security: [{ superadminCookie: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { is_paid: { type: integer, enum: [0, 1] } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' } }
+  /api/superadmin/companies/{companyId}/payments:
+    parameters: [{ $ref: '#/components/parameters/CompanyId' }]
+    post:
+      security: [{ superadminCookie: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [payment_amount, payment_date], properties: { payment_amount: { type: number }, payment_date: { type: string, format: date } } } } } }
+      responses: { '201': { $ref: '#/components/responses/Ok' } }
