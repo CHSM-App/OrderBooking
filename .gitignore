@@ -5,9 +5,11 @@ node_modules/
 # Environment / secrets
 .env
 .env.*
-!.env.example
 **/.env
 **/.env.*
+# Must come after the patterns above (later rules win) or every
+# .env.example gets ignored too.
+!**/.env.example
 
 # Logs
 *.log

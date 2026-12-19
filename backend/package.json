@@ -1,10 +1,12 @@
 {
-  "name": "orderbooking",
+  "name": "retailpulse-backend",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "app.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node app.js",
+    "dev": "nodemon app.js",
+    "migrate": "node scripts/migrate.js"
   },
   "keywords": [],
   "author": "",
@@ -13,20 +15,26 @@
     "@mapbox/polyline": "^1.2.1",
     "axios": "^1.13.5",
     "bcrypt": "^6.0.0",
-    "bull": "^4.16.5",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
     "express-rate-limit": "^7.5.1",
     "fs-extra": "^11.3.3",
-    "ioredis": "^5.10.0",
     "jsonwebtoken": "^9.0.2",
     "mssql": "^11.0.1",
     "multer": "^2.0.2",
-    "node-cron": "^4.2.1"
+    "node-cron": "^4.2.1",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "pino-roll": "^4.0.0"
   },
   "devDependencies": {
-    "nodemon": "^3.1.11"
+    "nodemon": "^3.1.11",
+    "pino-pretty": "^13.2.0"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
   }
 }

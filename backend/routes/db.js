@@ -1,25 +1,10 @@
+// Legacy shim: the old routes call db.request() synchronously. Uses the shared
+// config (src/config.js) so the connection settings exist in one place.
+// Deleted together with the legacy routes once /api/* replaces them.
 const mssql = require('mssql');
-require('dotenv').config();
+const config = require('../src/config');
 
-const sqlConfig = {
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    server: process.env.DB_SERVER,
-    database: process.env.DB_NAME,
-    port: parseInt(process.env.DB_PORT),
-    // Replace with your database
-    options: {
-        encrypt: true, // Use this if you're on Windows Azure
-        trustServerCertificate: true // Change to true for local dev / self-signed certs
-    }
-};
-// Create a connection pool *once*, and reuse it everywhere
-const db = mssql.connect(sqlConfig, function (err) {
-    if (err)
-        console.log(err);
-    else
-        console.log("Connection Successful")
+const db = new mssql.ConnectionPool(config.db);
+db.connect().catch(err => console.error('Legacy pool connect failed:', err.message));
 
-
-});
 module.exports = db;
