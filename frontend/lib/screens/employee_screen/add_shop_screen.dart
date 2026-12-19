@@ -58,10 +58,7 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
   final _otpController = TextEditingController();
 
   // ✅ Only store the selected regionId, not the Region object
-  int? _selectedRegionId;
   bool _isSaving = false;
-  bool _showOtpField = false;
-  bool _otpSent = false;
 
   File? _selfieFile;
   String? _selfieFileName;
@@ -96,8 +93,6 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
       _addressController.text = shop.address ?? '';
       _ownerNameController.text = shop.ownerName ?? '';
       _phoneController.text = shop.mobileNo ?? '';
-      // ✅ Store only the ID, resolve the object from the list later
-      _selectedRegionId = shop.regionId;
       _existingSelfiePath = shop.shopSelfie;
       if (_existingSelfiePath != null) {
         _existingSelfieFileAvailable =

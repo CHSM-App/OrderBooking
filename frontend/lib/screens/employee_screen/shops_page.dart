@@ -1150,9 +1150,7 @@ class _MinimalShopCardState extends State<_MinimalShopCard> {
 class _Chip extends StatelessWidget {
   final IconData icon;
   final String label;
-  final bool shrink;
-
-  const _Chip({required this.icon, required this.label, this.shrink = false});
+  const _Chip({required this.icon, required this.label});
 
   @override
   Widget build(BuildContext context) {
@@ -1161,19 +1159,10 @@ class _Chip extends StatelessWidget {
       children: [
         Icon(icon, size: 11, color: _kTextSecondary),
         const SizedBox(width: 3),
-        shrink
-            ? Flexible(
-                child: Text(
-                  label,
-                  style: const TextStyle(fontSize: 11, color: _kTextSecondary),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              )
-            : Text(
-                label,
-                style: const TextStyle(fontSize: 11, color: _kTextSecondary),
-              ),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11, color: _kTextSecondary),
+        ),
       ],
     );
     return content;

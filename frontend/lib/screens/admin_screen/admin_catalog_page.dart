@@ -9,8 +9,6 @@ import 'package:order_booking_app/widgets/app_search_bar.dart';
 // ── Brand tokens ──────────────────────────────────────────────────────────────
 const _kPrimary = Color(0xFFE8720C);
 const _kPrimaryLight = Color(0xFFFFF3E8);
-const _kGreen = Color(0xFF16A34A);
-const _kGreenLight = Color(0xFFDCFCE7);
 const _kSurface = Color(0xFFFFFFFF);
 const _kBackground = Color(0xFFF5F5F5);
 const _kTextPrimary = Color(0xFF1A1A1A);

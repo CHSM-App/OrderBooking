@@ -1002,51 +1002,6 @@ class _Loader extends StatelessWidget {
       );
 }
 
-class _ShopHeader extends StatelessWidget {
-  final ShopDetails shop;
-  const _ShopHeader({required this.shop});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: _AppColors.orangeLight,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const Icon(Icons.store_rounded,
-              color: _AppColors.orange, size: 22),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                shop.shopName ?? '',
-                style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: _AppColors.textDark),
-              ),
-              if ((shop.address ?? '').isNotEmpty)
-                Text(
-                  shop.address ?? '',
-                  style: const TextStyle(
-                      fontSize: 13, color: _AppColors.textGray),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
 
 class _SuccessDialog extends StatelessWidget {
   final String shopName;

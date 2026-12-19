@@ -48,11 +48,9 @@ class _HomePageState extends ConsumerState<HomePage>
       final companyId = ref.read(adminloginViewModelProvider).companyId ?? '';
 
       // ── Load this employee's orders so today's stat counts are populated ──
-      if (userId != null) {
-        ref
-            .read(ordersViewModelProvider.notifier)
-            .getEmployeeOrders(userId);
-      }
+      ref
+          .read(ordersViewModelProvider.notifier)
+          .getEmployeeOrders(userId);
 
       ref
           .read(regionofflineViewModelProvider.notifier)
@@ -75,11 +73,9 @@ class _HomePageState extends ConsumerState<HomePage>
       final userId = ref.read(adminloginViewModelProvider).userId;
 
       // Refresh orders as well so counts stay current
-      if (userId != null) {
-        await ref
-            .read(ordersViewModelProvider.notifier)
-            .getEmployeeOrders(userId);
-      }
+      await ref
+          .read(ordersViewModelProvider.notifier)
+          .getEmployeeOrders(userId);
 
       await ref
           .read(visitViewModelProvider.notifier)

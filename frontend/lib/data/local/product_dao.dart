@@ -71,10 +71,6 @@ class ProductDao {
     for (final row in rows) {
       final localId = row['local_id'] as String?;
       final serverProductId = row['product_id'] as int?;
-      final subtypes = await getProductSubTypes(
-        localId,
-        serverProductId: serverProductId,
-      );
 
       result.add(
         Product(

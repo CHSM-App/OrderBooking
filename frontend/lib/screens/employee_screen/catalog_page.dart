@@ -330,7 +330,6 @@ class _ProductCard extends StatefulWidget {
 
 class _ProductCardState extends State<_ProductCard>
     with SingleTickerProviderStateMixin {
-  bool _expanded = false;
   late AnimationController _ctrl;
   late Animation<double> _expandAnim;
 
@@ -347,11 +346,6 @@ class _ProductCardState extends State<_ProductCard>
   void dispose() {
     _ctrl.dispose();
     super.dispose();
-  }
-
-  void _toggle() {
-    setState(() => _expanded = !_expanded);
-    _expanded ? _ctrl.forward() : _ctrl.reverse();
   }
 
   @override
@@ -493,7 +487,7 @@ class _ProductCardState extends State<_ProductCard>
   Widget _buildUnits(Color color) {
     final units = [];
 
-    if (units == null || units.isEmpty) {
+    if (units.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Row(

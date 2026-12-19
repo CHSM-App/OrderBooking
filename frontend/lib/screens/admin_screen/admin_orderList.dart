@@ -992,7 +992,6 @@ class _DateSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isSpecial = _isToday || _isYesterday;
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 10),
       child: Row(
