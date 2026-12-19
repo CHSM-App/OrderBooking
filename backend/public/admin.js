@@ -4,7 +4,7 @@
 
 // Press Enter to login
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter') login();
+  if (e.key === 'Enter' && document.getElementById('username')) login();
 });
 
 async function login() {
@@ -26,7 +26,7 @@ async function login() {
   btn.innerHTML = '<span class="spinner"></span>Signing in...';
 
   try {
-    const res = await fetch('/loginSuperAdmin/login', {
+    const res = await fetch('/api/superadmin/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include', // send/receive the httpOnly auth cookie
@@ -42,7 +42,7 @@ async function login() {
 
       setTimeout(() => window.location.href = 'dashboard.html', 800);
     } else {
-      throw new Error(data.msg || 'Invalid username or password');
+      throw new Error(data.error || 'Invalid username or password');
     }
 
   } catch (err) {
@@ -64,7 +64,7 @@ async function login() {
 
 async function logout() {
   try {
-    await fetch('/loginSuperAdmin/logout', { method: 'POST', credentials: 'include' });
+    await fetch('/api/superadmin/logout', { method: 'POST', credentials: 'include' });
   } catch (e) {
     // ignore — clear client state regardless
   }
@@ -92,6 +92,7 @@ async function apiCall(url, method = 'GET', body = null) {
     }
 
     const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Request failed');
     return data;
 
   } catch (err) {
@@ -118,7 +119,7 @@ let currentPayUserId = null;
 
 async function loadCompanies() {
   try {
-    const data = await apiCall('/superAdmin/companies');
+    const data = await apiCall('/api/superadmin/companies');
 
     allCompanies = data;
     renderCards(getFilteredCompanies());
@@ -142,8 +143,7 @@ async function submitPayment() {
   if (!amount || !date) return;
 
   try {
-    const result = await apiCall('/superAdmin/recordPayment', 'POST', {
-      company_id: currentPayCompanyId,
+    const result = await apiCall(`/api/superadmin/companies/${encodeURIComponent(currentPayCompanyId)}/payments`, 'POST', {
       payment_amount: parseFloat(amount),
       payment_date: date
     });
@@ -168,8 +168,7 @@ async function toggleUser(companyId, userId, currentIsPaid) {
   const newPaid = currentIsPaid ? 0 : 1;
 
   try {
-    const result = await apiCall('/superAdmin/toggleUser', 'POST', {
-      company_id: companyId,
+    const result = await apiCall(`/api/superadmin/companies/${encodeURIComponent(companyId)}/paid`, 'POST', {
       is_paid: newPaid
     });
 
@@ -202,7 +201,7 @@ async function viewEmployees(companyId, companyName = '') {
   openModal('empModal');
 
   try {
-    const data = await apiCall(`/superAdmin/employees/${companyId}`);
+    const data = await apiCall(`/api/superadmin/companies/${encodeURIComponent(companyId)}/users`);
 
     const employees = Array.isArray(data)
       ? data
@@ -225,8 +224,6 @@ async function viewEmployees(companyId, companyName = '') {
       </div>`;
     showToast('❌ Failed to load employees', 'error');
   }
-
-  if (btn) btn.disabled = false;
 }
 
 
@@ -238,12 +235,14 @@ async function confirmVerify() {
   if (!pendingVerifyUserId) return;
 
   try {
-    const result = await apiCall('/superAdmin/verifyCompany', 'POST', {
-      company_id: pendingVerifyCompanyId
-    });
+    const result = await apiCall(`/api/superadmin/companies/${encodeURIComponent(pendingVerifyCompanyId)}/verify`, 'POST');
 
     if (!result.success) throw new Error();
 
+    const company = allCompanies.find(c => String(c.company_id) === String(pendingVerifyCompanyId));
+    if (company) company.is_verified = 0;
+    closeModal('confirmDialog');
+    renderCards(getFilteredCompanies());
     showToast('✅ Company verified', 'success');
 
   } catch {
@@ -308,7 +307,7 @@ function renderCards(companies) {
             ? `<span class="status-badge badge-verified">✓ Verified</span>`
             : `<button class="verify-btn-inline"
                 id="verifybtn-${c.user_id}"
-                onclick="openVerifyDialog(${c.user_id}, '${esc(c.company_name || '')}', '${esc(c.company_id || '')}')">
+                data-action="openVerifyDialog" data-user-id="${esc(c.user_id)}" data-company-id="${esc(c.company_id)}" data-company-name="${esc(c.company_name)}">
                 🔐 Verify
               </button>`
           }
@@ -391,18 +390,18 @@ function renderCards(companies) {
 
       <div class="card-actions">
         <button class="action-btn btn-view"
-          onclick="viewEmployees('${esc(c.company_id || '')}', '${esc(c.company_name || '')}')">
+          data-action="viewEmployees" data-company-id="${esc(c.company_id)}" data-company-name="${esc(c.company_name)}">
           👥 Employees
         </button>
 
         <button class="action-btn btn-payment"
-          onclick="openPaymentModal('${esc(c.company_id || '')}', '${esc(c.company_name || '')}', ${c.user_id})">
+          data-action="openPaymentModal" data-user-id="${esc(c.user_id)}" data-company-id="${esc(c.company_id)}" data-company-name="${esc(c.company_name)}">
           💳 Payment
         </button>
 
         <button class="action-btn ${isPaid ? 'btn-disable' : 'btn-enable'}"
           id="togglebtn-${c.user_id}"
-          onclick="toggleUser('${esc(c.company_id || '')}', ${c.user_id}, ${isPaid})">
+          data-action="toggleUser" data-user-id="${esc(c.user_id)}" data-company-id="${esc(c.company_id)}" data-paid="${isPaid ? 1 : 0}">
           ${isPaid ? '🔴 Disable' : '🟢 Enable'}
         </button>
       </div>
@@ -612,7 +611,6 @@ function resetPayForm() {
   currentPayCompanyId = currentPayUserId = null;
 }
 
-function handleOverlayClick(e, id) { if (e.target === document.getElementById(id)) closeModal(id); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') ['confirmDialog','paymentModal','empModal'].forEach(closeModal); });
 function getInitials(name) {
   if (!name) return '?';
@@ -643,7 +641,8 @@ function esc(s) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 // ═══════════════════════════════════════
@@ -672,6 +671,35 @@ function getFilteredCompanies() {
 function filterCards() {
   renderCards(getFilteredCompanies());
 }
+
+function openVerifyDialog(userId, companyName, companyId) {
+  pendingVerifyUserId = userId;
+  pendingVerifyCompanyId = companyId;
+  document.getElementById('dialogCompanyName').textContent = companyName || companyId;
+  openModal('confirmDialog');
+}
+
+// One delegated listener instead of inline on*= handlers, so the strict
+// Content-Security-Policy (script-src 'self') can stay on.
+document.addEventListener('click', e => {
+  const overlay = e.target.closest('[data-overlay]');
+  if (overlay && e.target === overlay) return closeModal(overlay.dataset.overlay);
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const d = el.dataset;
+  switch (d.action) {
+    case 'login': return login();
+    case 'logout': return logout();
+    case 'closeModal': return closeModal(d.modal);
+    case 'confirmVerify': return confirmVerify();
+    case 'submitPayment': return submitPayment();
+    case 'openVerifyDialog': return openVerifyDialog(d.userId, d.companyName, d.companyId);
+    case 'viewEmployees': return viewEmployees(d.companyId, d.companyName);
+    case 'openPaymentModal': return openPaymentModal(d.companyId, d.companyName, d.userId);
+    case 'toggleUser': return toggleUser(d.companyId, d.userId, d.paid === '1');
+  }
+});
+document.getElementById('searchInput')?.addEventListener('input', filterCards);
 
 // Only the dashboard page loads company data; apiCall's 401 handler redirects
 // to the login page if the cookie is missing or expired.

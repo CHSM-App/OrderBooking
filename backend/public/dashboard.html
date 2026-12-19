@@ -303,7 +303,7 @@
   </div>
   <div class="nav-right">
     <span class="admin-badge">Super Admin</span>
-    <button class="logout-btn" onclick="logout()">Logout</button>
+    <button class="logout-btn" data-action="logout">Logout</button>
   </div>
 </nav>
 
@@ -317,7 +317,7 @@
     <div class="filters">
       <div class="search-box">
         <span>🔍</span>
-        <input type="text" id="searchInput" placeholder="Search company..." oninput="filterCards()"/>
+        <input type="text" id="searchInput" placeholder="Search company..."/>
       </div>
     </div>
   </div>
@@ -328,25 +328,25 @@
 </div>
 
 <!-- ══════ VERIFY DIALOG ══════ -->
-<div class="modal-overlay" id="confirmDialog" onclick="handleOverlayClick(event,'confirmDialog')">
+<div class="modal-overlay" id="confirmDialog" data-overlay="confirmDialog">
   <div class="dialog-box">
     <div class="dialog-icon">🔐</div>
     <h3>Verify Company</h3>
     <p>Are you sure you want to verify <strong id="dialogCompanyName"></strong>? This will mark them as a verified client.</p>
     <div class="dialog-actions">
-      <button class="dialog-cancel" onclick="closeModal('confirmDialog')">Cancel</button>
-      <button class="dialog-confirm" id="dialogConfirmBtn" onclick="confirmVerify()">Yes, Verify</button>
+      <button class="dialog-cancel" data-action="closeModal" data-modal="confirmDialog">Cancel</button>
+      <button class="dialog-confirm" id="dialogConfirmBtn" data-action="confirmVerify">Yes, Verify</button>
     </div>
   </div>
 </div>
 
 <!-- ══════ PAYMENT MODAL ══════ -->
-<div class="modal-overlay" id="paymentModal" onclick="handleOverlayClick(event,'paymentModal')">
+<div class="modal-overlay" id="paymentModal" data-overlay="paymentModal">
   <div class="payment-box">
     <div class="pay-header">
       <div class="pay-header-top">
         <h3>💳 Record Payment</h3>
-        <button class="pay-close-btn" onclick="closeModal('paymentModal')">✕</button>
+        <button class="pay-close-btn" data-action="closeModal" data-modal="paymentModal">✕</button>
       </div>
       <p id="payModalSubtitle">Enter payment details below</p>
     </div>
@@ -374,7 +374,7 @@
         </div>
         <div class="field-error" id="errDate">Please select a payment date.</div>
       </div>
-      <button class="pay-submit" id="paySubmitBtn" onclick="submitPayment()">
+      <button class="pay-submit" id="paySubmitBtn" data-action="submitPayment">
         <span id="payBtnText">Save Payment</span>
       </button>
     </div>
@@ -382,7 +382,7 @@
 </div>
 
 <!-- ══════ EMPLOYEE MODAL ══════ -->
-<div class="modal-overlay" id="empModal" onclick="handleOverlayClick(event,'empModal')">
+<div class="modal-overlay" id="empModal" data-overlay="empModal">
   <div class="emp-modal">
     <div class="emp-modal-header">
       <div class="emp-modal-header-left">
@@ -392,7 +392,7 @@
           <p id="empModalSubtitle">Loading...</p>
         </div>
       </div>
-      <button class="emp-modal-close" onclick="closeModal('empModal')">✕</button>
+      <button class="emp-modal-close" data-action="closeModal" data-modal="empModal">✕</button>
     </div>
 
     <!-- Stats bar -->
