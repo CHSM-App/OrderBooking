@@ -97,7 +97,7 @@ describe('SR-6 cross-tenant access (company id from the URL)', () => {
     const { accessToken } = await login(MOBILES.empA);
     await request(app).get(`/api/employees/${id.empB}`).set(bearer(accessToken)).expect(403);
     await request(app).get('/api/employees').set(bearer(accessToken)).expect(403);
-    await request(app).delete(`/api/shops/${id.shopA}`).set(bearer(accessToken)).expect(403);
+
   });
 });
 

@@ -19,7 +19,8 @@ router.get('/by-region', async (req, res) => {
   res.json(await shops.inRegion(req.user.company_id, Number(req.query.region_id), Number(req.query.type)));
 });
 
-// Multipart form (fields + optional "image"), as the app sends it.
+// Multipart form (fields + optional "image"), as the app sends it. localId is
+// the offline queue's id and makes retries idempotent.
 router.post('/', limits.upload, uploads.single('shop_images'), async (req, res) => {
   const b = req.body;
   try {
@@ -32,9 +33,10 @@ router.post('/', limits.upload, uploads.single('shop_images'), async (req, res) 
       v.id(b.region_id, 'region_id'),
       v.lat(b.latitude), v.lng(b.longitude),
       v.oneOf(b.type, 'type', SHOP_TYPES, { required: true }),
+      v.clientId(b.localId, 'localId'),
     );
     await uploads.verifyStored(req.file);
-    const shopId = await shops.create(req.user, {
+    const { shopId, created, shopImage } = await shops.create(req.user, {
       shop_name: b.shop_name.trim(),
       owner_name: v.blankToNull(b.owner_name),
       address: v.blankToNull(b.address),
@@ -45,12 +47,12 @@ router.post('/', limits.upload, uploads.single('shop_images'), async (req, res) 
       longitude: v.isBlank(b.longitude) ? null : Number(b.longitude),
       type: Number(b.type),
       shop_image: req.file ? uploads.urlFor('shop_images', req.user.company_id, req.file.filename) : null,
+      client_shop_id: v.blankToNull(b.localId),
     });
-    res.status(201).json({
-      success: true,
-      shop_id: shopId,
-      image_url: req.file ? uploads.urlFor('shop_images', req.user.company_id, req.file.filename) : null,
-      message: 'Shop created successfully',
+    // A replayed offline create keeps the first upload; drop the duplicate file.
+    if (!created) await uploads.discard(req.file);
+    res.status(created ? 201 : 200).json({
+      success: true, shop_id: shopId, image_url: shopImage, message: 'Shop created successfully',
     });
   } catch (err) {
     await uploads.discard(req.file);
@@ -72,7 +74,8 @@ router.post('/:id/image', limits.upload, uploads.single('shop_images'), async (r
   }
 });
 
-router.delete('/:id', requireRole('admin'), async (req, res) => {
+// Admins and field staff (the app's shop list lets employees remove shops).
+router.delete('/:id', async (req, res) => {
   await shops.remove(req.user, v.idParam(req.params.id, 'shop_id'));
   res.json({ success: true, message: 'Shop deleted successfully' });
 });

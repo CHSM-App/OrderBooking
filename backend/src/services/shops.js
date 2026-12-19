@@ -26,23 +26,49 @@ async function inRegion(companyId, regionId, type) {
   return r.recordset;
 }
 
+async function findByClientId(pool, companyId, clientShopId) {
+  const r = await pool.request().input('cid', sql.NVarChar(30), companyId).input('cs', sql.NVarChar(64), clientShopId)
+    .query('SELECT shop_id, shop_image FROM dbo.shop_details WHERE company_id = @cid AND client_shop_id = @cs');
+  return r.recordset[0] || null;
+}
+
+// Returns { shopId, created, shopImage }. Idempotent on client_shop_id (the
+// app's offline localId): a retry returns the shop created the first time.
 async function create(user, b) {
   const pool = await getPool();
+  if (b.client_shop_id) {
+    const existing = await findByClientId(pool, user.company_id, b.client_shop_id);
+    if (existing) return { shopId: existing.shop_id, created: false, shopImage: existing.shop_image };
+  }
   if (b.region_id) await assertOwned(pool, 'region', b.region_id, user.company_id, 'region');
-  const r = await pool.request()
+  let r;
+  try {
+    r = await insert(pool, user, b);
+  } catch (err) {
+    if ((err.number === 2627 || err.number === 2601) && b.client_shop_id) {
+      const existing = await findByClientId(pool, user.company_id, b.client_shop_id);
+      if (existing) return { shopId: existing.shop_id, created: false, shopImage: existing.shop_image };
+    }
+    throw err;
+  }
+  const shopId = r.recordset[0].shop_id;
+  await audit(user, 'shop.create', { entityId: shopId, label: b.shop_name });
+  return { shopId, created: true, shopImage: b.shop_image };
+}
+
+function insert(pool, user, b) {
+  return pool.request()
     .input('name', sql.NVarChar(50), b.shop_name).input('owner', sql.NVarChar(50), b.owner_name)
     .input('addr', sql.NVarChar(50), b.address).input('m', sql.NVarChar(50), b.mobile_no)
     .input('email', sql.NVarChar(50), b.email).input('region', sql.Int, b.region_id)
     .input('by', sql.Int, user.id).input('cid', sql.NVarChar(30), user.company_id)
     .input('img', sql.NVarChar(500), b.shop_image).input('lat', sql.Decimal(10, 6), b.latitude)
     .input('lng', sql.Decimal(10, 6), b.longitude).input('type', sql.Int, b.type)
+    .input('cs', sql.NVarChar(64), b.client_shop_id)
     .query(`INSERT INTO dbo.shop_details (shop_name, owner_name, address, mobile_no, email, region_id, created_by,
-              company_id, shop_image, latitude, longitude, type, active_status)
+              company_id, shop_image, latitude, longitude, type, active_status, client_shop_id)
             OUTPUT inserted.shop_id
-            VALUES (@name, @owner, @addr, @m, @email, @region, @by, @cid, @img, @lat, @lng, @type, 0)`);
-  const shopId = r.recordset[0].shop_id;
-  await audit(user, 'shop.create', { entityId: shopId, label: b.shop_name });
-  return shopId;
+            VALUES (@name, @owner, @addr, @m, @email, @region, @by, @cid, @img, @lat, @lng, @type, 0, @cs)`);
 }
 
 async function setImage(user, shopId, url) {

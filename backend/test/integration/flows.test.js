@@ -151,3 +151,14 @@ test('health reports the database', async () => {
   const res = await request(app).get('/api/health').expect(200);
   assert.equal(res.body.status, 'ok');
 });
+
+describe('shops', () => {
+  test('offline create replays idempotently; employees can remove shops', async () => {
+    const form = r => r.field('shop_name', 'Corner Store').field('type', '1').field('localId', 'shop-local-1');
+    const first = await form(request(app).post('/api/shops').set(bearer(emp.accessToken))).expect(201);
+    const again = await form(request(app).post('/api/shops').set(bearer(emp.accessToken))).expect(200);
+    assert.equal(again.body.shop_id, first.body.shop_id);
+    await request(app).delete(`/api/shops/${first.body.shop_id}`).set(bearer(emp.accessToken)).expect(200);
+    await request(app).delete(`/api/shops/${first.body.shop_id}`).set(bearer(emp.accessToken)).expect(404);
+  });
+});
