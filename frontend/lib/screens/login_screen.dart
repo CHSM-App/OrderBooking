@@ -4,8 +4,13 @@ import 'package:order_booking_app/presentation/providers/viewModel_provider.dart
 import 'package:order_booking_app/screens/otp_screen.dart';
 import 'package:order_booking_app/screens/theme.dart';
 
+/// Sign in, or (with [signUp]) the first step of company registration.
+/// Both verify the number by OTP; the server decides what comes next:
+/// a registered number is signed in, a new one continues to the sign-up form.
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({Key? key}) : super(key: key);
+  final bool signUp;
+
+  const LoginScreen({Key? key, this.signUp = false}) : super(key: key);
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -163,8 +168,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Welcome Back! 👋',
+                      Text(
+                        widget.signUp ? 'Create your account 🏢' : 'Welcome Back! 👋',
                         style: TextStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.bold,
@@ -173,7 +178,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Enter your mobile number to continue',
+                        widget.signUp
+                            ? 'Verify your mobile number to register your company'
+                            : 'Enter your mobile number to continue',
                         style: TextStyle(fontSize: 15, color: Colors.grey[600]),
                       ),
                       const SizedBox(height: 40),
@@ -313,26 +320,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Text(
-                            'Don\'t have an account? ',
-                            style: TextStyle(fontSize: 12, color: Colors.grey),
+                          Text(
+                            widget.signUp ? 'Already have an account? ' : 'Don\'t have an account? ',
+                            style: const TextStyle(fontSize: 12, color: Colors.grey),
                           ),
                           GestureDetector(
-                            // Registration starts by verifying the number; an
-                            // unregistered number continues to the sign-up form.
                             onTap: () {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Enter your mobile number above and verify the OTP. '
-                                    'New numbers continue to company registration.',
-                                  ),
+                              Navigator.pushReplacement(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => LoginScreen(signUp: !widget.signUp),
                                 ),
                               );
                             },
-                            child: const Text(
-                              'Sign Up',
-                              style: TextStyle(
+                            child: Text(
+                              widget.signUp ? 'Sign In' : 'Sign Up',
+                              style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
                                 color: Colors.black,
