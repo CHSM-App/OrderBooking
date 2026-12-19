@@ -25,6 +25,11 @@ backend/iisnode/
 # Uploads (runtime user content)
 backend/uploads/*
 !backend/uploads/.gitkeep
+# Legacy upload folders inside routes/ — employee ID proofs (personal data)
+# were committed here once. Never track them; they move to backend/uploads/.
+backend/routes/EmployeeIdProof/
+backend/routes/uploads/
+backend/routes/shop_images/
 
 # Android signing secrets (never commit — provided via CI secrets)
 **/key.properties
