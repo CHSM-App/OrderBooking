@@ -3,7 +3,7 @@ name: Landing page + backend sync
 # Builds the RetailPulse landing page into backend/public/, then commits the whole
 # backend folder (server + fresh landing-page build) onto the `backend` branch as a
 # normal fast-forward commit. The Plesk/IIS host at orderbooking.vengurlatech.com
-# runs `git pull origin backend` to deploy, so history is preserved (no orphan
+# runs `git pull origin backend`, `npm ci --omit=dev` and `npm run migrate -- up` to deploy, so history is preserved (no orphan
 # force-push — a plain pull would otherwise fail with "unrelated histories").
 
 on:
@@ -25,8 +25,14 @@ env:
   BACKEND_BRANCH: backend
 
 jobs:
+  # The host deploys whatever lands on the backend branch: only sync tested code.
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
   sync-backend:
     name: Build landing page + sync backend branch
+    needs: ci
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

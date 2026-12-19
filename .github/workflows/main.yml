@@ -40,13 +40,22 @@ permissions:
   contents: write
 
 env:
-  FLUTTER_CHANNEL: 'stable'
+  # Keep in sync with ci.yml (FLUTTER_VERSION): releases build with the exact
+  # toolchain CI tested.
+  FLUTTER_VERSION: '3.38.5'
+  JAVA_VERSION: '17'
 
 jobs:
+  # Nothing ships unless lint + tests pass on this exact commit.
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
   # ── TAG PUSH: build AAB + APK + IPA → GitHub Releases ──────────────────────
   release:
     name: Release build (AAB + APK + IPA)
     if: github.event_name == 'push'
+    needs: ci
     runs-on: macos-latest
     defaults:
       run:
@@ -57,12 +66,25 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: ${{ env.JAVA_VERSION }}
 
       - uses: subosito/flutter-action@v2
         with:
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
+
+      # The version lives only in pubspec.yaml; the tag must match it
+      # (tag v1.2.3 <-> version: 1.2.3+N).
+      - name: Verify tag matches pubspec version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION=$(grep -E '^version:' pubspec.yaml | sed -E 's/version: *([^+ ]+).*/\1/')
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "Tag $TAG does not match pubspec.yaml version $VERSION"
+            exit 1
+          fi
 
       - name: Get Flutter dependencies
         run: flutter pub get
@@ -123,6 +145,7 @@ jobs:
   playstore:
     name: Publish to Google Play (AAB)
     if: github.event_name == 'workflow_dispatch'
+    needs: ci
     runs-on: macos-latest
     defaults:
       run:
@@ -133,11 +156,12 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: ${{ env.JAVA_VERSION }}
 
       - uses: subosito/flutter-action@v2
         with:
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
 
       - uses: actions/setup-node@v4

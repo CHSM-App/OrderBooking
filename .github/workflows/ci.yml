@@ -1,0 +1,107 @@
+name: CI
+
+# Every push to every branch, and PRs: lint, tests, coverage. Release and
+# deploy workflows (main.yml, landing.yml) only ship what passed here.
+on:
+  push:
+    # `backend` is the generated deploy branch (backend/ flattened to the root
+    # by landing.yml) — it is tested before it is written.
+    branches-ignore: [backend]
+  pull_request:
+  workflow_call:
+
+env:
+  # Toolchain versions — keep in sync with main.yml (FLUTTER_VERSION,
+  # JAVA_VERSION), landing.yml (node-version) and backend/package.json engines.
+  NODE_VERSION: '22'
+  FLUTTER_VERSION: '3.38.5'
+
+jobs:
+  backend:
+    name: Backend lint + tests (SQL Server)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2019-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: ${{ secrets.CI_MSSQL_PASSWORD || 'Ci-Only-Passw0rd!' }}
+        ports:
+          - 1433:1433
+    env:
+      NODE_ENV: test
+      DB_SERVER: localhost
+      DB_PORT: '1433'
+      DB_USER: sa
+      DB_PASSWORD: ${{ secrets.CI_MSSQL_PASSWORD || 'Ci-Only-Passw0rd!' }}
+      DB_NAME: retailpulse_test
+      DB_TRUST_SERVER_CERT: 'true'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - name: Unit tests (coverage gate on domain modules)
+        run: npm test
+      # Same major version as production (SQL Server 2019). Waits up to ~2 min
+      # for the container instead of relying on image-specific sqlcmd paths.
+      - name: Create test database
+        run: |
+          node -e "
+            const sql = require('mssql');
+            const cfg = { server: 'localhost', user: 'sa', password: process.env.DB_PASSWORD, database: 'master',
+                          options: { trustServerCertificate: true } };
+            (async () => {
+              for (let i = 0; i < 24; i++) {
+                try {
+                  const p = await sql.connect(cfg);
+                  await p.request().batch(\"IF DB_ID('retailpulse_test') IS NULL CREATE DATABASE retailpulse_test\");
+                  return process.exit(0);
+                } catch (e) { console.log('waiting for SQL Server:', e.message); await new Promise(r => setTimeout(r, 5000)); }
+              }
+              process.exit(1);
+            })();"
+      - name: Migrations up -> down to baseline -> up
+        run: |
+          node scripts/migrate.js up
+          node scripts/migrate.js down 001
+          node scripts/migrate.js up
+      - name: Integration tests
+        shell: bash # -eo pipefail: a failing test run fails the step despite tee
+        run: npm run test:integration 2>&1 | tee integration.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-test-report
+          path: backend/integration.txt
+
+  app:
+    name: Flutter analyze + tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Infos (mostly withOpacity deprecations) don't fail the build yet;
+      # warnings and errors do. Ratchet to fatal infos once they are cleared.
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test --coverage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-coverage
+          path: frontend/coverage/lcov.info
