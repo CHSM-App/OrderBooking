@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:order_booking_app/core/network/token_provider.dart';
 
 class AppTheme {
 
@@ -507,6 +508,7 @@ class ProductCard extends StatelessWidget {
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
                   child: Image.network(
                     imageUrl,
+                    headers: fileHeaders(imageUrl),
                     height: 170,
                     width: double.infinity,
                     fit: BoxFit.cover,

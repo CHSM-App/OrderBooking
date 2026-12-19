@@ -2,7 +2,8 @@
 // or null, so a route chains them:  assert(str(b.name, 'name', { max: 50 }), int(...))
 // Text limits match the column sizes in db/migrations (the driver would
 // otherwise truncate or fail with an opaque error).
-// Mirrors: frontend lib/utils/validators.dart (keep both in step).
+// The app validates the same fields in its forms; when a rule here changes,
+// update the matching form validator in frontend/lib/screens.
 const { badRequest } = require('./errors');
 
 const isBlank = v => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');

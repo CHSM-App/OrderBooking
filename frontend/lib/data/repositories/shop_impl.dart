@@ -55,15 +55,13 @@ class ShopImpl implements ShopRepository {
       try {
         if (shop.syncAction == 'create') {
           final response = await apiService.addShopDetails(
-            shop.shopId,
+            shop.localId,
             shop.shopName,
             shop.ownerName,
             shop.address,
             shop.mobileNo,
             shop.email,
             shop.regionId,
-            shop.createdBy,
-            shop.companyId,
             shop.latitude,
             shop.longitude,
             shop.type,
@@ -75,26 +73,6 @@ class ShopImpl implements ShopRepository {
           await _deleteLocalSelfieIfAny(shop);
           await local.clearSelfie(shop.localId!);
           await local.markSynced(shop.localId!, serverId);
-        } else if (shop.syncAction == 'update') {
-          await apiService.addShopDetails(
-            shop.shopId,
-            shop.shopName,
-            shop.ownerName,
-            shop.address,
-            shop.mobileNo,
-            shop.email,
-            shop.regionId,
-            shop.createdBy,
-            shop.companyId,
-            shop.latitude,
-            shop.longitude,
-            shop.type,
-            _fileFromPath(shop.shopSelfie),
-          );
-
-          await _deleteLocalSelfieIfAny(shop);
-          await local.clearSelfie(shop.localId!);
-          await local.markSynced(shop.localId!, shop.shopId!);
         } else if (shop.syncAction == 'delete') {
           await _deleteLocalSelfieIfAny(shop);
           await apiService.deleteShop(shop.shopId!);
@@ -130,7 +108,7 @@ class ShopImpl implements ShopRepository {
   // 🔹 Sync Server → Local
   Future<void> syncServerToLocal(String companyId, int regionId,int type) async {
     try {
-      final serverShops = await apiService.getEmpShopList(companyId, regionId,type);
+      final serverShops = await apiService.getEmpShopList(regionId, type);
 
       for (final shop in serverShops) {
         final exists = await local.existsByServerId(shop.shopId!);
@@ -169,6 +147,6 @@ class ShopImpl implements ShopRepository {
   }
 
   Future<List<ShopDetails>> getShopList(String companyId) async {
-    return await apiService.getShopList(companyId);
+    return await apiService.getShopList();
   }
 }

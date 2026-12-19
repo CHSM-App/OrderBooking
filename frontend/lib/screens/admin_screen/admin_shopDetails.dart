@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/shop_viewmodel.dart';
@@ -881,6 +882,7 @@ class _ShopDetailSheet extends StatelessWidget {
                   aspectRatio: 16 / 9,
                   child: Image.network(
                     shop.shopSelfie!.trim(),
+                    headers: fileHeaders(shop.shopSelfie!.trim()),
                     fit: BoxFit.cover,
                     loadingBuilder: (context, child, progress) {
                       if (progress == null) return child;
@@ -979,13 +981,11 @@ class _ShopDetailSheet extends StatelessWidget {
 class _DetailRow extends StatelessWidget {
   final IconData icon;
   final String label, value;
-  final Color? valueColor;
 
   const _DetailRow({
     required this.icon,
     required this.label,
     required this.value,
-    this.valueColor,
   });
 
   @override
@@ -1022,7 +1022,7 @@ class _DetailRow extends StatelessWidget {
                 value,
                 style: TextStyle(
                   fontSize: 14,
-                  color: valueColor ?? _kTextPrimary,
+                  color: _kTextPrimary,
                   fontWeight: FontWeight.w600,
                   height: 1.3,
                 ),

@@ -15,8 +15,13 @@ const _kTextSecondary = Color(0xFF6B6B6B);
 const _kDivider       = Color(0xFFEEEEEE);
 const _kRed           = Color(0xFFDC2626);
 
+/// Company registration. Reached only after the OTP for [mobileNo] was
+/// verified; [signupToken] proves that to the server.
 class AdminSignup extends ConsumerStatefulWidget {
-  const AdminSignup({super.key});
+  final String mobileNo;
+  final String signupToken;
+
+  const AdminSignup({super.key, required this.mobileNo, required this.signupToken});
 
   @override
   ConsumerState<AdminSignup> createState() => _AdminSignupState();
@@ -34,6 +39,7 @@ class _AdminSignupState extends ConsumerState<AdminSignup> {
   @override
   void initState() {
     super.initState();
+    _mobileCtrl.text = widget.mobileNo;
     SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.dark,
@@ -221,6 +227,7 @@ class _AdminSignupState extends ConsumerState<AdminSignup> {
                       // Mobile
                       TextFormField(
                         controller: _mobileCtrl,
+                        readOnly: true,
                         keyboardType: TextInputType.phone,
                         style: const TextStyle(
                             fontSize: 14, color: _kTextPrimary),
@@ -398,22 +405,21 @@ class _AdminSignupState extends ConsumerState<AdminSignup> {
       role_id:     1,
     );
 
-    await ref
+    final error = await ref
         .read(adminloginViewModelProvider.notifier)
-        .addAdminDetails(admin);
-
-    final result = ref.read(adminloginViewModelProvider);
+        .register(widget.signupToken, admin);
 
     if (!mounted) return;
 
-    if (result.error == null) {
-      _snack('Account created successfully!', isError: false);
+    if (error == null) {
+      // The company stays pending until the RetailPulse team approves it.
+      _snack('Registration received. You can sign in once your company is approved.', isError: false);
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(builder: (_) => const LoginScreen()),
       );
     } else {
-      _snack(result.error!, isError: true);
+      _snack(error, isError: true);
     }
   }
 

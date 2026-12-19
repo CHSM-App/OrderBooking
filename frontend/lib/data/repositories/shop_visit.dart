@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/data/api/api_service.dart';
 import 'package:order_booking_app/domain/repository/shop_visit.dart';
 import 'package:order_booking_app/domain/models/employee_visit.dart';
@@ -50,7 +51,9 @@ class VisitImpl implements VisitRepository {
             await local.markSynced(id);
           }
         } catch (e) {
-          await local.incrementRetry(id);
+          // Retries are capped (retry_count >= 5 is skipped), so only count
+          // real rejections; offline/5xx must never drop a visit.
+          if (isPermanentFailure(e)) await local.incrementRetry(id);
         }
       }
     } finally {

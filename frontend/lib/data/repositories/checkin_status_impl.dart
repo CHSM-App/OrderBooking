@@ -17,7 +17,7 @@ class CheckinStatusRequestImpl implements CheckinRepository {
   ) async {
     CheckInStatusRequest? remoteStatus;
     try {
-      remoteStatus = await apiService.checkIn(empId, latitude, longitude);
+      remoteStatus = await apiService.checkIn({'latitude': latitude, 'longitude': longitude});
       await offline.upsertStatus(empId: empId, status: remoteStatus);
     } catch (_) {
       // Ignore remote errors; we still return the local cache.
@@ -37,7 +37,7 @@ class CheckinStatusRequestImpl implements CheckinRepository {
   ) async {
     CheckInStatusRequest? remoteStatus;
     try {
-      remoteStatus = await apiService.checkOut(empId, latitude, longitude);
+      remoteStatus = await apiService.checkOut({'latitude': latitude, 'longitude': longitude});
       await offline.upsertStatus(empId: empId, status: remoteStatus);
     } catch (_) {
       // Ignore remote errors; we still return the local cache.
@@ -52,7 +52,7 @@ class CheckinStatusRequestImpl implements CheckinRepository {
   @override
   Future<CheckInStatusRequest?> fetchTodayStatus(int empId) async {
     try {
-      final list = await apiService.fetchTodayAttendance(empId);
+      final list = await apiService.fetchTodayAttendance();
       final status = list.isNotEmpty ? list.first : null;
       if (status != null) {
         await offline.upsertStatus(empId: empId, status: status);

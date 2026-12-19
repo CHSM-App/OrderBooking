@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/core/storage/token_storage.dart';
+import 'package:order_booking_app/domain/models/auth_session.dart';
 import 'package:order_booking_app/domain/models/login_details.dart';
 import 'package:order_booking_app/domain/models/login_info.dart';
 import 'package:order_booking_app/domain/models/otp_response.dart';
@@ -98,7 +100,6 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
     final mobileNo = await TokenStorage.getValue('mobile_no');
     final email = await TokenStorage.getValue('email');
     final  roleId = await TokenStorage.getValue('role_id');
-    print("RoleId: $roleId");
     final companyName = await TokenStorage.getValue('company_name');
     final token = await TokenStorage.getValue('token');
     final isCheckedIn = await TokenStorage.getValue('isCheckedIn');
@@ -139,37 +140,56 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
     );
   }
 
-  Future<OtpResponse> sendOtp(OtpResponse payload) async {
+  /// Sends an OTP. Returns null on success, else a message for the user.
+  Future<String?> sendOtp(String mobileNo) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
-      final response = await usecase.sendOtp(payload);
+      await usecase.sendOtp(OtpResponse(mobileNo: mobileNo));
       state = state.copyWith(isLoading: false);
-      return response;
+      return null;
     } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
-      return OtpResponse(status: 0, message: "Something went wrong");
+      final message = errorMessage(e);
+      state = state.copyWith(isLoading: false, error: message);
+      return message;
     }
   }
 
-  Future<OtpResponse> verifyOtp(OtpResponse payload) async {
+  /// Verifies an OTP. Throws ApiException/NetworkException with a readable
+  /// message (wrong code, locked number, company awaiting approval...).
+  Future<AuthSession> verifyOtp(String mobileNo, String otp) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
-      final response = await usecase.verifyOtp(payload);
+      final session = await usecase.verifyOtp(mobileNo, otp);
       state = state.copyWith(isLoading: false);
-      return response;
+      return session;
     } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
-      return OtpResponse(status: 0, message: "Something went wrong");
+      state = state.copyWith(isLoading: false, error: errorMessage(e));
+      throw toAppException(e);
     }
   }
 
-  Future<void> addAdminDetails(AdminLogin adminLogin) async {
+  /// New company sign-up. Returns null on success, else a message.
+  Future<String?> register(String signupToken, AdminLogin admin) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
-      await usecase.addAdminDetails(adminLogin);
+      await usecase.register(signupToken, admin);
+      state = state.copyWith(isLoading: false);
+      return null;
+    } catch (e) {
+      final message = errorMessage(e);
+      state = state.copyWith(isLoading: false, error: message);
+      return message;
+    }
+  }
+
+  /// The signed-in admin's own profile (company fields: owner only).
+  Future<void> updateMyAdminDetails(AdminLogin admin) async {
+    state = state.copyWith(isLoading: true, error: null);
+    try {
+      await usecase.updateMyAdminDetails(admin);
       state = state.copyWith(isLoading: false);
     } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
+      state = state.copyWith(isLoading: false, error: errorMessage(e));
     }
   }
 
@@ -201,18 +221,6 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
             ? state.adminDetails
             : AsyncValue.error(e, StackTrace.current),
       );
-    }
-  }
-
-  // ✅ Check phone number is valid
-  Future<void> checkPhoneNumber(String mobileNo) async {
-    state = state.copyWith(phoneCheckResult: const AsyncValue.loading());
-    try {
-      final result = await usecase.checkPhoneNumber(mobileNo);
-      state = state.copyWith(phoneCheckResult: AsyncValue.data(result));
-      await loadFromStorage();
-    } catch (e, st) {
-      state = state.copyWith(phoneCheckResult: AsyncValue.error(e, st));
     }
   }
 
@@ -249,7 +257,7 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
 
-      return {"success": 0, "message": "Something went wrong"};
+      return {"success": 0, "message": errorMessage(e)};
     }
   }
 
@@ -287,7 +295,7 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
       error: e.toString(),
     );
 
-    return {"success": 0, "message": "Something went wrong"};
+    return {"success": 0, "message": errorMessage(e)};
   }
 }
 

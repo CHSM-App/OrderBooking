@@ -5,8 +5,6 @@ import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/domain/models/login_details.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/login_viewmodel.dart';
-import 'package:order_booking_app/screens/admin_screen/add_admin.dart';
-import 'package:order_booking_app/screens/admin_screen/admin_addEmployee.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_help_center.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_list.dart';
 import 'package:order_booking_app/screens/admin_screen/employeelist_screen.dart';
@@ -881,7 +879,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
 
       await ref
           .read(adminloginViewModelProvider.notifier)
-          .addAdminDetails(updatedProfile);
+          .updateMyAdminDetails(updatedProfile);
       await ref
           .read(adminloginViewModelProvider.notifier)
           .fetchAdminDetails(

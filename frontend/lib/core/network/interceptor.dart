@@ -8,7 +8,17 @@ import 'package:order_booking_app/screens/login_screen.dart';
 import '../../data/repositories/auth_impl.dart';
 import 'token_provider.dart';
 
-class TokenInterceptor extends Interceptor {
+/// Adds the access token and renews it on 401.
+///
+/// QueuedInterceptor runs onError calls one at a time, so when several
+/// requests fail with 401 together only the first refreshes; the rest see the
+/// token already changed and just retry. Two refreshes never race (the server
+/// would treat the second as token reuse and end the session).
+///
+/// Only a 401/403 from the refresh endpoint itself ends the session. Network
+/// errors and 5xx during refresh are transient: the request fails, the user
+/// stays signed in.
+class TokenInterceptor extends QueuedInterceptor {
   final Dio dio;
   final Ref ref;
   final AuthImpl authRepository;
@@ -19,74 +29,73 @@ class TokenInterceptor extends Interceptor {
     required this.authRepository,
   });
 
+  static const _retriedKey = 'auth_retried';
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final token = ref.read(tokenProvider).accessToken;
-
     if (token != null && token.isNotEmpty) {
-      options.headers['Authorization'] = "Bearer $token";
+      options.headers['Authorization'] = 'Bearer $token';
     }
-
     handler.next(options);
   }
 
   @override
-  void onError(DioException err, ErrorInterceptorHandler handler) async {
-    if (err.response?.statusCode != 401) {
+  Future<void> onError(DioException err, ErrorInterceptorHandler handler) async {
+    final options = err.requestOptions;
+    if (err.response?.statusCode != 401 ||
+        options.path.contains('api/auth/') ||
+        options.extra[_retriedKey] == true) {
       return handler.next(err);
+    }
+
+    // Another request already refreshed while this one was queued.
+    final current = ref.read(tokenProvider).accessToken;
+    if (current != null && options.headers['Authorization'] != 'Bearer $current') {
+      return _retry(options, handler, err);
     }
 
     final refreshToken = ref.read(tokenProvider).refreshToken;
     if (refreshToken == null || refreshToken.isEmpty) {
-      await ref.read(tokenProvider.notifier).clearTokens();
-      _goToLogin();
+      await _endSession();
       return handler.next(err);
     }
 
     try {
-      final tokenResponse = await authRepository.refreshAccessToken(
-        TokenResponse(refreshToken: refreshToken),
-      );
-
-      await ref
-          .read(tokenProvider.notifier)
-          .saveTokens(
-            tokenResponse.accessToken!,
-            tokenResponse.refreshToken!,
-            tokenResponse.roleId ?? 0,
+      final tokens = await authRepository.refreshAccessToken(TokenResponse(refreshToken: refreshToken));
+      await ref.read(tokenProvider.notifier).saveTokens(
+            tokens.accessToken!,
+            tokens.refreshToken!,
+            tokens.roleId ?? 0,
           );
-
-      return _retryRequest(err, handler);
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) await _endSession();
+      return handler.next(err);
     } catch (_) {
-      await ref.read(tokenProvider.notifier).clearTokens();
-      _goToLogin();
       return handler.next(err);
     }
+    return _retry(options, handler, err);
   }
 
-  Future<void> _retryRequest(
-    DioException err,
-    ErrorInterceptorHandler handler,
-  ) async {
-    final reqOptions = err.requestOptions;
-
-    // Update header with the new access token
-    final newToken = ref.read(tokenProvider).accessToken;
-    reqOptions.headers['Authorization'] = "Bearer $newToken";
-
+  Future<void> _retry(RequestOptions options, ErrorInterceptorHandler handler, DioException original) async {
+    options.extra[_retriedKey] = true;
+    options.headers['Authorization'] = 'Bearer ${ref.read(tokenProvider).accessToken}';
     try {
-      final response = await dio.fetch(reqOptions);
-      handler.resolve(response);
-    } catch (e) {
-      handler.next(err);
+      handler.resolve(await dio.fetch(options));
+    } on DioException catch (e) {
+      handler.next(e);
+    } catch (_) {
+      handler.next(original);
     }
   }
 
-  void _goToLogin() {
+  Future<void> _endSession() async {
+    await ref.read(tokenProvider.notifier).clearTokens();
     Future.microtask(() {
       navigatorKey.currentState?.pushAndRemoveUntil(
-        MaterialPageRoute(builder: (context) => LoginScreen()),
-        (route) => false, // remove all previous screens
+        MaterialPageRoute(builder: (context) => const LoginScreen()),
+        (route) => false,
       );
     });
   }

@@ -32,8 +32,26 @@ class TokenState {
   }
 }
 
+// Current access token for code that builds requests outside Dio (image
+// widgets). Kept in step with TokenNotifier below.
+String? _currentAccessToken;
+
+/// Headers for Image.network: uploaded files (/api/files/...) need the
+/// signed-in user's token; other URLs get none.
+Map<String, String>? fileHeaders(String url) {
+  final token = _currentAccessToken;
+  if (token == null || !url.contains('/api/files/')) return null;
+  return {'Authorization': 'Bearer $token'};
+}
+
 class TokenNotifier extends StateNotifier<TokenState> {
   TokenNotifier() : super(const TokenState());
+
+  @override
+  set state(TokenState value) {
+    _currentAccessToken = value.accessToken;
+    super.state = value;
+  }
 
   /// Load saved tokens at app start
   Future<void> loadTokens() async {
@@ -42,7 +60,7 @@ class TokenNotifier extends StateNotifier<TokenState> {
       state = TokenState(
         accessToken: tokens['accessToken'],
         refreshToken: tokens['refreshToken'],
-        roleId: int.parse(tokens['roleId'] ?? '0'),
+        roleId: int.tryParse(tokens['roleId'] ?? '0') ?? 0,
         isLoading: false,
       );
     } else {
@@ -50,23 +68,10 @@ class TokenNotifier extends StateNotifier<TokenState> {
     }
   }
 
-  /// Save new tokens
-  Future<void> saveTokens(
-    String accessToken,
-    String refreshToken,
-    int roleId,
-  ) async {
-    state = state.copyWith(
-      accessToken: accessToken,
-      refreshToken: refreshToken,
-      roleId: roleId,
-    );
-    // state = TokenState(accessToken: accessToken, refreshToken: refreshToken, roleId: roleId);
+  Future<void> saveTokens(String accessToken, String refreshToken, int roleId) async {
+    state = state.copyWith(accessToken: accessToken, refreshToken: refreshToken, roleId: roleId);
     await TokenStorage.saveTokens(accessToken, refreshToken, roleId);
- 
   }
-
-
 
   /// Clear tokens and trigger logout
   Future<void> clearTokens() async {

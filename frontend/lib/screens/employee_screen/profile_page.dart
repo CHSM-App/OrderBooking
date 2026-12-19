@@ -490,6 +490,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                             ? ClipOval(
                                 child: Image.network(
                                   imageUrl,
+                                  headers: fileHeaders(imageUrl),
                                   width: 64,
                                   height: 64,
                                   fit: BoxFit.cover,

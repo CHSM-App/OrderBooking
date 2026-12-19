@@ -8,16 +8,7 @@ class AuthImpl implements AuthRepository {
   AuthImpl(this.apiService);
 
   @override
-  Future<TokenResponse> createLogin(TokenResponse token) {
-    return apiService.createLogin(token);
-  }
-
-  @override
-  Future<TokenResponse>refreshAccessToken(TokenResponse refreshToken) {
+  Future<TokenResponse> refreshAccessToken(TokenResponse refreshToken) {
     return apiService.refreshAccessToken(refreshToken);
   }
-  
-
-        
 }
-

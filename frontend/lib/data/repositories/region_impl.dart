@@ -1,3 +1,4 @@
+import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/data/api/api_service.dart';
 import 'package:order_booking_app/data/local/offline_region_dao.dart';
 
@@ -12,11 +13,12 @@ class RegionImplOffline implements RegionRepooffline {
 
   @override
   Future<dynamic> addRegion(Region region) {
-    return apiService.addRegion(region);
+    final id = region.regionId;
+    return id != null && id > 0 ? apiService.updateRegion(id, region) : apiService.addRegion(region);
   }
 
   Future<void> pullServerToLocal(String companyId) async {
-    final serverRegions = await apiService.fetchRegionList(companyId);
+    final serverRegions = await apiService.fetchRegionList();
 
     if (serverRegions.isEmpty) {
       await local.deleteRegionsNotIn([]);
@@ -61,7 +63,13 @@ class RegionImplOffline implements RegionRepooffline {
     int regionId,
     String companyId,
   ) async {
-    final response = await apiService.deleteRegion(regionId, companyId);
-    return response as Map<String, dynamic>;
+    // Keeps the screen's {status, message} contract; the API answers 409 when
+    // the region still has shops or employees.
+    try {
+      final response = await apiService.deleteRegion(regionId);
+      return {'status': 1, 'message': (response as Map)['message'] ?? 'Region deleted'};
+    } catch (e) {
+      return {'status': 0, 'message': errorMessage(e)};
+    }
   }
 }

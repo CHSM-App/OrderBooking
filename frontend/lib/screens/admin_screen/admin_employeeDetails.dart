@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/domain/models/employee.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
@@ -551,6 +552,7 @@ class _EmployeeDetailsPageState extends ConsumerState<EmployeeDetailsPage> {
               maxScale: 4.0,
               child: Image.network(
                 imageUrl,
+                headers: fileHeaders(imageUrl),
                 fit: BoxFit.contain,
                 errorBuilder: (context, error, stackTrace) {
                   return const SizedBox(

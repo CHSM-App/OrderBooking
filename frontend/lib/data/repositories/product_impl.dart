@@ -28,7 +28,7 @@ class ProductImpl implements ProductRepository {
 @override
 Future<void> syncRemoteToLocal(String companyId) async {
   try {
-    final remoteProducts = await api.fetchProductList(companyId);
+    final remoteProducts = await api.fetchProductList();
 
     if (remoteProducts.isEmpty) {
       await local.deleteProductsNotIn([]);
@@ -72,9 +72,8 @@ Future<void> syncRemoteToLocal(String companyId) async {
 
   Future<List<ProductData>> productReport(String companyId) async {
     try {
-      return await api.productReport(companyId);
+      return await api.productReport();
     } catch (e) {
-      print('Failed to fetch product report: $e');
       rethrow;
     }
   }

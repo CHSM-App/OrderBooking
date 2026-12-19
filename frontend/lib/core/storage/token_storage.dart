@@ -1,69 +1,50 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+/// Secure storage (Keystore / Keychain) for the session and cached profile.
+///
+/// Every call runs through one serial queue: concurrent writes can corrupt the
+/// store on some Android devices. The session (access + refresh token + role)
+/// is one JSON value, written in a single call, so a kill mid-write can never
+/// leave an access token paired with another session's refresh token.
 class TokenStorage {
-
-  static const _accessTokenKey = 'ACCESS_TOKEN';
-  static const _refreshTokenKey = 'REFRESH_TOKEN';
-  static const _roleIdKey = 'ROLE_ID';
-
+  static const _sessionKey = 'SESSION';
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
 
-  /// SAVE TOKENS
-  static Future<void> saveTokens(
-      String accessToken,
-      String refreshToken,
-      int roleId,
-      ) async {
+  static Future<void> _tail = Future.value();
 
-    await _storage.write(key: _accessTokenKey, value: accessToken);
-
-    await _storage.write(key: _refreshTokenKey, value: refreshToken);
-
-    await _storage.write(key: _roleIdKey, value: roleId.toString());
-
+  static Future<T> _serial<T>(Future<T> Function() op) {
+    final result = _tail.then((_) => op());
+    _tail = result.then((_) {}, onError: (_) {});
+    return result;
   }
 
-  /// GET TOKENS
-  static Future<Map<String, String>?> getTokens() async {
-
-    final access = await _storage.read(key: _accessTokenKey);
-
-    final refresh = await _storage.read(key: _refreshTokenKey);
-
-    final roleId = await _storage.read(key: _roleIdKey);
-
-    if (access != null && refresh != null && roleId != null) {
-
-      return {
-        "accessToken": access,
-        "refreshToken": refresh,
-        "roleId": roleId,
-      };
-
-    }
-
-    return null;
+  static Future<void> saveTokens(String accessToken, String refreshToken, int roleId) {
+    final value = jsonEncode({'accessToken': accessToken, 'refreshToken': refreshToken, 'roleId': '$roleId'});
+    return _serial(() => _storage.write(key: _sessionKey, value: value));
   }
 
-
-
-  /// CLEAR ALL
-  static Future<void> clear() async {
-
-    await _storage.deleteAll();
-
+  static Future<Map<String, String>?> getTokens() {
+    return _serial(() async {
+      final raw = await _storage.read(key: _sessionKey);
+      if (raw == null) return null;
+      try {
+        final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        if (map['accessToken'] == null || map['refreshToken'] == null) return null;
+        return map.map((k, v) => MapEntry(k, v.toString()));
+      } catch (_) {
+        return null; // unreadable: treat as signed out
+      }
+    });
   }
 
+  /// Signs out: removes the session and every cached profile value.
+  static Future<void> clear() => _serial(() => _storage.deleteAll());
 
-  /// OTHER VALUES
-  static Future<void> saveValue(String key, String value) async {
-    await _storage.write(key: key, value: value);
-  }
+  static Future<void> saveValue(String key, String value) =>
+      _serial(() => _storage.write(key: key, value: value));
 
-  static Future<String?> getValue(String key) async {
-    return await _storage.read(key: key);
-  }
-
+  static Future<String?> getValue(String key) => _serial(() => _storage.read(key: key));
 }
-
-

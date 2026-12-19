@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/domain/models/attendance.dart';
+import 'package:order_booking_app/domain/models/auth_session.dart';
 import 'package:order_booking_app/domain/models/checkin_status.dart';
 import 'package:order_booking_app/domain/models/employee.dart';
 import 'package:order_booking_app/domain/models/employeeMap.dart';
@@ -12,7 +13,6 @@ import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/domain/models/employee_visit.dart';
 import 'package:order_booking_app/domain/models/otp_response.dart';
 import 'package:order_booking_app/domain/models/product.dart';
-// import 'package:order_booking_app/domain/models/product_details_response.dart';
 import 'package:order_booking_app/domain/models/product_response.dart';
 import 'package:order_booking_app/domain/models/product_data.dart';
 import 'package:order_booking_app/domain/models/region.dart';
@@ -22,205 +22,178 @@ import 'package:order_booking_app/domain/models/visite.dart';
 import 'package:retrofit/retrofit.dart';
 part 'api_service.g.dart';
 
-@RestApi(baseUrl: baseUrl) // <-- replace with your base URL
+/// The RetailPulse API (backend/src/routes). The company and the signed-in
+/// user always come from the access token, so no endpoint takes a company id.
+@RestApi(baseUrl: baseUrl)
 abstract class ApiService {
   factory ApiService(Dio dio, {String baseUrl}) = _ApiService;
 
-  //ADMIN API
-
-  //GET API
-  @GET("/")
+  @GET("api/health")
   Future<HttpResponse> checkHealth();
 
-  @GET("users/checkMobile/{company_id}/{emp_mobile}/{emp_id}")
-  Future<dynamic> checkMobileExists(
-    @Path("emp_mobile") String empMobile,
-    @Path("company_id") String companyId,
-    @Path("emp_id") int empId,
-  );
-
-  @GET("users/employeeList/{company_id}")
-  Future<List<EmployeeLogin>> getEmployeeList(
-    @Path("company_id") String companyId,
-  );
-
-  @GET("users/employeeDetails/{emp_id}")
-  Future<List<EmployeeLogin>> fetchEmployeeDetails(@Path("emp_id") int empId);
-
-  @GET("users/adminDetails/{mobile_no}")
-  Future<List<AdminLogin>> fetchAdminDetails(
-    @Path("mobile_no") String mobileNo,
-  );
-
-  @GET("users/fetchAdmins/{company_id}")
-  Future<List<AdminLogin>> fetchAdmins(@Path("company_id") String companyId);
-
-  @GET("users/shopList/{company_id}")
-  Future<List<ShopDetails>> getShopList(@Path("company_id") String companyId);
-
-  @GET("users/regionList/{company_id}")
-  Future<List<Region>> fetchRegionList(@Path("company_id") String companyId);
-
-  //Login Check
-  @GET("login/checkPhone")
-  Future<List<LoginInfo>> CheckPhone(@Query("mobile_no") String mobileNo);
-
-  @GET("users/getAllOrders/{company_id}")
-  Future<List<Order>> getOrderList(@Path("company_id") String companyId);
-
-  @GET("users/getAttendanceReport/{company_id}")
-  Future<List<AttendanceReport>> getAttendanceReport(
-    @Path("company_id") String companyId,
-  );
-
-  @GET("users/getEmployeeLocationOrders/{emp_id}")
-  Future<List<EmployeeVisit>> getEmployeeVisitLocation(
-    @Path("emp_id") int empId,
-  );
-
-  @GET("users/getEmployeeAttendance/{emp_id}")
-  Future<List<CheckInStatusRequest>> getAttendance(@Path("emp_id") int emp_id);
-
-  //POST API
-  @POST("login/CreateLogin")
-  Future<TokenResponse> createLogin(@Body() TokenResponse tokenResponse);
-
-  @POST("login/refreshAccessToken")
-  Future<TokenResponse> refreshAccessToken(@Body() TokenResponse tokenResponse);
-
-  @POST("insert/employee")
-  Future<dynamic> addEmployee(@Body() EmployeeLogin employeeLogin);
-
-  @POST("login/logout")
-  Future<dynamic> logOut(@Body() TokenResponse tokenResponse);
-
-  @POST("login/send-otp")
+  // ── Auth ────────────────────────────────────────────────────────────────
+  @POST("api/auth/otp/send")
   Future<OtpResponse> sendOtp(@Body() OtpResponse otpRequest);
 
-  @POST("login/verify-otp")
-  Future<OtpResponse> verifyOtp(@Body() OtpResponse otpRequest);
+  @POST("api/auth/otp/verify")
+  Future<AuthSession> verifyOtp(@Body() Map<String, dynamic> body);
 
-  @POST("login/addAdminDetails")
-  Future<dynamic> addAdminDetails(@Body() AdminLogin adminLogin);
+  /// [authorization] is "Bearer <signupToken>" from verifyOtp.
+  @POST("api/auth/register")
+  Future<dynamic> register(@Header("Authorization") String authorization, @Body() Map<String, dynamic> body);
 
-  @POST("insert/addMultipleAdmins")
-  Future<dynamic> addUpdateAdmin(@Body() AdminLogin admin);
+  @POST("api/auth/refresh")
+  Future<TokenResponse> refreshAccessToken(@Body() TokenResponse tokenResponse);
 
-  @POST("insert/deleteAdmin/{admin_id}")
-  Future<dynamic> deleteAdmin(@Path("admin_id") int adminId);
+  @POST("api/auth/logout")
+  Future<dynamic> logOut(@Body() TokenResponse tokenResponse);
 
-  @POST("insert/addRegion")
+  @GET("api/auth/me")
+  Future<LoginInfo> me();
+
+  // ── Admins ──────────────────────────────────────────────────────────────
+  @GET("api/admins/me")
+  Future<List<AdminLogin>> fetchAdminDetails();
+
+  @PUT("api/admins/me")
+  Future<dynamic> updateMyAdminDetails(@Body() Map<String, dynamic> body);
+
+  @GET("api/admins")
+  Future<List<AdminLogin>> fetchAdmins();
+
+  @POST("api/admins")
+  Future<dynamic> addAdmin(@Body() Map<String, dynamic> body);
+
+  @PUT("api/admins/{id}")
+  Future<dynamic> updateAdmin(@Path("id") int adminId, @Body() Map<String, dynamic> body);
+
+  @DELETE("api/admins/{id}")
+  Future<dynamic> deleteAdmin(@Path("id") int adminId);
+
+  // ── Employees ───────────────────────────────────────────────────────────
+  @GET("api/employees")
+  Future<List<EmployeeLogin>> getEmployeeList();
+
+  @GET("api/employees/me")
+  Future<List<EmployeeLogin>> fetchMyEmployeeInfo();
+
+  @GET("api/employees/mobile-check")
+  Future<dynamic> checkMobileExists(@Query("mobile") String mobile, @Query("exclude_emp_id") int excludeEmpId);
+
+  @GET("api/employees/{id}")
+  Future<List<EmployeeLogin>> fetchEmployeeDetails(@Path("id") int empId);
+
+  @POST("api/employees")
+  Future<dynamic> addEmployee(@Body() EmployeeLogin employeeLogin);
+
+  @PUT("api/employees/{id}")
+  Future<dynamic> updateEmployee(@Path("id") int empId, @Body() EmployeeLogin employeeLogin);
+
+  /// Deactivates an active employee, re-activates a deactivated one.
+  @POST("api/employees/{id}/toggle-active")
+  Future<dynamic> toggleEmployeeActive(@Path("id") int empId);
+
+  @MultiPart()
+  @POST("api/employees/{id}/id-proof")
+  Future<dynamic> uploadEmployeeIdProof(@Path("id") int empId, @Part(name: "image") File image);
+
+  @GET("api/employees/{id}/attendance")
+  Future<List<CheckInStatusRequest>> getAttendance(@Path("id") int empId);
+
+  @GET("api/employees/{id}/visits")
+  Future<List<EmployeeMap>> getEmployeeVisit(@Path("id") int empId);
+
+  @GET("api/employees/{id}/visit-points")
+  Future<List<EmployeeVisit>> getEmployeeVisits(@Path("id") int empId);
+
+  @GET("api/employees/{id}/visit-orders")
+  Future<List<EmployeeVisit>> getEmployeeVisitLocation(@Path("id") int empId);
+
+  // ── Attendance ──────────────────────────────────────────────────────────
+  @POST("api/attendance/check-in")
+  Future<CheckInStatusRequest> checkIn(@Body() Map<String, dynamic> body);
+
+  @POST("api/attendance/check-out")
+  Future<CheckInStatusRequest> checkOut(@Body() Map<String, dynamic> body);
+
+  @GET("api/attendance/today")
+  Future<List<CheckInStatusRequest>> fetchTodayAttendance();
+
+  @GET("api/attendance/report")
+  Future<List<AttendanceReport>> getAttendanceReport();
+
+  // ── Visits ──────────────────────────────────────────────────────────────
+  @POST("api/visits")
+  Future<dynamic> addLocation(@Body() VisitPayload visit);
+
+  // ── Regions ─────────────────────────────────────────────────────────────
+  @GET("api/regions")
+  Future<List<Region>> fetchRegionList();
+
+  @POST("api/regions")
   Future<dynamic> addRegion(@Body() Region region);
 
-  @POST("insert/addProduct")
-  Future<ProductResponse> addOrUpdateProduct(@Body() Product product);
+  @PUT("api/regions/{id}")
+  Future<dynamic> updateRegion(@Path("id") int regionId, @Body() Region region);
 
-  @DELETE("index/deleteProductSubTypes")
-  Future<ProductResponse> deleteProductSubType(@Body() List<int> sub_item_ids);
+  @DELETE("api/regions/{id}")
+  Future<dynamic> deleteRegion(@Path("id") int regionId);
 
-  @DELETE("index/deleteEmployee/{emp_id}")
-  Future<EmployeeLogin> deleteEmployee(@Path("emp_id") int empId);
+  // ── Shops ───────────────────────────────────────────────────────────────
+  @GET("api/shops")
+  Future<List<ShopDetails>> getShopList();
 
+  @GET("api/shops/by-region")
+  Future<List<ShopDetails>> getEmpShopList(@Query("region_id") int regionId, @Query("type") int type);
+
+  /// [localId] makes an offline retry return the shop created the first time.
   @MultiPart()
-  @POST("upload/EmployeeIdProof")
-  Future<dynamic> uploadEmployeeIdProof(
-    @Part(name: "image") File images,
-    @Part(name: "emp_id") String empId,
-  );
-
-  @MultiPart()
-  @POST("upload/shopImage")
-  Future<dynamic> uploadShopImage(
-    @Part(name: "image") File image,
-    @Part(name: "shop_id") String shopId,
-  );
-
-  // DELETE API
-  @DELETE("index/deleteRegion/{region_id}/{company_id}")
-  Future<dynamic> deleteRegion(
-    @Path("region_id") int regionId,
-    @Path("company_id") String companyId,
-  );
-
-  //EMPLOYEE API------------------------------------------------------------------------------------------------------------
-
-  //GET API
-  @GET("users/fetchEmployeeInfo/{mobile_no}")
-  Future<List<EmployeeLogin>> fetchEmployeeInfo(
-    @Path("mobile_no") String mobileNo,
-  );
-
-  @GET("users/employeeShopList/{company_id}/{region_id}/{type}")
-  Future<List<ShopDetails>> getEmpShopList(
-    @Path("company_id") String companyId,
-    @Path("region_id") int regionID,
-    @Path("type") int type,
-  );
-
-  @GET("users/current/{emp_id}")
-  Future<List<CheckInStatusRequest>> fetchTodayAttendance(
-    @Path("emp_id") int empId,
-  );
-
-  //Products
-  @GET("users/productList/{company_id}")
-  Future<List<Product>> fetchProductList(@Path("company_id") String companyId);
-
-  @GET("users/getOrders/{emp_id}")
-  Future<List<Order>> getOrders(@Path("emp_id") int empId);
-
-  @GET("users/employeeVisits/{emp_id}")
-  Future<List<EmployeeVisit>> getEmployeeVisits(@Path("emp_id") int empId);
-
-  @GET("users/getEmployeeVisits/{emp_id}")
-  Future<List<EmployeeMap>> getEmployeeVisit(@Path("emp_id") int empId);
-
-  @GET("users/productReport/{company_id}")
-  Future<List<ProductData>> productReport(@Path("company_id") String companyId);
-
-  //POST API
-  @MultiPart()
-  @POST("insert/addShopDetails")
+  @POST("api/shops")
   Future<dynamic> addShopDetails(
-    @Part(name: "shop_id") int? shopId,
+    @Part(name: "localId") String? localId,
     @Part(name: "shop_name") String? shopName,
     @Part(name: "owner_name") String? ownerName,
     @Part(name: "address") String? address,
     @Part(name: "mobile_no") String? mobileNo,
     @Part(name: "email") String? email,
     @Part(name: "region_id") int? regionId,
-    @Part(name: "created_by") int? createdBy,
-    @Part(name: "company_id") String? companyId,
     @Part(name: "latitude") double? latitude,
     @Part(name: "longitude") double? longitude,
     @Part(name: "type") int? type,
     @Part(name: "image") File? image,
   );
 
-  @POST("insert/addLocation")
-  Future<dynamic> addLocation(@Body() VisitPayload shopDetails);
+  @MultiPart()
+  @POST("api/shops/{id}/image")
+  Future<dynamic> uploadShopImage(@Path("id") int shopId, @Part(name: "image") File image);
 
-  @POST("insert/checkIn/{emp_id}/{latitude}/{longitude}")
-  Future<CheckInStatusRequest> checkIn(
-    @Path("emp_id") int empId,
-    @Path("latitude") double latitude,
-    @Path("longitude") double longitude,
-  );
+  @DELETE("api/shops/{id}")
+  Future<dynamic> deleteShop(@Path("id") int shopId);
 
-  @POST("insert/checkOut/{emp_id}/{latitude}/{longitude}")
-  Future<CheckInStatusRequest> checkOut(
-    @Path("emp_id") int empId,
-    @Path("latitude") double latitude,
-    @Path("longitude") double longitude,
-  );
+  // ── Products ────────────────────────────────────────────────────────────
+  @GET("api/products")
+  Future<List<Product>> fetchProductList();
 
-  @POST("insert/addOrder")
-  Future<dynamic> addOrder(@Body() Order product);
+  @POST("api/products")
+  Future<ProductResponse> addOrUpdateProduct(@Body() Product product);
 
-  @POST("insert/markDelivered")
-  Future<dynamic> markDelivered(@Body() List<Map<String, dynamic>> payload);
+  @DELETE("api/products/subtypes")
+  Future<ProductResponse> deleteProductSubType(@Body() List<int> subItemIds);
 
-  // DELETE API
-  @DELETE("index/deleteShop/{shop_id}")
-  Future<dynamic> deleteShop(@Path("shop_id") int shopId);
+  @GET("api/products/report")
+  Future<List<ProductData>> productReport();
+
+  // ── Orders ──────────────────────────────────────────────────────────────
+  @GET("api/orders")
+  Future<List<Order>> getOrderList();
+
+  @GET("api/orders/mine")
+  Future<List<Order>> getOrders();
+
+  /// Order.localOrderId makes an offline retry return the first order (200).
+  @POST("api/orders")
+  Future<dynamic> addOrder(@Body() Order order);
+
+  @POST("api/orders/deliver")
+  Future<dynamic> markDelivered(@Body() dynamic payload); // [{order_id, delivered_on}]
 }

@@ -1,11 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
-import 'package:order_booking_app/screens/admin_screen/admin_signUp.dart';
 import 'package:order_booking_app/screens/otp_screen.dart';
 import 'package:order_booking_app/screens/theme.dart';
-import 'package:order_booking_app/presentation/viewModels/login_viewmodel.dart';
-import 'package:order_booking_app/domain/models/otp_response.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({Key? key}) : super(key: key);
@@ -19,16 +16,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   final TextEditingController _mobileController = TextEditingController();
   late AnimationController _controller;
   bool _isFocused = false;
-  bool _shouldReact = false;
-
-  // Demo numbers — real API runs normally, only verifyOtp is skipped
-  static const Map<String, String> _demoAccounts = {
-    '9000000001': '123456', // Admin
-    '9000000002': '123456', // ASM
-    '9000000003': '123456', // Sales Officer
-    '9000000004': '123456', //staff_admin
-  };
-
+  bool _sending = false;
 
   @override
   void initState() {
@@ -38,7 +26,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       vsync: this,
     );
     _controller.forward();
-    _shouldReact = false;
   }
 
   @override
@@ -48,7 +35,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     super.dispose();
   }
 
-  void _onContinue() {
+  // Sends the OTP straight away: no account lookup before the code is
+  // verified (that told anyone whether a number was registered). Store-review
+  // demo numbers are handled by the server (DEMO_MOBILES).
+  Future<void> _onContinue() async {
     final mobile = _mobileController.text.trim();
     if (mobile.length != 10 || !RegExp(r'^[0-9]+$').hasMatch(mobile)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -57,71 +47,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       return;
     }
 
-    _shouldReact = true;
-    ref.read(adminloginViewModelProvider.notifier).checkPhoneNumber(mobile);
+    setState(() => _sending = true);
+    final error = await ref.read(adminloginViewModelProvider.notifier).sendOtp(mobile);
+    if (!mounted) return;
+    setState(() => _sending = false);
+    if (error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('OTP sent successfully!')),
+    );
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => OTPScreen(phoneNumber: mobile)),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(adminloginViewModelProvider);
-
-    ref.listen<AdminloginState>(adminloginViewModelProvider, (prev, next) async {
-      if (!_shouldReact) return;
-
-      next.phoneCheckResult.whenOrNull(
-        loading: () {},
-        data: (list) async {
-          _shouldReact = false;
-          if (list.isNotEmpty) {
-            final mobileNo = _mobileController.text.trim();
-            final otpResponse = await ref
-                .read(adminloginViewModelProvider.notifier)
-                .sendOtp(OtpResponse(mobileNo: mobileNo));
-            if (!mounted) return;
-            if ((otpResponse.status ?? 0) != 1) {
-              final message =
-                  (otpResponse.message?.isNotEmpty ?? false)
-                      ? otpResponse.message!
-                      : 'Unable to send OTP. Please try again.';
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(message)),
-              );
-              return;
-            } else {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('OTP sent successfully!')),
-              );
-            }
-
-            final user = list.first;
-            // Pass demoOtp only for demo numbers, null for real users
-            final demoOtp = _demoAccounts[mobileNo];
-
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(
-                builder: (_) => OTPScreen(
-                  phoneNumber: mobileNo,
-                  loginInfo: user,
-                  demoOtp: demoOtp,
-                ),
-              ),
-            );
-          } else {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('User not found!')),
-            );
-          }
-        },
-        error: (e, _) {
-          _shouldReact = false;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Something went wrong. Try again')),
-          );
-        },
-      );
-    });
-
     return Scaffold(
       resizeToAvoidBottomInset: true,
       body: Container(
@@ -312,7 +256,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                         width: double.infinity,
                         height: 58,
                         child: ElevatedButton(
-                          onPressed: state.phoneCheckResult is AsyncLoading
+                          onPressed: _sending
                               ? null
                               : _onContinue,
                           style: ElevatedButton.styleFrom(
@@ -321,7 +265,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                               borderRadius: BorderRadius.circular(16),
                             ),
                           ),
-                          child: state.phoneCheckResult is AsyncLoading
+                          child: _sending
                               ? const SizedBox(
                                   height: 24,
                                   width: 24,
@@ -374,11 +318,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                             style: TextStyle(fontSize: 12, color: Colors.grey),
                           ),
                           GestureDetector(
+                            // Registration starts by verifying the number; an
+                            // unregistered number continues to the sign-up form.
                             onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => const AdminSignup(),
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Enter your mobile number above and verify the OTP. '
+                                    'New numbers continue to company registration.',
+                                  ),
                                 ),
                               );
                             },

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
@@ -280,6 +281,7 @@ class _AddEmployeeFormState extends ConsumerState<AddEmployeeForm> {
                             ? Image.file(idProofFile!, fit: BoxFit.contain)
                             : Image.network(
                                 existingIdProofUrl!,
+                                headers: fileHeaders(existingIdProofUrl!),
                                 fit: BoxFit.contain,
                                 loadingBuilder:
                                     (context, child, loadingProgress) {
@@ -1217,6 +1219,7 @@ class _AddEmployeeFormState extends ConsumerState<AddEmployeeForm> {
                                               fit: BoxFit.cover)
                                           : Image.network(
                                               existingIdProofUrl!,
+                                              headers: fileHeaders(existingIdProofUrl!),
                                               width: 50,
                                               height: 50,
                                               fit: BoxFit.cover,
@@ -1500,6 +1503,7 @@ class _ImageViewerPage extends StatelessWidget {
         child: Center(
           child: Image.network(
             imageUrl!,
+            headers: fileHeaders(imageUrl!),
             fit: BoxFit.contain,
             loadingBuilder: (context, child, loadingProgress) {
               if (loadingProgress == null) return child;

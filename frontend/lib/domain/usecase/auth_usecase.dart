@@ -6,12 +6,7 @@ class AuthUsecase {
 
   AuthUsecase(this.authRepository);
 
-  Future<TokenResponse> createLogin(TokenResponse token) {
-    return authRepository.createLogin(token);
-  }
   Future<TokenResponse> refreshAccessToken(TokenResponse refreshToken) {
     return authRepository.refreshAccessToken(refreshToken);
   }
-    
-  
 }

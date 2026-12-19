@@ -17,12 +17,15 @@ class EmployeeloginImpl implements EmployeeloginRepository {
 
   @override
   Future<dynamic> addEmployee(EmployeeLogin employeeLogin) {
-    return apiService.addEmployee(employeeLogin);
+    final id = employeeLogin.empId;
+    return id != null && id > 0
+        ? apiService.updateEmployee(id, employeeLogin)
+        : apiService.addEmployee(employeeLogin);
   }
 
   @override
   Future<List<EmployeeLogin>> getEmployeeList(String companyId) {
-    return apiService.getEmployeeList(companyId);
+    return apiService.getEmployeeList();
   }
 
   @override
@@ -33,7 +36,7 @@ class EmployeeloginImpl implements EmployeeloginRepository {
 @override
 Future<List<EmployeeLogin>> fetchEmployeeInfo(String mobileNo) async {
   try {
-    final response = await apiService.fetchEmployeeInfo(mobileNo);
+    final response = await apiService.fetchMyEmployeeInfo();
 
     if (response.isNotEmpty) {
       // Save first employee offline
@@ -42,7 +45,7 @@ Future<List<EmployeeLogin>> fetchEmployeeInfo(String mobileNo) async {
       return response; // Return API list
     }
   } catch (e) {
-    print("API failed, loading offline data");
+    // Offline or server error: fall back to the cached profile below.
   }
 
   // If API fails → get from offline
@@ -58,13 +61,15 @@ Future<List<EmployeeLogin>> fetchEmployeeInfo(String mobileNo) async {
 
 
   @override
-  Future<EmployeeLogin> deleteEmployee(int empId) {
-    return apiService.deleteEmployee(empId);
+  Future<EmployeeLogin> deleteEmployee(int empId) async {
+    // Toggles active/inactive; the response carries success/active_status/message.
+    final res = await apiService.toggleEmployeeActive(empId);
+    return EmployeeLogin.fromJson(Map<String, dynamic>.from(res as Map));
   }
 
   @override
   Future<dynamic> checkMobileExists(String mobileNo, String companyId, int empId) {
-    return apiService.checkMobileExists(mobileNo, companyId, empId);
+    return apiService.checkMobileExists(mobileNo, empId);
   }
 
   @override
@@ -74,7 +79,7 @@ Future<List<EmployeeLogin>> fetchEmployeeInfo(String mobileNo) async {
 
   @override
   Future uploadEmployeeIdProof(File image, String empId) {
-    return apiService.uploadEmployeeIdProof(image, empId);
+    return apiService.uploadEmployeeIdProof(int.parse(empId), image);
   }
 
   @override
@@ -84,6 +89,6 @@ Future<List<EmployeeLogin>> fetchEmployeeInfo(String mobileNo) async {
 
    @override
   Future<List<AttendanceReport>> getAttendanceReport(String companyId) {
-    return apiService.getAttendanceReport(companyId);
+    return apiService.getAttendanceReport();
   }
 }

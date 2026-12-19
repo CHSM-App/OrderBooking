@@ -1,6 +1,7 @@
 import 'package:order_booking_app/core/storage/token_storage.dart';
 import 'package:order_booking_app/data/api/api_service.dart';
 import 'package:order_booking_app/data/local/logout_dao.dart';
+import 'package:order_booking_app/domain/models/auth_session.dart';
 import 'package:order_booking_app/domain/models/login_details.dart';
 import 'package:order_booking_app/domain/models/login_info.dart';
 import 'package:order_booking_app/domain/models/otp_response.dart';
@@ -8,20 +9,59 @@ import 'package:order_booking_app/domain/models/token_response.dart';
 
 import 'package:order_booking_app/domain/repository/login_repo.dart';
 
+/// Profile fields the app reads from secure storage (AdminloginViewModel.loadFromStorage).
+Future<void> saveLoginProfile(LoginInfo user) async {
+  final values = {
+    'user_id': user.userId,
+    'name': user.name,
+    'mobile_no': user.mobileNo,
+    'email': user.email,
+    'role_id': user.roleId,
+    'company_name': user.companyName,
+    'isCheckedIn': user.isCheckedIn,
+    'company_id': user.companyId,
+    'region_id': user.regionId,
+    'joining_date': user.joiningDate,
+    'is_superadmin': user.isSuperadmin,
+  };
+  for (final e in values.entries) {
+    await TokenStorage.saveValue(e.key, e.value.toString());
+  }
+}
+
 class AdminloginImpl implements AdminloginRepository {
   final ApiService apiService;
   final LogoutDao logout;
 
   AdminloginImpl(this.apiService, this.logout);
 
+  /// Owner/admin editing their own profile (company fields: owner only).
   @override
-  Future<dynamic> addAdminDetails(AdminLogin adminLogin) {
-    return apiService.addAdminDetails(adminLogin);
+  Future<dynamic> updateMyAdminDetails(AdminLogin admin) {
+    return apiService.updateMyAdminDetails({
+      'admin_name': admin.adminName,
+      'email': admin.email,
+      'company_name': admin.companyName,
+      'gstin_no': admin.gstinNo,
+      'address': admin.address,
+    });
+  }
+
+  /// New company sign-up with the token from a verified OTP.
+  @override
+  Future<dynamic> register(String signupToken, AdminLogin admin) {
+    return apiService.register('Bearer $signupToken', {
+      'admin_name': admin.adminName,
+      'company_name': admin.companyName,
+      'email': admin.email,
+      'address': admin.address,
+      'gstin_no': admin.gstinNo,
+    });
   }
 
   @override
   Future<List<AdminLogin>> fetchAdminDetails(String mobileNo) {
-    return apiService.fetchAdminDetails(mobileNo);
+    return apiService.fetchAdminDetails();
   }
 
   @override
@@ -30,73 +70,34 @@ class AdminloginImpl implements AdminloginRepository {
   }
 
   @override
-  Future<OtpResponse> verifyOtp(OtpResponse payload) {
-    return apiService.verifyOtp(payload);
+  Future<AuthSession> verifyOtp(String mobileNo, String otp, {String? deviceDetails}) {
+    return apiService.verifyOtp({'mobile_no': mobileNo, 'otp': otp, 'deviceDetails': deviceDetails});
   }
 
   @override
-  Future<List<LoginInfo>> checkPhoneNumber(String mobile_no) async {
-    final response = await apiService.CheckPhone(mobile_no);
-
-    if (response.isNotEmpty) {
-      // Save values in secure storage
-
-      await TokenStorage.saveValue('user_id', response[0].userId.toString());
-      await TokenStorage.saveValue('name', response[0].name.toString());
-      await TokenStorage.saveValue(
-        'mobile_no',
-        response[0].mobileNo.toString(),
-      );
-      await TokenStorage.saveValue('email', response[0].email.toString());
-      await TokenStorage.saveValue('role_id', response[0].roleId.toString());
-      await TokenStorage.saveValue(
-        'company_name',
-        response[0].companyName.toString(),
-      );
-      await TokenStorage.saveValue('token', response[0].Token.toString());
-      await TokenStorage.saveValue(
-        'isCheckedIn',
-        response[0].isCheckedIn.toString(),
-      );
-      await TokenStorage.saveValue(
-        'company_id',
-        response[0].companyId.toString(),
-      );
-      await TokenStorage.saveValue(
-        'region_id',
-        response[0].regionId.toString(),
-      );
-      await TokenStorage.saveValue(
-        'joining_date',
-        response[0].joiningDate.toString(),
-      );
-      await TokenStorage.saveValue(
-        'is_superadmin',
-        response[0].isSuperadmin.toString(),
-      );
-    }
-    return response;
-  }
-
   Future<void> logoutUser(String refreshToken) async {
-    await apiService.logOut(TokenResponse(refreshToken: refreshToken));
-    await logout.logout();
+    try {
+      await apiService.logOut(TokenResponse(refreshToken: refreshToken));
+    } finally {
+      // Local data goes even when the server is unreachable.
+      await logout.logout();
+    }
   }
 
   @override
   Future<dynamic> addUpdateAdmin(AdminLogin admin) {
-    return apiService.addUpdateAdmin(admin);
+    final body = {'admin_name': admin.adminName, 'mobile_no': admin.mobileNo, 'email': admin.email};
+    final id = admin.adminId;
+    return id != null && id > 0 ? apiService.updateAdmin(id, body) : apiService.addAdmin(body);
   }
 
   @override
   Future<List<AdminLogin>> fetchAdmins(String companyId) {
-    return apiService.fetchAdmins(companyId);
+    return apiService.fetchAdmins();
   }
 
-   @override
-  Future<dynamic> deleteAdmin(int admin) {
-    return apiService.deleteAdmin(admin);
+  @override
+  Future<dynamic> deleteAdmin(int adminId) {
+    return apiService.deleteAdmin(adminId);
   }
-
-
 }

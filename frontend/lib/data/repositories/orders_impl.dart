@@ -1,3 +1,4 @@
+import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/data/api/api_service.dart';
 import 'package:order_booking_app/data/local/offline_order_dao.dart';
 import 'package:order_booking_app/domain/models/order_item.dart';
@@ -20,7 +21,15 @@ class OrdersRepositoryImpl implements OrdersRepository {
     }
   }
 
-  Future<void> syncOfflineOrders() async {
+  // One sync at a time: two overlapping runs would post the same queued
+  // order twice (the server dedupes on localOrderId, but why ask).
+  static Future<void>? _syncing;
+
+  Future<void> syncOfflineOrders() {
+    return _syncing ??= _syncOfflineOrders().whenComplete(() => _syncing = null);
+  }
+
+  Future<void> _syncOfflineOrders() async {
     final orders = await offlineOrderDao.fetchPendingOrders();
 
     for (final o in orders) {
@@ -61,7 +70,9 @@ class OrdersRepositoryImpl implements OrdersRepository {
         // ✅ Mark local order synced
         await offlineOrderDao.markSynced(localOrderId, serverOrderId);
       } catch (e) {
-        await offlineOrderDao.incrementRetry(localOrderId);
+        // Only a rejection by the server counts as a failed attempt; offline
+        // or a server error just waits for the next sync.
+        if (isPermanentFailure(e)) await offlineOrderDao.incrementRetry(localOrderId);
       }
     }
   }
@@ -130,7 +141,7 @@ class OrdersRepositoryImpl implements OrdersRepository {
     }
 
     // 1️⃣ Fetch from server
-    final serverOrders = await _apiService.getOrders(employeeId);
+    final serverOrders = await _apiService.getOrders();
     // assuming this returns List<Order>
 
     for (final serverOrder in serverOrders) {
@@ -201,11 +212,11 @@ class OrdersRepositoryImpl implements OrdersRepository {
   }
 
   Future<List<Order>> getOrderList(String companyId) {
-    return _apiService.getOrderList(companyId);
+    return _apiService.getOrderList();
   }
 
   Future<List<Order>> getEmployeeOrders(int empId) {
-    return _apiService.getOrders(empId);
+    return _apiService.getOrders();
   }
 
   Future<List<Order>> getCachedOrderList(String companyId) async {

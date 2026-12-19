@@ -1,10 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/data/repositories/auth_impl.dart';
-import 'package:order_booking_app/domain/models/token_response.dart';
-
-/// Provider for AuthViewModel
-
+import 'package:order_booking_app/data/repositories/login_impl.dart';
+import 'package:order_booking_app/domain/models/auth_session.dart';
 
 class AuthViewModel extends StateNotifier<AsyncValue<void>> {
   final Ref ref;
@@ -14,31 +12,12 @@ class AuthViewModel extends StateNotifier<AsyncValue<void>> {
   AuthViewModel(this.ref, this.authRepository)
     : super(const AsyncValue.data(null));
 
-  /// Login function
-  Future<String?> login(TokenResponse token) async {
-    state = const AsyncValue.loading();
-
-    try {
-      // 🔹 Call API
-      final result = await authRepository.createLogin(token);
-      // result should be TokenResponse
-
-      // ✅ Save tokens to Riverpod + SecureStorage
-      await ref
-          .read(tokenProvider.notifier)
-          .saveTokens(
-            result.accessToken?? '',
-            result.refreshToken ?? "",
-            result.roleId ?? 0,
-          );
-
-      // await ref.read(tokenProvider.notifier).loadTokens();
-
-      state = const AsyncValue.data(null);
-      return "sucesss"; // Return TokenResponse for UI navigation
-    } catch (e, st) {
-      state = AsyncValue.error(e, st);
-      return null;
-    }
+  /// Stores a verified-OTP session: tokens (secure storage + Riverpod) and the
+  /// profile the rest of the app reads from storage.
+  Future<void> startSession(AuthSession session) async {
+    await ref
+        .read(tokenProvider.notifier)
+        .saveTokens(session.accessToken!, session.refreshToken!, session.roleId ?? 0);
+    if (session.user != null) await saveLoginProfile(session.user!);
   }
 }
