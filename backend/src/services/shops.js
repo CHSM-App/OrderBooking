@@ -2,7 +2,7 @@
 const { sql, getPool } = require('../db');
 const { notFound } = require('../lib/errors');
 const { audit } = require('../lib/audit');
-const { assertOwned } = require('./scope');
+const { assertOwned, assertShopFor } = require('./scope');
 
 const COLUMNS = `s.shop_id, s.shop_name, s.owner_name, s.address, s.mobile_no, s.email, s.region_id, s.created_by,
   s.latitude, s.longitude, s.type, s.company_id, s.active_status, s.shop_image`;
@@ -73,6 +73,7 @@ function insert(pool, user, b) {
 
 async function setImage(user, shopId, url) {
   const pool = await getPool();
+  await assertShopFor(pool, user, shopId);
   const r = await pool.request().input('id', sql.Int, shopId).input('cid', sql.NVarChar(30), user.company_id)
     .input('img', sql.NVarChar(500), url)
     .query('UPDATE dbo.shop_details SET shop_image = @img WHERE shop_id = @id AND company_id = @cid AND active_status = 0');
@@ -83,6 +84,7 @@ async function setImage(user, shopId, url) {
 // Soft delete: past visits and orders keep pointing at the shop.
 async function remove(user, shopId) {
   const pool = await getPool();
+  await assertShopFor(pool, user, shopId);
   const r = await pool.request().input('id', sql.Int, shopId).input('cid', sql.NVarChar(30), user.company_id).query(`
     UPDATE dbo.shop_details SET active_status = 1 OUTPUT inserted.shop_name
     WHERE shop_id = @id AND company_id = @cid AND active_status = 0`);

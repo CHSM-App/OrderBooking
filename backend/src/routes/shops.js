@@ -5,6 +5,7 @@ const limits = require('../middleware/limits');
 const { requireRole } = require('../middleware/auth');
 const { badRequest } = require('../lib/errors');
 const v = require('../lib/validate');
+const { outletTypeFor, assertOutletType } = require('../services/scope');
 
 const router = express.Router();
 const SHOP_TYPES = [1, 2]; // 1 = shop, 2 = distributor/godown
@@ -13,10 +14,17 @@ router.get('/', requireRole('admin'), async (req, res) => {
   res.json(await shops.list(req.user.company_id));
 });
 
-// Shops of one region and type (employee shop list).
+// Shops of one region and type (employee shop list). Field staff get their
+// role's outlet type (SO: shops, ASM: distributors); type may be omitted.
 router.get('/by-region', async (req, res) => {
-  v.assert(v.id(req.query.region_id, 'region_id', { required: true }), v.oneOf(req.query.type, 'type', SHOP_TYPES, { required: true }));
-  res.json(await shops.inRegion(req.user.company_id, Number(req.query.region_id), Number(req.query.type)));
+  const ownType = outletTypeFor(req.user);
+  v.assert(
+    v.id(req.query.region_id, 'region_id', { required: true }),
+    v.oneOf(req.query.type, 'type', SHOP_TYPES, { required: ownType == null }),
+  );
+  if (!v.isBlank(req.query.type)) assertOutletType(req.user, req.query.type);
+  const type = ownType ?? Number(req.query.type);
+  res.json(await shops.inRegion(req.user.company_id, Number(req.query.region_id), type));
 });
 
 // Multipart form (fields + optional "image"), as the app sends it. localId is
@@ -35,6 +43,7 @@ router.post('/', limits.upload, uploads.single('shop_images'), async (req, res) 
       v.oneOf(b.type, 'type', SHOP_TYPES, { required: true }),
       v.clientId(b.localId, 'localId'),
     );
+    assertOutletType(req.user, b.type);
     await uploads.verifyStored(req.file);
     const { shopId, created, shopImage } = await shops.create(req.user, {
       shop_name: b.shop_name.trim(),
@@ -74,7 +83,8 @@ router.post('/:id/image', limits.upload, uploads.single('shop_images'), async (r
   }
 });
 
-// Admins and field staff (the app's shop list lets employees remove shops).
+// Admins, and field staff for outlets of their own type (the app's shop list
+// lets them remove shops).
 router.delete('/:id', async (req, res) => {
   await shops.remove(req.user, v.idParam(req.params.id, 'shop_id'));
   res.json({ success: true, message: 'Shop deleted successfully' });

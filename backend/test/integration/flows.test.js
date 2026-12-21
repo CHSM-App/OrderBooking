@@ -162,3 +162,36 @@ describe('shops', () => {
     await request(app).delete(`/api/shops/${first.body.shop_id}`).set(bearer(emp.accessToken)).expect(404);
   });
 });
+
+describe('SO vs ASM outlet types', () => {
+  test('SO works with shops only, ASM with distributors only; admins with both', async () => {
+    const regions = await request(app).get('/api/regions').set(bearer(admin.accessToken)).expect(200);
+    const north = regions.body.find(r => r.region_name === 'North').region_id;
+    const shopForm = (r, type, name) => r.field('shop_name', name).field('type', String(type)).field('region_id', String(north));
+
+    // Admin may create either type.
+    const dist = await shopForm(request(app).post('/api/shops').set(bearer(admin.accessToken)), 2, 'Depot').expect(201);
+    const distId = dist.body.shop_id;
+
+    // SO (role 2): no distributors.
+    await shopForm(request(app).post('/api/shops').set(bearer(emp.accessToken)), 2, 'Nope').expect(403);
+    await request(app).get(`/api/shops/by-region?region_id=${north}&type=2`).set(bearer(emp.accessToken)).expect(403);
+    const soList = await request(app).get(`/api/shops/by-region?region_id=${north}`).set(bearer(emp.accessToken)).expect(200);
+    assert.ok(soList.body.length > 0 && soList.body.every(s => s.type === 1));
+    await request(app).post('/api/orders').set(bearer(emp.accessToken))
+      .send({ shop_id: distId, items: [{ product_id: id.productA, quantity: 1, price: 5 }] }).expect(403);
+    await request(app).post('/api/visits').set(bearer(emp.accessToken)).send({ shop_id: distId, lat: 15, lng: 73 }).expect(403);
+    await request(app).delete(`/api/shops/${distId}`).set(bearer(emp.accessToken)).expect(403);
+
+    // ASM (role 3): distributors yes, shops no.
+    await request(app).post('/api/employees').set(bearer(admin.accessToken))
+      .send({ emp_name: 'Asha ASM', emp_mobile: MOBILES.newUser, role_id: 3, region_id: north }).expect(201);
+    const asm = await login(MOBILES.newUser);
+    const asmList = await request(app).get(`/api/shops/by-region?region_id=${north}`).set(bearer(asm.accessToken)).expect(200);
+    assert.ok(asmList.body.some(s => s.shop_id === distId) && asmList.body.every(s => s.type === 2));
+    await request(app).post('/api/visits').set(bearer(asm.accessToken)).send({ shop_id: distId, lat: 15, lng: 73 }).expect(201);
+    await request(app).post('/api/orders').set(bearer(asm.accessToken))
+      .send({ shop_id: id.shopA, items: [{ product_id: id.productA, quantity: 1, price: 5 }] }).expect(403);
+    await shopForm(request(app).post('/api/shops').set(bearer(asm.accessToken)), 1, 'Nope').expect(403);
+  });
+});

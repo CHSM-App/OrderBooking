@@ -6,7 +6,7 @@ const { badRequest, notFound } = require('../lib/errors');
 const { audit } = require('../lib/audit');
 const { clientTimeIst, nowIst } = require('../lib/dates');
 const { lineTotal, orderTotal } = require('../lib/money');
-const { assertOwned } = require('./scope');
+const { assertOwned, assertShopFor } = require('./scope');
 
 const isDuplicate = err => err.number === 2627 || err.number === 2601;
 
@@ -29,7 +29,7 @@ async function create(user, b) {
   try {
     const orderId = await withTransaction(async tx => {
       if (user.kind === 'admin') await assertOwned(tx, 'employee', employeeId, user.company_id, 'employee');
-      await assertOwned(tx, 'shop', b.shop_id, user.company_id, 'shop');
+      await assertShopFor(tx, user, b.shop_id);
 
       // Catalogue rows for every line, scoped to the company, for validation
       // and the name/unit snapshot.

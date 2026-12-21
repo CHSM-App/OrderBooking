@@ -2,13 +2,13 @@
 // and the route grouping that lived in routes/users.js.
 const { sql, getPool } = require('../db');
 const { clientTimeIst } = require('../lib/dates');
-const { assertOwned } = require('./scope');
+const { assertOwned, assertShopFor } = require('./scope');
 
 // Idempotent on (employee, client_visit_id): an offline retry returns the
 // first row's id instead of recording the visit twice.
 async function add(user, b) {
   const pool = await getPool();
-  if (b.shop_id) await assertOwned(pool, 'shop', b.shop_id, user.company_id, 'shop');
+  if (b.shop_id) await assertShopFor(pool, user, b.shop_id);
   if (b.client_visit_id) {
     const existing = await pool.request().input('emp', sql.Int, user.id).input('cv', sql.NVarChar(64), b.client_visit_id)
       .query('SELECT location_id FROM dbo.employee_location WHERE emp_id = @emp AND client_visit_id = @cv');
