@@ -17,13 +17,15 @@ function start() {
     }
   }, { timezone: 'Asia/Kolkata' });
 
-  // Housekeeping: expired refresh tokens and stale OTP rows.
+  // Housekeeping: expired refresh tokens, stale OTP rows, old tracking pings.
   cron.schedule('15 3 * * *', async () => {
     try {
       const pool = await getPool();
       await pool.request().query(`
         DELETE FROM dbo.refresh_tokens WHERE expires_at < DATEADD(DAY, -1, SYSUTCDATETIME());
-        DELETE FROM order_book.otp_verification WHERE expires_at < DATEADD(DAY, -1, SYSUTCDATETIME());`);
+        DELETE FROM order_book.otp_verification WHERE expires_at < DATEADD(DAY, -1, SYSUTCDATETIME());
+        -- Live-location history is kept 90 days (route distance is stored on the check-in).
+        DELETE FROM dbo.employee_tracking WHERE created_at < DATEADD(DAY, -90, SYSUTCDATETIME());`);
     } catch (err) {
       logger.error({ err }, 'token cleanup failed');
     }

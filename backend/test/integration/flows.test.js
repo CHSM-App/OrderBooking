@@ -195,3 +195,45 @@ describe('SO vs ASM outlet types', () => {
     await shopForm(request(app).post('/api/shops').set(bearer(asm.accessToken)), 1, 'Nope').expect(403);
   });
 });
+
+describe('live location while punched in', () => {
+  test('pings are kept only during a check-in and the admin sees the latest one', async () => {
+    const pt = { latitude: 15.86, longitude: 73.63 };
+    const ping = (lat, mins) => ({ latitude: lat, longitude: 73.7, accuracy: 12.5,
+      recorded_at: new Date(Date.now() - mins * 60000).toISOString() });
+
+    // Off duty: nothing is stored and the app is told to stop.
+    await request(app).post('/api/attendance/check-out').set(bearer(emp.accessToken)).send(pt);
+    const off = await request(app).post('/api/attendance/track').set(bearer(emp.accessToken))
+      .send({ points: [ping(15.9, 0)] }).expect(200);
+    assert.deepEqual(off.body, { tracking: false, accepted: 0 });
+
+    await request(app).post('/api/attendance/check-in').set(bearer(emp.accessToken)).send(pt).expect(200);
+    let live = await request(app).get('/api/attendance/live').set(bearer(admin.accessToken)).expect(200);
+    let me = live.body.find(e => e.emp_id === id.empA);
+    assert.equal(me.source, 'check_in');
+
+    // An offline batch: one point predates the check-in and is dropped.
+    const on = await request(app).post('/api/attendance/track').set(bearer(emp.accessToken))
+      .send({ points: [ping(15.1, 600), ping(15.91, -0.1), ping(15.92, -0.2)] }).expect(200);
+    assert.deepEqual(on.body, { tracking: true, accepted: 2 });
+
+    live = await request(app).get('/api/attendance/live').set(bearer(admin.accessToken)).expect(200);
+    me = live.body.find(e => e.emp_id === id.empA);
+    assert.equal(me.source, 'tracking');
+    assert.equal(Number(me.latitude), 15.92);
+    assert.ok(live.body.every(e => e.emp_id !== id.empB), 'other companies never appear');
+
+    // Validation and roles.
+    await request(app).post('/api/attendance/track').set(bearer(emp.accessToken)).send({ points: [] }).expect(400);
+    await request(app).post('/api/attendance/track').set(bearer(emp.accessToken))
+      .send({ points: [{ latitude: 200, longitude: 0 }] }).expect(400);
+    await request(app).get('/api/attendance/live').set(bearer(emp.accessToken)).expect(403);
+    await request(app).post('/api/attendance/track').set(bearer(admin.accessToken)).send({ points: [ping(15, 0)] }).expect(403);
+
+    // Check-out still works with pings in the route; the employee leaves the live list.
+    await request(app).post('/api/attendance/check-out').set(bearer(emp.accessToken)).send(pt).expect(200);
+    live = await request(app).get('/api/attendance/live').set(bearer(admin.accessToken)).expect(200);
+    assert.ok(live.body.every(e => e.emp_id !== id.empA));
+  });
+});

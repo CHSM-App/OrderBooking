@@ -60,4 +60,6 @@ module.exports = {
   upload: limiter(15 * MIN, 30, 'Too many uploads. Try again later.', userOrIpKey),
   // Each check-out calls the paid Google Directions API.
   checkout: limiter(HOUR, 10, 'Too many check-outs. Try again later.', userOrIpKey),
+  // One point per 5 minutes is 12/hour; the headroom covers offline catch-up.
+  track: limiter(HOUR, 120, 'Too many location updates.', userOrIpKey),
 };

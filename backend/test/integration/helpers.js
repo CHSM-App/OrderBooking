@@ -16,7 +16,7 @@ async function reset() {
   await pool.request().batch(`
     DELETE FROM dbo.audit_logs; DELETE FROM dbo.refresh_tokens; DELETE FROM order_book.auth_lockouts;
     DELETE FROM order_book.otp_verification; DELETE FROM order_book.order_items; DELETE FROM order_book.orders;
-    DELETE FROM order_book.payments; DELETE FROM dbo.employee_location; DELETE FROM dbo.employee_checkin;
+    DELETE FROM order_book.payments; DELETE FROM dbo.employee_location; DELETE FROM dbo.employee_tracking; DELETE FROM dbo.employee_checkin;
     DELETE FROM dbo.product_subitems; DELETE FROM dbo.products; DELETE FROM dbo.shop_details;
     DELETE FROM dbo.employee_login; DELETE FROM dbo.admin_login; DELETE FROM dbo.region; DELETE FROM order_book.company;
 

@@ -31,11 +31,17 @@ async function checkIn(empId, lat, lng) {
   });
 }
 
-// Check-in point, then every visit point since, in time order.
-async function routePoints(pool, empId, since) {
-  const r = await pool.request().input('emp', sql.Int, empId).input('since', sql.DateTime2, since).query(`
-    SELECT latitude AS lat, longitude AS lng FROM dbo.employee_location
-    WHERE emp_id = @emp AND punchIn >= @since ORDER BY punchIn`);
+// Shop visits and background tracking pings (migration 013) of this check-in,
+// in time order. Pings make the distance follow the real route between shops.
+async function routePoints(pool, empId, open) {
+  const r = await pool.request().input('emp', sql.Int, empId).input('since', sql.DateTime2, open.checkIn)
+    .input('io', sql.Int, open.in_out_id).query(`
+      SELECT lat, lng FROM (
+        SELECT latitude AS lat, longitude AS lng, punchIn AS at FROM dbo.employee_location
+        WHERE emp_id = @emp AND punchIn >= @since
+        UNION ALL
+        SELECT latitude, longitude, recorded_at FROM dbo.employee_tracking WHERE in_out_id = @io
+      ) p ORDER BY at`);
   return r.recordset;
 }
 
@@ -44,7 +50,7 @@ async function routePoints(pool, empId, since) {
 // people from ending their day.
 async function closeCheckin(pool, empId, open, lat, lng) {
   const points = [{ lat: open.checkin_latitude, lng: open.checkin_longitude },
-    ...(await routePoints(pool, empId, open.checkIn))];
+    ...(await routePoints(pool, empId, open))];
   if (lat != null && lng != null) points.push({ lat, lng });
   let route = { distanceKm: 0, polyline: null };
   try {
