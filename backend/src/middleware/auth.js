@@ -1,5 +1,6 @@
 // Authentication and authorization for /api.
-const { sql, getPool } = require('../db');
+const { sql, getPool, withTransaction } = require('../db');
+const { nowIst } = require('../lib/dates');
 const { als, errorOnce } = require('../logger');
 const { HttpError, forbidden } = require('../lib/errors');
 const { verifyAccess, verifyTyped } = require('../lib/tokens');
@@ -9,11 +10,11 @@ const cache = new Map(); // ponytail: per-process cache; one iisnode process (we
 
 const ACCOUNT_SQL = {
   admin: `SELECT a.admin_id AS id, a.role_id, a.company_id, a.mobile_no, a.active_status, a.sessions_valid_after,
-                 a.is_superadmin, CAST(NULL AS INT) AS region_id, c.is_verified, c.is_paid
+                 a.is_superadmin, CAST(NULL AS INT) AS region_id, c.is_verified, c.is_paid, a.field_emp_id
           FROM dbo.admin_login a JOIN order_book.company c ON c.company_id = a.company_id
           WHERE a.admin_id = @id`,
   employee: `SELECT e.emp_id AS id, e.role_id, e.company_id, e.emp_mobile AS mobile_no, e.active_status, e.sessions_valid_after,
-                    CAST(0 AS BIT) AS is_superadmin, e.region_id, c.is_verified, c.is_paid
+                    CAST(0 AS BIT) AS is_superadmin, e.region_id, c.is_verified, c.is_paid, CAST(NULL AS INT) AS field_emp_id
              FROM dbo.employee_login e JOIN order_book.company c ON c.company_id = e.company_id
              WHERE e.emp_id = @id`,
 };
@@ -57,8 +58,8 @@ async function requireAuth(req, res, next) {
     throw new HttpError(401, 'Session expired. Please sign in again.', 'TOKEN_INVALID');
   }
   const acct = await accountState(p.kind, p.uid);
-  // active_status 0 = active; company is_verified 0 = verified by superadmin.
-  if (!acct || acct.active_status !== 0 || acct.is_verified !== 0) {
+  // active_status 0 = active. Company is_verified is informational only (superadmin panel).
+  if (!acct || acct.active_status !== 0) {
     throw new HttpError(401, 'This account is disabled.', 'ACCOUNT_DISABLED');
   }
   if (acct.sessions_valid_after && p.iat * 1000 < acct.sessions_valid_after.getTime()) {
@@ -72,6 +73,7 @@ async function requireAuth(req, res, next) {
     mobile: acct.mobile_no,
     region_id: acct.region_id,
     is_owner: Boolean(acct.is_superadmin),
+    field_emp_id: acct.field_emp_id,
   };
   const store = als.getStore();
   if (store) Object.assign(store, { user_id: req.user.id, company_id: req.user.company_id });
@@ -86,6 +88,39 @@ async function requireAuth(req, res, next) {
 // requireRole('admin') | requireRole('employee') | requireRole('admin', 'employee')
 // 'employee' covers field roles 2 (sales) and 3 (distributor/godown staff).
 const requireRole = (...kinds) => (req, res, next) => (kinds.includes(req.user.kind) ? next() : next(forbidden()));
+
+// The admin's linked field employee row (migration 014), created on first use.
+async function fieldAccount(user) {
+  const empId = await withTransaction(async tx => {
+    const a = await tx.request().input('id', sql.Int, user.id)
+      .query('SELECT admin_name, field_emp_id FROM dbo.admin_login WITH (UPDLOCK, HOLDLOCK) WHERE admin_id = @id');
+    if (a.recordset[0].field_emp_id) return a.recordset[0].field_emp_id; // a concurrent request made it
+    // role_id 1: no outlet-type restriction (scope.js). No mobile: never signs in by OTP.
+    const e = await tx.request().input('name', sql.NVarChar(50), a.recordset[0].admin_name || 'Admin')
+      .input('cid', sql.NVarChar(30), user.company_id).input('joined', sql.Date, nowIst())
+      .query(`INSERT INTO dbo.employee_login (emp_name, role_id, active_status, joining_date, company_id)
+              OUTPUT inserted.emp_id VALUES (@name, 1, 0, @joined, @cid)`);
+    const id = e.recordset[0].emp_id;
+    await tx.request().input('id', sql.Int, user.id).input('emp', sql.Int, id)
+      .query('UPDATE dbo.admin_login SET field_emp_id = @emp WHERE admin_id = @id');
+    return id;
+  });
+  forgetAccount('admin', user.id);
+  return empId;
+}
+
+// SO/ASM work (attendance, visits, own orders). Employees pass as they are; an
+// admin acts as their field account, so the work is recorded under their own
+// name. Being the admin's token, disabling the admin also ends this access.
+async function requireField(req, res, next) {
+  if (req.user.kind === 'admin') {
+    const empId = req.user.field_emp_id || await fieldAccount(req.user);
+    req.user = { ...req.user, kind: 'employee', id: empId, role_id: 1, region_id: null, admin_id: req.user.id };
+  } else if (req.user.kind !== 'employee') {
+    throw forbidden();
+  }
+  next();
+}
 
 // Employees may only touch their own data; admins any employee of their company
 // (the service still filters by company_id).
@@ -105,4 +140,4 @@ function requireSuperadmin(req, res, next) {
   next();
 }
 
-module.exports = { requireAuth, requireRole, requireSuperadmin, selfOrAdmin, forgetAccount, forgetAll, accountState };
+module.exports = { requireAuth, requireRole, requireField, requireSuperadmin, selfOrAdmin, forgetAccount, forgetAll, accountState };

@@ -14,6 +14,7 @@ async function reset() {
   const db = (await pool.request().query('SELECT DB_NAME() AS name')).recordset[0].name;
   if (!/test/i.test(db)) throw new Error(`Refusing to reset database "${db}": its name must contain "test"`);
   await pool.request().batch(`
+    UPDATE dbo.admin_login SET field_emp_id = NULL;
     DELETE FROM dbo.audit_logs; DELETE FROM dbo.refresh_tokens; DELETE FROM order_book.auth_lockouts;
     DELETE FROM order_book.otp_verification; DELETE FROM order_book.order_items; DELETE FROM order_book.orders;
     DELETE FROM order_book.payments; DELETE FROM dbo.employee_location; DELETE FROM dbo.employee_tracking; DELETE FROM dbo.employee_checkin;

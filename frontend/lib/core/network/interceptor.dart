@@ -82,7 +82,10 @@ class TokenInterceptor extends QueuedInterceptor {
     options.extra[_retriedKey] = true;
     options.headers['Authorization'] = 'Bearer ${ref.read(tokenProvider).accessToken}';
     try {
-      handler.resolve(await dio.fetch(options));
+      // Not dio.fetch: a failing retry would queue behind this very onError
+      // (QueuedInterceptor) and hang the request and every later error.
+      final retryDio = Dio()..httpClientAdapter = dio.httpClientAdapter;
+      handler.resolve(await retryDio.fetch(options));
     } on DioException catch (e) {
       handler.next(e);
     } catch (_) {

@@ -9,6 +9,7 @@ import 'package:order_booking_app/screens/admin_screen/admin_help_center.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_list.dart';
 import 'package:order_booking_app/screens/admin_screen/employeelist_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
+import 'package:order_booking_app/screens/field_mode.dart';
 import 'package:order_booking_app/screens/login_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -280,7 +281,15 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
 
           const SizedBox(height: 16,),
 
-          
+          // Field work: the SO/ASM screens, under the admin's own name
+          _buildSupportCard(
+            icon: Icons.storefront_outlined,
+            title: 'Field work',
+            subtitle: 'Take orders, deliver and check in at shops',
+            onTap: () => startFieldWork(context, ref),
+          ),
+
+          const SizedBox(height: 16),
 
           // Help Center
           _buildSupportCard(

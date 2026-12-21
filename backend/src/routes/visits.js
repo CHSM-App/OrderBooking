@@ -1,13 +1,13 @@
 const express = require('express');
 const visits = require('../services/visits');
-const { requireRole } = require('../middleware/auth');
+const { requireField } = require('../middleware/auth');
 const v = require('../lib/validate');
 
 const router = express.Router();
 
 // Body keys match the app's VisitPayload (lat, lng, punch_in, ...); localId is
 // the offline queue's id and makes retries idempotent.
-router.post('/', requireRole('employee'), async (req, res) => {
+router.post('/', requireField, async (req, res) => {
   const b = req.body;
   v.assert(
     v.lat(b.lat, 'lat', { required: true }),

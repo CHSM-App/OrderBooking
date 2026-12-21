@@ -6,12 +6,15 @@ class TokenState {
   final String? refreshToken;
   final int? roleId;
   final bool isLoading;
+  /// An admin working the SO/ASM screens; roleId is then the role they chose.
+  final bool fieldMode;
 
   const TokenState({
     this.roleId,
     this.accessToken,
     this.refreshToken,
     this.isLoading = true,
+    this.fieldMode = false,
   });
 
   bool get isLoggedIn =>
@@ -28,6 +31,7 @@ class TokenState {
       accessToken: accessToken ?? this.accessToken,
       refreshToken: refreshToken ?? this.refreshToken,
       isLoading: isLoading ?? this.isLoading,
+      fieldMode: fieldMode,
     );
   }
 }
@@ -57,11 +61,14 @@ class TokenNotifier extends StateNotifier<TokenState> {
   Future<void> loadTokens() async {
     final tokens = await TokenStorage.getTokens();
     if (tokens != null) {
+      final roleId = int.tryParse(tokens['roleId'] ?? '0') ?? 0;
+      final fieldRole = roleId == 1 ? int.tryParse(await TokenStorage.getValue(TokenStorage.fieldRoleKey) ?? '') : null;
       state = TokenState(
         accessToken: tokens['accessToken'],
         refreshToken: tokens['refreshToken'],
-        roleId: int.tryParse(tokens['roleId'] ?? '0') ?? 0,
+        roleId: fieldRole ?? roleId,
         isLoading: false,
+        fieldMode: fieldRole != null,
       );
     } else {
       state = const TokenState(isLoading: false);
@@ -69,7 +76,8 @@ class TokenNotifier extends StateNotifier<TokenState> {
   }
 
   Future<void> saveTokens(String accessToken, String refreshToken, int roleId) async {
-    state = state.copyWith(accessToken: accessToken, refreshToken: refreshToken, roleId: roleId);
+    // A refresh in field mode returns the admin role; keep showing the chosen one.
+    state = state.copyWith(accessToken: accessToken, refreshToken: refreshToken, roleId: state.fieldMode ? state.roleId : roleId);
     await TokenStorage.saveTokens(accessToken, refreshToken, roleId);
   }
 

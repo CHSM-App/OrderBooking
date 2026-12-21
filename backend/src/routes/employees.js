@@ -4,7 +4,7 @@ const visits = require('../services/visits');
 const attendance = require('../services/attendance');
 const uploads = require('../lib/uploads');
 const limits = require('../middleware/limits');
-const { requireRole, selfOrAdmin } = require('../middleware/auth');
+const { requireRole, requireField, selfOrAdmin } = require('../middleware/auth');
 const v = require('../lib/validate');
 const { badRequest } = require('../lib/errors');
 
@@ -42,7 +42,7 @@ router.get('/', requireRole('admin'), async (req, res) => {
 });
 
 // Employee's own record (was /users/fetchEmployeeInfo/:mobile_no).
-router.get('/me', requireRole('employee'), async (req, res) => {
+router.get('/me', requireField, async (req, res) => {
   res.json(await employees.get(req.user.company_id, req.user.id));
 });
 

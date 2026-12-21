@@ -6,6 +6,7 @@ import 'package:order_booking_app/presentation/providers/viewModel_provider.dart
 import 'package:order_booking_app/screens/employee_screen/attendence.dart';
 import 'package:order_booking_app/screens/employee_screen/edit_profile.dart';
 import 'package:order_booking_app/screens/employee_screen/emp_help_center.dart';
+import 'package:order_booking_app/screens/field_mode.dart';
 import 'package:order_booking_app/screens/login_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -417,6 +418,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                             title: 'Privacy Policy',
                             onTap: _openPrivacyPolicy,
                           ),
+                          if (ref.watch(tokenProvider).fieldMode) ...[
+                            _buildDivider(),
+                            _ModernSettingTile(
+                              icon: Icons.admin_panel_settings_outlined,
+                              title: 'Back to admin',
+                              onTap: () => endFieldWork(context, ref),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -767,12 +776,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                                 .read(ordersViewModelProvider.notifier)
                                 .getAllOrders(userId);
                           }
+                          // Read the refresh token before clearing it, or the
+                          // server never revokes the session.
+                          final refreshToken =
+                              ref.read(tokenProvider).refreshToken ?? "";
                           ref.read(tokenProvider.notifier).clearTokens();
                           ref
                               .read(adminloginViewModelProvider.notifier)
-                              .clearLogin(
-                                ref.read(tokenProvider).refreshToken ?? "",
-                              );
+                              .clearLogin(refreshToken);
                           if (mounted) {
                             Navigator.pushAndRemoveUntil(
                               context,

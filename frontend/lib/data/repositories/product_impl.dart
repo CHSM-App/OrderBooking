@@ -66,7 +66,7 @@ Future<void> syncRemoteToLocal(String companyId) async {
     );
 
   } catch (e) {
-    print('Remote → Local sync failed');
+    print('Remote → Local sync failed: $e');
   }
 }
 

@@ -8,6 +8,8 @@ if (process.env.NODE_ENV !== 'test') {
 
 const env = process.env;
 const NODE_ENVS = ['development', 'production', 'test'];
+// Meta WhatsApp Cloud API (OTP delivery).
+const WHATSAPP_KEYS = ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_OTP_TEMPLATE'];
 const WEAK_SECRETS = ['secret', 'changeme', 'password', 'jwtsecret', 'your-secret', 'test'];
 
 function load() {
@@ -19,7 +21,7 @@ function load() {
   const required = ['DB_USER', 'DB_PASSWORD', 'DB_SERVER', 'DB_NAME', 'JWT_SECRET_KEY',
     'SUPERADMIN_ID', 'SUPERADMIN_PASSWORD_HASH'];
   // Paid/external services are only mandatory where they are actually called.
-  if (isProd) required.push('WHATSAPP_API_TOKEN', 'GOOGLE_MAP_DIRECTIONS_API_KEY');
+  if (isProd) required.push(...WHATSAPP_KEYS, 'GOOGLE_MAP_DIRECTIONS_API_KEY');
   for (const k of required) if (!env[k]) problems.push(`${k} is missing`);
 
   const secret = env.JWT_SECRET_KEY || '';
@@ -38,6 +40,15 @@ function load() {
   // Too high: clients can forge X-Forwarded-For and dodge per-IP limits.
   const trustProxy = Number(env.TRUST_PROXY ?? 1);
   if (!Number.isInteger(trustProxy) || trustProxy < 0) problems.push('TRUST_PROXY must be a non-negative integer');
+
+  if (env.WHATSAPP_PHONE_NUMBER_ID && !/^\d+$/.test(env.WHATSAPP_PHONE_NUMBER_ID)) {
+    problems.push('WHATSAPP_PHONE_NUMBER_ID must be the numeric Phone number ID from Meta (not the phone number)');
+  }
+  // Meta caps every authentication-template parameter at 15 characters (error 132018).
+  if ((env.WHATSAPP_OTP_PURPOSE || '').length > 15) problems.push('WHATSAPP_OTP_PURPOSE must be at most 15 characters (Meta limit)');
+  if (!isProd && !WHATSAPP_KEYS.every(k => env[k])) {
+    problems.push(`OTPs cannot be sent until ${WHATSAPP_KEYS.join(', ')} are set (demo numbers still work)`);
+  }
 
   const demoMobiles = (env.DEMO_MOBILES || '').split(',').map(s => s.trim()).filter(Boolean);
   if (demoMobiles.some(m => !/^\d{10}$/.test(m))) problems.push('DEMO_MOBILES must be 10-digit numbers');
@@ -69,7 +80,14 @@ function load() {
       },
       jwtSecret: secret,
       superadmin: { id: env.SUPERADMIN_ID, passwordHash: env.SUPERADMIN_PASSWORD_HASH || '' },
-      whatsappToken: env.WHATSAPP_API_TOKEN,
+      whatsapp: {
+        token: env.WHATSAPP_ACCESS_TOKEN,
+        phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID,
+        template: env.WHATSAPP_OTP_TEMPLATE,
+        language: env.WHATSAPP_OTP_TEMPLATE_LANG || 'en_US',
+        purpose: env.WHATSAPP_OTP_PURPOSE || undefined,
+        apiVersion: env.WHATSAPP_API_VERSION || 'v23.0',
+      },
       // Store-review demo accounts: fixed OTP, no WhatsApp message sent.
       demo: { mobiles: demoMobiles, otp: env.DEMO_OTP },
       googleMapsKey: env.GOOGLE_MAP_DIRECTIONS_API_KEY,

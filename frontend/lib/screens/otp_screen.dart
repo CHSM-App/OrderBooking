@@ -11,6 +11,31 @@ import 'package:order_booking_app/screens/admin_screen/admin_bottom_nav.dart';
 import 'package:order_booking_app/screens/login_screen.dart';
 import 'employee_screen/main_navigation_screen.dart';
 
+/// After a verified OTP or a sign-up: keeps the session, drops the previous
+/// user's offline data and opens the home screen for the role.
+Future<void> completeSignIn(BuildContext context, WidgetRef ref, AuthSession session) async {
+  await ref.read(authViewModelProvider.notifier).startSession(session);
+  await ref.read(adminloginViewModelProvider.notifier).loadFromStorage();
+  try {
+    await LogoutDao().logout(); // drop another user's cached offline data
+  } catch (_) {}
+  if (!context.mounted) return;
+
+  final roleId = ref.read(tokenProvider).roleId ?? 0;
+  final Widget? home = roleId == 1
+      ? const AdminDashboardScreen()
+      : (roleId == 2 || roleId == 3)
+          ? const MainNavigationScreen()
+          : null;
+  if (home == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Unknown role!'), backgroundColor: Color.fromARGB(255, 255, 238, 82)),
+    );
+    return;
+  }
+  Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => home), (_) => false);
+}
+
 class OTPScreen extends ConsumerStatefulWidget {
   final String phoneNumber;
 
@@ -63,6 +88,24 @@ class _OTPScreenState extends ConsumerState<OTPScreen> {
     _focusNodes[nextEmpty].requestFocus();
   }
 
+  // The server rate-limits (3 per 10 min) and says so in the error.
+  Future<void> _resendOtp() async {
+    setState(() => _isLoading = true);
+    final error = await ref
+        .read(adminloginViewModelProvider.notifier)
+        .sendOtp(widget.phoneNumber);
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+    for (final c in _otpControllers) {
+      c.clear();
+    }
+    _focusNodes.first.requestFocus();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(error ?? 'A new OTP has been sent'),
+      backgroundColor: error == null ? null : Colors.redAccent,
+    ));
+  }
+
   void _verifyOTP() async {
     String otp = _otpControllers.map((c) => c.text).join();
     if (otp.length != 6) {
@@ -103,34 +146,8 @@ class _OTPScreenState extends ConsumerState<OTPScreen> {
       return;
     }
 
-    await ref.read(authViewModelProvider.notifier).startSession(session);
-    await ref.read(adminloginViewModelProvider.notifier).loadFromStorage();
-    if (!mounted) return;
-    setState(() => _isLoading = false);
-
-    try {
-      await LogoutDao().logout(); // drop another user's cached offline data
-    } catch (_) {}
-
-    final roleId = ref.read(tokenProvider).roleId ?? 0;
-    if (roleId == 1) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const AdminDashboardScreen()),
-      );
-    } else if (roleId == 2 || roleId == 3) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unknown role!'),
-          backgroundColor: Color.fromARGB(255, 255, 238, 82),
-        ),
-      );
-    }
+    await completeSignIn(context, ref, session);
+    if (mounted) setState(() => _isLoading = false);
   }
 
   @override
@@ -309,7 +326,7 @@ class _OTPScreenState extends ConsumerState<OTPScreen> {
                               ),
                               const SizedBox(height: 16),
                               TextButton(
-                                onPressed: () {},
+                                onPressed: _isLoading ? null : _resendOtp,
                                 child: const Text(
                                   'Resend OTP',
                                   style:

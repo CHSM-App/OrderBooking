@@ -159,20 +159,13 @@ describe('SR-10 disabled users keep working until token expiry', () => {
 });
 
 describe('SR-11 sign-up without phone verification', () => {
-  test('register needs a signup token from a verified OTP; company starts pending', async () => {
+  test('register needs a signup token from a verified OTP', async () => {
     const company = { admin_name: 'New Owner', company_name: 'Gamma Ltd' };
     await request(app).post('/api/auth/register').send(company).expect(401);
     const verified = await login(MOBILES.newUser);
     assert.equal(verified.registered, false);
     const reg = await request(app).post('/api/auth/register').set(bearer(verified.signupToken)).send(company).expect(201);
     assert.match(reg.body.company_id, /^C\d{5}$/);
-    // Pending until the superadmin verifies it.
-    await request(app).post('/api/auth/otp/send').send({ mobile_no: MOBILES.newUser }).expect(200);
-    const pending = await request(app).post('/api/auth/otp/verify').send({ mobile_no: MOBILES.newUser, otp: '123456' });
-    assert.equal(pending.status, 403);
-    assert.equal(pending.body.code, 'COMPANY_PENDING');
-    const sa = await request(app).post('/api/superadmin/login').send({ username: 'superadmin', password: 'test-password' });
-    await request(app).post(`/api/superadmin/companies/${reg.body.company_id}/verify`).set('Cookie', sa.headers['set-cookie'][0]).expect(200);
     const ok = await login(MOBILES.newUser);
     assert.equal(ok.roleId, 1);
   });

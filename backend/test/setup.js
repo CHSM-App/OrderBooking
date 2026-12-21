@@ -2,7 +2,9 @@
 // matter what a developer's shell or .env contains: test mode (config never
 // reads .env), and every paid/external service off.
 process.env.NODE_ENV = 'test';
-process.env.WHATSAPP_API_TOKEN = '';
+process.env.WHATSAPP_ACCESS_TOKEN = '';
+process.env.WHATSAPP_PHONE_NUMBER_ID = '';
+process.env.WHATSAPP_OTP_TEMPLATE = '';
 process.env.GOOGLE_MAP_DIRECTIONS_API_KEY = '';
 process.env.SENTRY_DSN = '';
 process.env.JWT_SECRET_KEY = 'test-secret-that-is-long-enough-0123456789abcdef';

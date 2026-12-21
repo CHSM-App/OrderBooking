@@ -229,11 +229,49 @@ describe('live location while punched in', () => {
     await request(app).post('/api/attendance/track').set(bearer(emp.accessToken))
       .send({ points: [{ latitude: 200, longitude: 0 }] }).expect(400);
     await request(app).get('/api/attendance/live').set(bearer(emp.accessToken)).expect(403);
-    await request(app).post('/api/attendance/track').set(bearer(admin.accessToken)).send({ points: [ping(15, 0)] }).expect(403);
+    // An admin tracks as their own field account, which is not punched in.
+    const adminOff = await request(app).post('/api/attendance/track').set(bearer(admin.accessToken))
+      .send({ points: [ping(15, 0)] }).expect(200);
+    assert.equal(adminOff.body.tracking, false);
 
     // Check-out still works with pings in the route; the employee leaves the live list.
     await request(app).post('/api/attendance/check-out').set(bearer(emp.accessToken)).send(pt).expect(200);
     live = await request(app).get('/api/attendance/live').set(bearer(admin.accessToken)).expect(200);
     assert.ok(live.body.every(e => e.emp_id !== id.empA));
+  });
+});
+
+describe('admin field work', () => {
+  test('an admin checks in, visits and orders under their own name, at shops and distributors', async () => {
+    const pt = { latitude: 15.86, longitude: 73.63 };
+    const me = await request(app).get('/api/employees/me').set(bearer(admin.accessToken)).expect(200);
+    const fieldId = me.body[0].emp_id;
+    assert.equal(me.body[0].emp_name, 'Asha Admin');
+    const again = await request(app).get('/api/employees/me').set(bearer(admin.accessToken)).expect(200);
+    assert.equal(again.body[0].emp_id, fieldId, 'one field account per admin');
+
+    await request(app).post('/api/attendance/check-in').set(bearer(admin.accessToken)).send(pt).expect(200);
+    const pool = await getPool();
+    const depot = (await pool.request().query("SELECT shop_id FROM dbo.shop_details WHERE type = 2 AND company_id = 'C00001'")).recordset[0].shop_id;
+    for (const shop of [id.shopA, depot]) {
+      await request(app).post('/api/visits').set(bearer(admin.accessToken)).send({ shop_id: shop, lat: 15, lng: 73 }).expect(201);
+      await request(app).post('/api/orders').set(bearer(admin.accessToken))
+        .send({ shop_id: shop, employee_id: fieldId, items: [{ product_id: id.productA, quantity: 1, price: 5 }] }).expect(201);
+    }
+    const mine = await request(app).get('/api/orders/mine').set(bearer(admin.accessToken)).expect(200);
+    assert.equal(mine.body.length, 2);
+    assert.ok(mine.body.every(o => o.emp_name === 'Asha Admin'));
+    await request(app).post('/api/orders/deliver').set(bearer(admin.accessToken))
+      .send([{ order_id: mine.body[0].order_id, delivered_on: '2026-12-01' }]).expect(200);
+
+    const live = await request(app).get('/api/attendance/live').set(bearer(admin.accessToken)).expect(200);
+    assert.ok(live.body.some(e => e.emp_id === fieldId));
+    await request(app).post('/api/attendance/check-out').set(bearer(admin.accessToken)).send(pt).expect(200);
+
+    // Not listed as staff, and the field account cannot sign in on its own.
+    const staff = await request(app).get('/api/employees').set(bearer(admin.accessToken)).expect(200);
+    assert.ok(staff.body.every(e => e.emp_id !== fieldId));
+    const r = await pool.request().input('id', fieldId).query('SELECT emp_mobile FROM dbo.employee_login WHERE emp_id = @id');
+    assert.equal(r.recordset[0].emp_mobile, null);
   });
 });

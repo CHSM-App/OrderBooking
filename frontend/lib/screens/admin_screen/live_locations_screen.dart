@@ -83,7 +83,7 @@ class _LiveLocationsScreenState extends ConsumerState<LiveLocationsScreen> {
 
   LatLng _pos(LiveLocation p) => LatLng(p.latitude, p.longitude);
 
-  String _role(LiveLocation p) => p.roleId == 3 ? 'ASM' : 'SO';
+  String _role(LiveLocation p) => p.roleId == 1 ? 'Admin' : p.roleId == 3 ? 'ASM' : 'SO';
 
   String _ago(DateTime? t) {
     if (t == null) return '—';

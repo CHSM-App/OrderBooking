@@ -1,5 +1,8 @@
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/presentation/controllers/sync_controller.dart';
@@ -11,6 +14,11 @@ final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey =GlobalKey<Scaf
 
 void main() async {
     WidgetsFlutterBinding.ensureInitialized();
+  // sqflite has no desktop backend; the offline cache needs the FFI one there.
+  if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  }
 
   final container = ProviderContainer();
   await container.read(tokenProvider.notifier).loadTokens();

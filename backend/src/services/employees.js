@@ -19,7 +19,10 @@ const DETAILS_SQL = `
 async function list(companyId) {
   const pool = await getPool();
   const r = await pool.request().input('cid', sql.NVarChar(30), companyId)
-    .query(`${DETAILS_SQL} WHERE e.company_id = @cid ORDER BY e.emp_id DESC`);
+    // Admins' field accounts (migration 014) are not staff to manage.
+    .query(`${DETAILS_SQL} WHERE e.company_id = @cid
+            AND NOT EXISTS (SELECT 1 FROM dbo.admin_login a WHERE a.field_emp_id = e.emp_id)
+            ORDER BY e.emp_id DESC`);
   return r.recordset;
 }
 

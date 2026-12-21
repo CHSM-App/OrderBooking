@@ -10,7 +10,7 @@ class AdminloginUsecase {
 
   Future<dynamic> updateMyAdminDetails(AdminLogin admin) => adminloginRepository.updateMyAdminDetails(admin);
 
-  Future<dynamic> register(String signupToken, AdminLogin admin) => adminloginRepository.register(signupToken, admin);
+  Future<AuthSession> register(String signupToken, AdminLogin admin) => adminloginRepository.register(signupToken, admin);
 
   Future<List<AdminLogin>> fetchAdminDetails(String mobileNo) => adminloginRepository.fetchAdminDetails(mobileNo);
 

@@ -2,7 +2,7 @@ const express = require('express');
 const attendance = require('../services/attendance');
 const tracking = require('../services/tracking');
 const limits = require('../middleware/limits');
-const { requireRole } = require('../middleware/auth');
+const { requireRole, requireField } = require('../middleware/auth');
 const v = require('../lib/validate');
 
 const router = express.Router();
@@ -13,21 +13,21 @@ function coords(b) {
 }
 
 // The employee is always the caller (was /:emp_id in the URL).
-router.post('/check-in', requireRole('employee'), async (req, res) => {
+router.post('/check-in', requireField, async (req, res) => {
   res.json(await attendance.checkIn(req.user.id, ...coords(req.body)));
 });
 
-router.post('/check-out', requireRole('employee'), limits.checkout, async (req, res) => {
+router.post('/check-out', requireField, limits.checkout, async (req, res) => {
   res.json(await attendance.checkOut(req.user.id, ...coords(req.body)));
 });
 
-router.get('/today', requireRole('employee'), async (req, res) => {
+router.get('/today', requireField, async (req, res) => {
   res.json(await attendance.today(req.user.id));
 });
 
 // Background location while punched in: [{ latitude, longitude, accuracy,
 // recorded_at }], up to 100 per call (an offline buffer is sent in one go).
-router.post('/track', requireRole('employee'), limits.track, async (req, res) => {
+router.post('/track', requireField, limits.track, async (req, res) => {
   const points = req.body.points;
   v.assert(v.arr(points, 'points', { min: 1, max: 100 }));
   const clean = points.map((p, i) => {

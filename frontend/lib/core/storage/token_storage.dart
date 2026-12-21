@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Secure storage (Keystore / Keychain) for the session and cached profile.
@@ -14,6 +15,11 @@ class TokenStorage {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
 
   static Future<void> _tail = Future.value();
+
+  /// For widget tests: each runs in its own fake-async zone, and a queue
+  /// future from another zone never completes there.
+  @visibleForTesting
+  static void resetQueue() => _tail = Future.value();
 
   static Future<T> _serial<T>(Future<T> Function() op) {
     final result = _tail.then((_) => op());
@@ -47,4 +53,12 @@ class TokenStorage {
       _serial(() => _storage.write(key: key, value: value));
 
   static Future<String?> getValue(String key) => _serial(() => _storage.read(key: key));
+
+  static Future<void> remove(String key) => _serial(() => _storage.delete(key: key));
+
+  /// Admin field mode (see FieldMode): the SO/ASM role and region the admin
+  /// chose, and their field account's emp_id. Override the cached profile.
+  static const fieldRoleKey = 'field_role';
+  static const fieldRegionKey = 'field_region_id';
+  static const fieldEmpKey = 'field_emp_id';
 }

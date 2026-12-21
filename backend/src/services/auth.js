@@ -94,14 +94,45 @@ function throwIfLocked(lock) {
   }
 }
 
+// Meta WhatsApp Cloud API, with an approved AUTHENTICATION template
+// ("{{1}} is your verification code." + copy-code button). Meta requires the
+// code twice: once for the body and once for the button.
+// Thrown errors carry Meta's reason but never the request config (an
+// AxiosError's config holds the access token, and it would reach the logs).
 async function sendWhatsAppOtp(mobile, otp) {
-  const { data } = await axios.post('https://api2.smsala.com/whatsapp/SendOtp', {
-    PhoneNumber: `91${mobile}`,
-    OtpCode: otp,
-    ApiToken: config.whatsappToken,
-    TemplateId: 463,
-  }, { timeout: 10000 });
-  if (!data || data.IsSuccess !== true) throw new Error(`WhatsApp provider rejected OTP: ${JSON.stringify(data).slice(0, 300)}`);
+  const wa = config.whatsapp;
+  if (!wa.token || !wa.phoneNumberId || !wa.template) {
+    throw new Error('WhatsApp is not configured (WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_OTP_TEMPLATE)');
+  }
+  let data;
+  try {
+    ({ data } = await axios.post(`https://graph.facebook.com/${wa.apiVersion}/${wa.phoneNumberId}/messages`, {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: `91${mobile}`,
+      type: 'template',
+      template: {
+        name: wa.template,
+        language: { code: wa.language },
+        components: [
+          // Templates with a second body variable ("...your OTP code for {{2}}") get WHATSAPP_OTP_PURPOSE.
+          { type: 'body', parameters: [otp, wa.purpose].filter(Boolean).map(text => ({ type: 'text', text })) },
+          { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] },
+        ],
+      },
+    }, { timeout: 10000, headers: { Authorization: `Bearer ${wa.token}` } }));
+  } catch (err) {
+    const e = err.response && err.response.data && err.response.data.error;
+    // eslint-disable-next-line preserve-caught-error -- the cause holds the token (see above)
+    throw new Error(e
+      ? `WhatsApp API ${err.response.status}: ${e.message}${e.error_data && e.error_data.details ? ` - ${e.error_data.details}` : ''} (code ${e.code}${e.error_subcode ? `/${e.error_subcode}` : ''}, fbtrace ${e.fbtrace_id})`
+      : `WhatsApp API unreachable: ${err.code || err.message}`);
+  }
+  // Accepted for delivery; a later failure (e.g. number not on WhatsApp)
+  // only shows up in Meta's delivery webhooks / WhatsApp Manager insights.
+  const id = data && data.messages && data.messages[0] && data.messages[0].id;
+  if (!id) throw new Error(`WhatsApp API gave no message id: ${JSON.stringify(data).slice(0, 300)}`);
+  return id;
 }
 
 // Same response whether or not the number is registered (no enumeration);
@@ -122,9 +153,10 @@ async function sendOtp(rawMobile) {
   const otp = isDemo ? config.demo.otp : String(crypto.randomInt(100000, 1000000));
   if (!isDemo && !config.isTest) {
     try {
-      await sendWhatsAppOtp(mobile, otp);
+      const messageId = await sendWhatsAppOtp(mobile, otp);
+      logger.info({ messageId }, 'OTP sent via WhatsApp');
     } catch (err) {
-      logger.error({ err }, 'OTP send failed');
+      logger.error({ err: { message: err.message } }, 'OTP send failed');
       throw new HttpError(502, 'Could not send the OTP. Please try again.');
     }
   }
@@ -190,11 +222,9 @@ async function verifyOtp(rawMobile, otp, deviceInfo) {
     DELETE FROM order_book.auth_lockouts WHERE mobile_no = @m;`);
 
   const accounts = await accountsByMobile(mobile);
-  const usableAccount = accounts.find(a => a.active_status === 0 && a.is_verified === 0);
+  // Company verification (is_verified) is informational only: it never blocks sign-in.
+  const usableAccount = accounts.find(a => a.active_status === 0);
   if (!usableAccount) {
-    if (accounts.some(a => a.active_status === 0 && a.is_verified !== 0)) {
-      throw new HttpError(403, 'Your company is awaiting approval. You can sign in once it is verified.', 'COMPANY_PENDING');
-    }
     if (accounts.length) throw new HttpError(403, 'This account is disabled.', 'ACCOUNT_DISABLED');
     return {
       status: 1,
@@ -260,7 +290,7 @@ async function refresh(rawToken) {
 
   forgetAccount(row.user_kind, row.user_id); // always re-check live state on refresh
   const acct = await accountState(row.user_kind, row.user_id);
-  if (!acct || acct.active_status !== 0 || acct.is_verified !== 0) {
+  if (!acct || acct.active_status !== 0) {
     await revokeFamily(pool, row.family_id);
     throw new HttpError(401, 'This account is disabled.', 'ACCOUNT_DISABLED');
   }
@@ -288,8 +318,9 @@ async function logout(rawToken) {
 }
 
 // Sign-up of a new company + its owner admin, only with a verified-OTP signup
-// token (the old /login/addAdminDetails accepted anyone). The company starts
-// pending (is_verified = 1) until the superadmin approves it.
+// token (the old /login/addAdminDetails accepted anyone). The owner is signed
+// in straight away. The company starts unverified (is_verified = 1), which is
+// only a flag for the superadmin panel: everything works before verification.
 async function register(signupToken, body) {
   let payload;
   try {
@@ -306,8 +337,9 @@ async function register(signupToken, body) {
     v.str(body.address, 'address', { max: 50 }),
     v.str(body.gstin_no, 'gstin_no', { max: 20, pattern: /^[0-9A-Z]{15}$/i, patternMsg: 'gstin_no must be a 15-character GSTIN' }),
   );
+  let result;
   try {
-    const result = await withTransaction(async tx => {
+    result = await withTransaction(async tx => {
       // Serialise company-number generation: the range lock stops two sign-ups
       // from computing the same next C00001-style id.
       const next = await tx.request().query(`
@@ -330,18 +362,16 @@ async function register(signupToken, body) {
                 OUTPUT inserted.admin_id VALUES (@name, @m, @email, 1, @cid, 0, 1)`);
       return { admin_id: admin.recordset[0].admin_id, company_id: companyId };
     });
-    await audit({ kind: 'admin', id: result.admin_id, company_id: result.company_id }, 'auth.register', {
-      entityId: result.company_id, label: body.company_name,
-    });
-    return {
-      success: true,
-      ...result,
-      message: 'Registration received. You can sign in once your company is approved.',
-    };
   } catch (err) {
     if (err.number === 2627 || err.number === 2601) throw conflict('This mobile number or email is already registered.', 'ALREADY_REGISTERED');
     throw err;
   }
+  await audit({ kind: 'admin', id: result.admin_id, company_id: result.company_id }, 'auth.register', {
+    entityId: result.company_id, label: body.company_name,
+  });
+  const user = await profile('admin', result.admin_id);
+  const session = await startSession('admin', user, body.deviceDetails);
+  return { success: true, ...result, message: 'Registration successful', registered: true, ...session, user };
 }
 
 // "Log out everywhere" for a user: access tokens issued before now stop working
@@ -357,4 +387,4 @@ async function endSessions(requester, kind, userId) {
   forgetAccount(kind, userId);
 }
 
-module.exports = { normalizeMobile, sendOtp, verifyOtp, refresh, logout, register, profile, endSessions };
+module.exports = { normalizeMobile, sendWhatsAppOtp, sendOtp, verifyOtp, refresh, logout, register, profile, endSessions };

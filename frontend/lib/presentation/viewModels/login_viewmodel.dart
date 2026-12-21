@@ -99,14 +99,15 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
     final name = await TokenStorage.getValue('name');
     final mobileNo = await TokenStorage.getValue('mobile_no');
     final email = await TokenStorage.getValue('email');
-    final  roleId = await TokenStorage.getValue('role_id');
+    // Admin field mode (FieldMode) stands in the chosen role/region and the field account.
+    final  roleId = await TokenStorage.getValue(TokenStorage.fieldRoleKey) ?? await TokenStorage.getValue('role_id');
     final companyName = await TokenStorage.getValue('company_name');
     final token = await TokenStorage.getValue('token');
     final isCheckedIn = await TokenStorage.getValue('isCheckedIn');
-    final userIdStr = await TokenStorage.getValue('user_id');
+    final userIdStr = await TokenStorage.getValue(TokenStorage.fieldEmpKey) ?? await TokenStorage.getValue('user_id');
     final userId = int.tryParse(userIdStr ?? '0') ?? 0;
     final companyId = await TokenStorage.getValue('company_id');
-    final regionIdStr = await TokenStorage.getValue('region_id');
+    final regionIdStr = await TokenStorage.getValue(TokenStorage.fieldRegionKey) ?? await TokenStorage.getValue('region_id');
     final regionId = int.tryParse(regionIdStr ?? '');
     final joiningDate = await TokenStorage.getValue('joining_date');
     final isSuperadminStr = await TokenStorage.getValue('is_superadmin');
@@ -155,7 +156,7 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
   }
 
   /// Verifies an OTP. Throws ApiException/NetworkException with a readable
-  /// message (wrong code, locked number, company awaiting approval...).
+  /// message (wrong code, locked number, disabled account...).
   Future<AuthSession> verifyOtp(String mobileNo, String otp) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
@@ -168,17 +169,17 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
     }
   }
 
-  /// New company sign-up. Returns null on success, else a message.
-  Future<String?> register(String signupToken, AdminLogin admin) async {
+  /// New company sign-up; returns the owner's session. Throws
+  /// ApiException/NetworkException with a readable message.
+  Future<AuthSession> register(String signupToken, AdminLogin admin) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
-      await usecase.register(signupToken, admin);
+      final session = await usecase.register(signupToken, admin);
       state = state.copyWith(isLoading: false);
-      return null;
+      return session;
     } catch (e) {
-      final message = errorMessage(e);
-      state = state.copyWith(isLoading: false, error: message);
-      return message;
+      state = state.copyWith(isLoading: false, error: errorMessage(e));
+      throw toAppException(e);
     }
   }
 
@@ -224,8 +225,12 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
     }
   }
 
+  /// Signs out locally even when the server can't be reached (callers don't
+  /// await this, so it must not throw).
   Future<void> clearLogin(String refreshToken) async {
-    await usecase.logOut(refreshToken);
+    try {
+      await usecase.logOut(refreshToken);
+    } catch (_) {}
     state = const AdminloginState(
       isLoading: false,
       error: null,

@@ -25,7 +25,8 @@ Future<void> saveLoginProfile(LoginInfo user) async {
     'is_superadmin': user.isSuperadmin,
   };
   for (final e in values.entries) {
-    await TokenStorage.saveValue(e.key, e.value.toString());
+    // '' not "null": a missing email/date would otherwise show as "null".
+    await TokenStorage.saveValue(e.key, e.value?.toString() ?? '');
   }
 }
 
@@ -47,16 +48,19 @@ class AdminloginImpl implements AdminloginRepository {
     });
   }
 
-  /// New company sign-up with the token from a verified OTP.
+  /// New company sign-up with the token from a verified OTP. The server signs
+  /// the owner in at once (company verification never blocks), so the answer
+  /// is a session like a verified OTP's.
   @override
-  Future<dynamic> register(String signupToken, AdminLogin admin) {
-    return apiService.register('Bearer $signupToken', {
+  Future<AuthSession> register(String signupToken, AdminLogin admin) async {
+    final res = await apiService.register('Bearer $signupToken', {
       'admin_name': admin.adminName,
       'company_name': admin.companyName,
       'email': admin.email,
       'address': admin.address,
       'gstin_no': admin.gstinNo,
     });
+    return AuthSession.fromJson(Map<String, dynamic>.from(res as Map));
   }
 
   @override

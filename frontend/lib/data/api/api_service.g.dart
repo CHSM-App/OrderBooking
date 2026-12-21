@@ -12,7 +12,7 @@ part of 'api_service.dart';
 
 class _ApiService implements ApiService {
   _ApiService(this._dio, {this.baseUrl, this.errorLogger}) {
-    baseUrl ??= 'https://retailpulse.vengurlatech.com/';
+    baseUrl ??= 'http://192.168.1.2:8000/';
   }
 
   final Dio _dio;

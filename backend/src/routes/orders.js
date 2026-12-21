@@ -1,6 +1,6 @@
 const express = require('express');
 const orders = require('../services/orders');
-const { requireRole } = require('../middleware/auth');
+const { requireRole, requireField } = require('../middleware/auth');
 const v = require('../lib/validate');
 
 const router = express.Router();
@@ -9,7 +9,7 @@ router.get('/', requireRole('admin'), async (req, res) => {
   res.json(await orders.listCompany(req.user.company_id));
 });
 
-router.get('/mine', requireRole('employee'), async (req, res) => {
+router.get('/mine', requireField, async (req, res) => {
   res.json(await orders.listMine(req.user));
 });
 

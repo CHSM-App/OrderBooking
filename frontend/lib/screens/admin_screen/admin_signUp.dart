@@ -3,7 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/domain/models/login_details.dart';
+import 'package:order_booking_app/core/network/api_exception.dart';
+import 'package:order_booking_app/domain/models/auth_session.dart';
 import 'package:order_booking_app/screens/login_screen.dart';
+import 'package:order_booking_app/screens/otp_screen.dart';
 
 // ── Brand tokens ──────────────────────────────────────────────────────────────
 const _kPrimary       = Color(0xFFE8720C);
@@ -199,6 +202,7 @@ class _AdminSignupState extends ConsumerState<AdminSignup> {
                       // Company Name
                       TextFormField(
                         controller: _companyCtrl,
+                        maxLength: 50,
                         style: const TextStyle(
                             fontSize: 14, color: _kTextPrimary),
                         decoration: _dec(
@@ -213,6 +217,7 @@ class _AdminSignupState extends ConsumerState<AdminSignup> {
                       // Owner Name
                       TextFormField(
                         controller: _ownerCtrl,
+                        maxLength: 50,
                         style: const TextStyle(
                             fontSize: 14, color: _kTextPrimary),
                         decoration: _dec(
@@ -251,13 +256,15 @@ class _AdminSignupState extends ConsumerState<AdminSignup> {
                           hint: 'you@company.com',
                           icon: Icons.email_outlined,
                         ),
-                        validator: _required,
+                        maxLength: 50,
+                        validator: _email,
                       ),
                       const SizedBox(height: 14),
 
                       // Address
                       TextFormField(
                         controller: _addressCtrl,
+                        maxLength: 50,
                         maxLines: 3,
                         style: const TextStyle(
                             fontSize: 14, color: _kTextPrimary),
@@ -280,7 +287,9 @@ class _AdminSignupState extends ConsumerState<AdminSignup> {
                           hint: '22AAAAA0000A1Z5',
                           icon: Icons.receipt_long_outlined,
                         ),
-                        validator: _required,
+                        maxLength: 15,
+                        textCapitalization: TextCapitalization.characters,
+                        validator: _gstin,
                       ),
                     ],
                   ),
@@ -392,6 +401,17 @@ class _AdminSignupState extends ConsumerState<AdminSignup> {
   String? _required(String? v) =>
       (v == null || v.trim().isEmpty) ? 'This field is required' : null;
 
+  // Same rules and limits as the server (backend/src/services/auth.js register).
+  String? _email(String? v) => _required(v) ??
+      (RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v!.trim())
+          ? null
+          : 'Enter a valid email');
+
+  String? _gstin(String? v) => _required(v) ??
+      (RegExp(r'^[0-9A-Za-z]{15}$').hasMatch(v!.trim())
+          ? null
+          : 'GSTIN must be 15 letters/digits');
+
   Future<void> _handleSignup() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -405,22 +425,18 @@ class _AdminSignupState extends ConsumerState<AdminSignup> {
       role_id:     1,
     );
 
-    final error = await ref
-        .read(adminloginViewModelProvider.notifier)
-        .register(widget.signupToken, admin);
-
-    if (!mounted) return;
-
-    if (error == null) {
-      // The company stays pending until the RetailPulse team approves it.
-      _snack('Registration received. You can sign in once your company is approved.', isError: false);
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const LoginScreen()),
-      );
-    } else {
-      _snack(error, isError: true);
+    final AuthSession session;
+    try {
+      session = await ref
+          .read(adminloginViewModelProvider.notifier)
+          .register(widget.signupToken, admin);
+    } catch (e) {
+      if (mounted) _snack(errorMessage(e), isError: true);
+      return;
     }
+    if (!mounted) return;
+    // Signed in at once: company verification is a superadmin flag only.
+    await completeSignIn(context, ref, session);
   }
 
   void _snack(String msg, {required bool isError}) {

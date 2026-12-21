@@ -4,7 +4,7 @@ import 'package:order_booking_app/domain/models/otp_response.dart';
 
 abstract class AdminloginRepository {
   Future<dynamic> updateMyAdminDetails(AdminLogin admin);
-  Future<dynamic> register(String signupToken, AdminLogin admin);
+  Future<AuthSession> register(String signupToken, AdminLogin admin);
   Future<List<AdminLogin>> fetchAdminDetails(String mobileNo);
   Future<void> logoutUser(String refreshToken);
   Future<dynamic> addUpdateAdmin(AdminLogin admin);
