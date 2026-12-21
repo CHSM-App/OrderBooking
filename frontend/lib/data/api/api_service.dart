@@ -11,6 +11,7 @@ import 'package:order_booking_app/domain/models/login_details.dart';
 import 'package:order_booking_app/domain/models/login_info.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/domain/models/employee_visit.dart';
+import 'package:order_booking_app/domain/models/live_location.dart';
 import 'package:order_booking_app/domain/models/otp_response.dart';
 import 'package:order_booking_app/domain/models/product.dart';
 import 'package:order_booking_app/domain/models/product_response.dart';
@@ -121,6 +122,16 @@ abstract class ApiService {
 
   @GET("api/attendance/report")
   Future<List<AttendanceReport>> getAttendanceReport();
+
+  /// Background location while punched in: {"points": [{latitude, longitude,
+  /// accuracy, recorded_at}]}. Answers {tracking, accepted}; tracking=false
+  /// means the server has no open check-in, so the tracker should stop.
+  @POST("api/attendance/track")
+  Future<dynamic> trackLocation(@Body() Map<String, dynamic> body);
+
+  /// Admin live map: everyone punched in at their latest position.
+  @GET("api/attendance/live")
+  Future<List<LiveLocation>> liveLocations();
 
   // ── Visits ──────────────────────────────────────────────────────────────
   @POST("api/visits")

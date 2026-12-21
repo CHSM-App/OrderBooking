@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:order_booking_app/core/location/location_tracker.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/screens/employee_screen/orders_page.dart';
 
@@ -69,6 +70,9 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
       ),
     ];
   }
+
+  // Live location for the admin while punched in (see LocationTracker).
+  late final LocationTracker _tracker = ref.read(locationTrackerProvider);
 
   @override
   void initState() {
@@ -228,7 +232,17 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
   }
 
   @override
+  void dispose() {
+    _tracker.stop(); // signed out or left the employee app: never track off duty
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    // Punch-in (or an app start while punched in) starts tracking; punch-out stops it.
+    ref.listen<bool>(checkInViewModelProvider.select((s) => s.isCheckedIn), (_, checkedIn) {
+      checkedIn ? _tracker.start() : _tracker.stop();
+    });
     final loginState = ref.watch(adminloginViewModelProvider);
     final checkInState = ref.watch(checkInViewModelProvider);
     final roleId = ref.watch(tokenProvider).roleId ?? 0;

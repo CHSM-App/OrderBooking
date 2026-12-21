@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/screens/admin_screen/product_report.dart';
 import 'admin_addProduct.dart';
+import 'live_locations_screen.dart';
 import 'admin_regionDetails.dart';
 import 'admin_shopDetails.dart';
 
@@ -367,6 +368,24 @@ class _AdminHomePageState extends ConsumerState<AdminHomePage>
                 ),
               );
             }),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Live locations of punched-in SO/ASM ──────────────────────────────
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const LiveLocationsScreen()),
+            ),
+            icon: const Icon(Icons.location_on_outlined),
+            label: Text('Live locations · ${soActiveCount + asmActiveCount} punched in'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
           ),
         ),
 
