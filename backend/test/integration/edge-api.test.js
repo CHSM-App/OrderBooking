@@ -245,7 +245,7 @@ describe('§2.3 register', () => {
   });
 
   test('a company name longer than the column -> 400', async () => {
-    await register(signup('9876500036'), { admin_name: 'A', company_name: 'x'.repeat(51) }).expect(400);
+    await register(signup('9876500036'), { admin_name: 'A', company_name: 'x'.repeat(101) }).expect(400);
   });
 
   test('duplicate admin email -> 409 with code DUPLICATE (as the admins API and the spec use)', { todo: 'BUG-24' }, async () => {

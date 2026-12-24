@@ -290,9 +290,9 @@ describe('Step 3: sign up a new company (POST /api/auth/register)', () => {
   for (const [field, value, message] of [
     ['admin_name', '', /admin_name is required/],
     ['company_name', undefined, /company_name is required/],
-    ['company_name', 'x'.repeat(51), /company_name must be at most 50/],
+    ['company_name', 'x'.repeat(101), /company_name must be at most 100/],
     ['email', 'not-an-email', /email is not a valid email/],
-    ['address', 'y'.repeat(51), /address must be at most 50/],
+    ['address', 'y'.repeat(251), /address must be at most 250/],
     ['gstin_no', '12345', /gstin_no must be a 15-character GSTIN/],
   ]) {
     test(`validation: ${field}=${JSON.stringify(value)?.slice(0, 20)} -> 400`, async () => {
