@@ -11,7 +11,7 @@ class HttpError extends Error {
 
 const badRequest = (message, code) => new HttpError(400, message, code);
 const notFound = (message = 'Not found') => new HttpError(404, message);
-const forbidden = (message = 'Not allowed') => new HttpError(403, message);
-const conflict = (message, code) => new HttpError(409, message, code);
+const forbidden = (message = 'Not allowed', code) => new HttpError(403, message, code);
+const conflict = (message, code, details) => Object.assign(new HttpError(409, message, code), details && { details });
 
 module.exports = { HttpError, badRequest, notFound, forbidden, conflict };

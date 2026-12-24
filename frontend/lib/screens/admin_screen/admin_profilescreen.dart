@@ -9,10 +9,20 @@ import 'package:order_booking_app/screens/admin_screen/admin_help_center.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_list.dart';
 import 'package:order_booking_app/screens/admin_screen/attendance_report.dart';
 import 'package:order_booking_app/screens/admin_screen/company_settings_screen.dart';
+import 'package:order_booking_app/screens/admin_screen/price_lists_screen.dart';
+import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
+import 'package:order_booking_app/screens/shop_account.dart';
+import 'package:order_booking_app/screens/admin_screen/stock_screens.dart';
+import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
+import 'package:order_booking_app/screens/dispatch_screens.dart';
+import 'package:order_booking_app/screens/admin_screen/reports_screens.dart';
 import 'package:order_booking_app/screens/admin_screen/employeelist_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
 import 'package:order_booking_app/screens/field_mode.dart';
 import 'package:order_booking_app/screens/login_screen.dart';
+import 'package:order_booking_app/screens/platform.dart';
+import 'package:order_booking_app/screens/quotations_screen.dart';
+import 'package:order_booking_app/screens/admin_screen/online_orders_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 // Minimal Theme Colors
@@ -296,6 +306,154 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
 
           const SizedBox(height: 16),
 
+          // Special prices for chosen shops (wholesale, key accounts)
+          _buildSupportCard(
+            icon: Icons.sell_outlined,
+            title: 'Price lists',
+            subtitle: 'Special prices for chosen shops',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const PriceListsScreen()),
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Orders shops placed from their own link (Phase 8).
+          if (ref.watch(settingsProvider).portalEnabled) ...[
+            _buildSupportCard(
+              icon: Icons.storefront_outlined,
+              title: 'Online orders',
+              subtitle: 'Orders shops placed from their link',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OnlineOrdersScreen())),
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          _buildSupportCard(
+            icon: Icons.request_quote_outlined,
+            title: 'Quotations',
+            subtitle: 'Prices offered to shops, placed as orders later',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const QuotationsScreen())),
+          ),
+
+          const SizedBox(height: 16),
+
+          if (ref.watch(settingsProvider).invoicingEnabled) ...[
+            _buildSupportCard(
+              icon: Icons.receipt_long_outlined,
+              title: 'Invoices',
+              subtitle: 'Office and van-sale invoices',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const InvoicesScreen()),
+              ),
+            ),
+            const SizedBox(height: 16),
+            _buildSupportCard(
+              icon: Icons.account_balance_wallet_outlined,
+              title: 'Outstanding',
+              subtitle: 'What shops owe, oldest first, with reminders',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const OutstandingScreen()),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          if (ref.watch(settingsProvider).inventoryEnabled) ...[
+            _buildSupportCard(
+              icon: Icons.inventory_2_outlined,
+              title: 'Stock',
+              subtitle: 'Stock, purchases, counts and expiry',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const StockScreen()),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          // Distribution (Phase 9).
+          if (ref.watch(settingsProvider).approvalOverAmount != null) ...[
+            _buildSupportCard(
+              icon: Icons.approval_outlined,
+              title: 'Orders to approve',
+              subtitle: 'Over the approval amount or a credit limit',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ApprovalsScreen())),
+            ),
+            const SizedBox(height: 16),
+          ],
+          if (ref.watch(settingsProvider).invoicingEnabled) ...[
+            _buildSupportCard(
+              icon: Icons.local_shipping_outlined,
+              title: 'Dispatch',
+              subtitle: 'Load sheets and deliveries',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DispatchesScreen())),
+            ),
+            const SizedBox(height: 16),
+          ],
+          _buildSupportCard(
+            icon: Icons.local_offer_outlined,
+            title: 'Trade schemes',
+            subtitle: 'Free goods, slab and per-box discounts',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SchemesScreen())),
+          ),
+          const SizedBox(height: 16),
+          _buildSupportCard(
+            icon: Icons.route_outlined,
+            title: 'Beats',
+            subtitle: 'Route plans, and planned vs visited',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BeatsScreen())),
+          ),
+          const SizedBox(height: 16),
+          _buildSupportCard(
+            icon: Icons.flag_outlined,
+            title: 'Targets',
+            subtitle: 'Monthly targets and achievement',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TargetsScreen())),
+          ),
+          const SizedBox(height: 16),
+
+          _buildSupportCard(
+            icon: Icons.insights_outlined,
+            title: 'Reports',
+            subtitle: 'Sales, collections and profit, with Excel',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReportsScreen())),
+          ),
+          const SizedBox(height: 16),
+          _buildSupportCard(
+            icon: Icons.hub_outlined,
+            title: 'Sales by distributor',
+            subtitle: 'Shop sales grouped by who supplies them',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DistributorReportScreen())),
+          ),
+          const SizedBox(height: 16),
+          if (ref.watch(settingsProvider).gstEnabled) ...[
+            _buildSupportCard(
+              icon: Icons.account_balance_outlined,
+              title: 'GST returns',
+              subtitle: 'GSTR-1, GSTR-3B and the GSTR-2B match',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GstScreen())),
+            ),
+            const SizedBox(height: 16),
+          ],
+          _buildSupportCard(
+            icon: Icons.receipt_outlined,
+            title: 'Expense claims',
+            subtitle: 'Approve travel and other claims',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseApprovalsScreen())),
+          ),
+          const SizedBox(height: 16),
+          _buildSupportCard(
+            icon: Icons.manage_search_outlined,
+            title: 'Audit log',
+            subtitle: 'Who changed what, and when',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AuditLogScreen())),
+          ),
+          const SizedBox(height: 16),
+
           // Field work: the SO/ASM screens, under the admin's own name
           _buildSupportCard(
             icon: Icons.storefront_outlined,
@@ -348,6 +506,17 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
           ),
 
           const SizedBox(height: 16),
+
+          // The owner can ask for the company account to be deleted (Phase 7).
+          if (ref.watch(adminloginViewModelProvider).isSuperadmin == true) ...[
+            _buildSupportCard(
+              icon: Icons.delete_forever_outlined,
+              title: 'Delete account',
+              subtitle: 'Close the company account',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AccountDeletionScreen())),
+            ),
+            const SizedBox(height: 16),
+          ],
 
           // Logout Button
           _buildLogoutButton(),

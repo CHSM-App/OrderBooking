@@ -23,6 +23,23 @@ class Product {
 
   @JsonKey(name: 'company_id')
   final String? companyId;
+
+  /// Pack sizes ("250 g", "1 kg"), each with its own price (FEATURE_PLAN Phase 1).
+  /// Saving sends them: one with a subItemId is updated, one without is added.
+  @JsonKey(name: 'subtypes', defaultValue: <ProductSubType>[])
+  final List<ProductSubType> subtypes;
+
+  /// Tax is per product; all its units share it. Used only when GST is on.
+  @JsonKey(name: 'hsn_code')
+  final String? hsnCode;
+
+  @JsonKey(name: 'tax_rate')
+  final double? taxRate;
+
+  /// The unit prices already contain the GST.
+  @JsonKey(name: 'price_inclusive_tax', defaultValue: false)
+  final bool priceInclusiveTax;
+
   // ===== OPTIONAL SERVER FIELDS =====
   @JsonKey(name: 'employee_id')
   final int? employeeId;
@@ -79,7 +96,10 @@ class Product {
     this.updatedAt,
     this.totalSales = 0,
     this.orderDates = const [],
-      
+    this.subtypes = const [],
+    this.hsnCode,
+    this.taxRate,
+    this.priceInclusiveTax = false,
   });
 
   factory Product.fromJson(Map<String, dynamic> json) =>
@@ -121,6 +141,11 @@ class Product {
       localId: localId ?? this.localId,
       isSynced: isSynced ?? this.isSynced,
       updatedAt: updatedAt ?? this.updatedAt,
+      quantityPerBox: quantityPerBox,
+      subtypes: subtypes ?? this.subtypes,
+      hsnCode: hsnCode,
+      taxRate: taxRate,
+      priceInclusiveTax: priceInclusiveTax,
     );
   }
 }
@@ -143,6 +168,28 @@ class  ProductSubType {
   @JsonKey(name: 'quantity_per_box')
   final int? quantityPerBox;
 
+  @JsonKey(name: 'mrp')
+  final double? mrp;
+
+  @JsonKey(name: 'barcode')
+  final String? barcode;
+
+  /// Stock in pieces; null = not tracked (FEATURE_PLAN Phase 5). Read-only here.
+  @JsonKey(name: 'stock_qty', includeToJson: false)
+  final double? stockQty;
+
+  /// Pieces; at or under it the unit shows as low (Phase 5). Sent with the unit.
+  @JsonKey(name: 'low_stock_threshold')
+  final double? lowStockThreshold;
+
+  /// "250 g", "1 kg", "12 pcs".
+  String get label {
+    final size = availableUnit == null
+        ? ''
+        : (availableUnit! % 1 == 0 ? availableUnit!.toInt().toString() : availableUnit.toString());
+    return '$size ${measuringUnit ?? ''}'.trim();
+  }
+
   // ===== LOCAL / UI ONLY =====
   @JsonKey(ignore: true)
   final int? total;
@@ -162,6 +209,10 @@ class  ProductSubType {
     this.availableUnit,
     this.price,
     this.quantityPerBox,
+    this.mrp,
+    this.barcode,
+    this.stockQty,
+    this.lowStockThreshold,
     this.total,
     this.localId,
     this.productLocalId,
@@ -194,6 +245,10 @@ class  ProductSubType {
       localId: localId ?? this.localId,
       productLocalId: productLocalId ?? this.productLocalId,
       isSynced: isSynced ?? this.isSynced,
+      mrp: mrp,
+      barcode: barcode,
+      stockQty: stockQty,
+      lowStockThreshold: lowStockThreshold,
     );
   }
 }

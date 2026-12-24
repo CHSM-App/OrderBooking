@@ -9,6 +9,10 @@ import 'package:order_booking_app/screens/employee_screen/emp_help_center.dart';
 import 'package:order_booking_app/screens/field_mode.dart';
 import 'package:order_booking_app/screens/login_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:order_booking_app/screens/employee_screen/expenses_screen.dart';
+import 'package:order_booking_app/screens/quotations_screen.dart';
+import 'package:order_booking_app/screens/dispatch_screens.dart';
+import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
 
 class ProfileTheme {
   static const primaryPink = Color(0xFFE8720C);
@@ -398,6 +402,45 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                           //   title: 'Security',
                           //   onTap: () {},
                           // ),
+                          _buildDivider(),
+                          _ModernSettingTile(
+                            icon: Icons.receipt_outlined,
+                            title: 'My expenses',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const MyExpensesScreen()),
+                            ),
+                          ),
+                          _buildDivider(),
+                          _ModernSettingTile(
+                            icon: Icons.local_shipping_outlined,
+                            title: 'My deliveries',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const DispatchesScreen()),
+                            ),
+                          ),
+                          _buildDivider(),
+                          // ASMs: sales of the shops their distributors supply (Phase 9).
+                          if ((ref.read(tokenProvider).roleId ?? 0) == 3) ...[
+                            _ModernSettingTile(
+                              icon: Icons.hub_outlined,
+                              title: 'Sales by distributor',
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => const DistributorReportScreen()),
+                              ),
+                            ),
+                            _buildDivider(),
+                          ],
+                          _ModernSettingTile(
+                            icon: Icons.request_quote_outlined,
+                            title: 'Quotations',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const QuotationsScreen()),
+                            ),
+                          ),
                           _buildDivider(),
                           _ModernSettingTile(
                             icon: Icons.help_outline_rounded,

@@ -15,7 +15,10 @@ import 'package:order_booking_app/presentation/viewModels/product_viewmodel.dart
 import 'package:order_booking_app/presentation/viewModels/region_viewmodel.dart';
 
 import 'package:order_booking_app/presentation/viewModels/shop_viewmodel.dart';
+import 'package:order_booking_app/presentation/viewModels/invoice_viewmodel.dart';
+import 'package:order_booking_app/presentation/viewModels/price_list_viewmodel.dart';
 import 'package:order_booking_app/presentation/viewModels/settings_viewmodel.dart';
+import 'package:order_booking_app/domain/models/price_list.dart';
 import 'package:order_booking_app/presentation/viewModels/shop_visit.dart';
 import 'package:order_booking_app/domain/models/company_settings.dart';
 
@@ -94,4 +97,14 @@ final ordersViewModelProvider =
 /// Company settings and switches; [CompanySettings.defaults] until loaded.
 final settingsProvider = StateNotifierProvider<SettingsViewModel, CompanySettings>((ref) {
   return SettingsViewModel(ref.watch(settingsUsecaseProvider));
+});
+
+/// The company's price lists (device copy, then the server's).
+final priceListProvider = StateNotifierProvider<PriceListViewModel, List<PriceList>>((ref) {
+  return PriceListViewModel(ref.watch(priceListUsecaseProvider));
+});
+
+/// Invoices, and this phone's van sales (FEATURE_PLAN Phase 2).
+final invoiceProvider = StateNotifierProvider<InvoiceViewModel, InvoiceState>((ref) {
+  return InvoiceViewModel(ref.watch(invoiceUsecaseProvider));
 });

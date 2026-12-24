@@ -1,13 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:order_booking_app/core/network/dio_provider.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
+import 'package:order_booking_app/screens/admin_screen/admin_notifications.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_catalog_page.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_home_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_orderList.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_profilescreen.dart';
 import 'package:order_booking_app/screens/admin_screen/employeelist_screen.dart';
+import 'package:order_booking_app/screens/platform.dart';
 
 // ============================================
 // SINGLE UNIFIED ADMIN DASHBOARD
@@ -36,11 +41,17 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     _NavItem(icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
   ];
 
+  StreamSubscription<Map<String, dynamic>>? _live;
+
   @override
   void initState() {
     super.initState();
 
     Future.microtask(() async {
+      if (!mounted) return;
+      ensureTermsAccepted(context, ref);
+      refreshUnread(ref);
+      _listen();
       final notifier = ref.read(adminloginViewModelProvider.notifier);
       await notifier.loadFromStorage();
       ref.read(settingsProvider.notifier).load(ref.read(adminloginViewModelProvider).companyId ?? '');
@@ -52,6 +63,29 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     });
     // Employees, orders and products: the IndexedStack below builds every tab
     // at once and each tab loads its own list; Home reads those.
+  }
+
+  // The live feed (Phase 7): a new order, delivery or payment refreshes the
+  // badge and, for orders, the orders list, while this screen is open.
+  Future<void> _listen() async {
+    final dio = await ref.read(dioProvider.future);
+    if (!mounted) return;
+    _live = liveEvents(dio).listen((e) {
+      if (!mounted) return;
+      refreshUnread(ref);
+      if ('${e['kind']}'.startsWith('order.')) {
+        final companyId = ref.read(adminloginViewModelProvider).companyId ?? '';
+        if (companyId.isNotEmpty) {
+          ref.read(ordersViewModelProvider.notifier).getOrderList(companyId, useCacheFirst: false);
+        }
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _live?.cancel();
+    super.dispose();
   }
 
   void navigateToTab(int index, {int ordersTab = 0}) {
@@ -132,23 +166,15 @@ final adminName = ref.watch(
             ),
           ],
         ),
-        // actions: [
-        //   IconButton(
-        //     icon: const Icon(
-        //       Icons.notifications_none_rounded,
-        //       size: 26,
-        //       color: Colors.white,
-        //     ),
-        //     onPressed: () {
-        //       Navigator.push(
-        //         context,
-        //         MaterialPageRoute(
-        //           builder: (_) => const AdminNotificationPage(),
-        //         ),
-        //       );
-        //     },
-        //   ),
-        // ],
+        // The inbox, and stock alerts while stock is on.
+        actions: [
+          InboxBell(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AdminNotificationPage()),
+            ).then((_) => refreshUnread(ref)),
+          ),
+        ],
       ),
 
       // ================= BODY =================

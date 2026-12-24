@@ -87,3 +87,4 @@ flutter:
   generate: true
   assets:
     - asset/sound/success.mp3
+    - asset/fonts/NotoSansDevanagari-Regular.ttf

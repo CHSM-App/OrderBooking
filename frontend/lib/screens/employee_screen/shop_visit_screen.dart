@@ -4,6 +4,7 @@ import 'package:order_booking_app/domain/models/shop_details.dart';
 import 'package:order_booking_app/domain/models/visite.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:order_booking_app/screens/shop_account.dart';
 import 'order_form_screen.dart';
 
 // ── Brand tokens ──────────────────────────────────────────────────────────────
@@ -316,6 +317,8 @@ class _ShopVisitScreenState extends ConsumerState<ShopVisitScreen> {
                   _buildStatusCard(),
                   const SizedBox(height: 16),
                   _buildShopDetails(),
+                  const SizedBox(height: 16),
+                  ShopAccountCard(shop: widget.shop),
                   const SizedBox(height: 16),
                   if (_isPunchedIn) _buildActionButtons(),
                   const SizedBox(height: 32),

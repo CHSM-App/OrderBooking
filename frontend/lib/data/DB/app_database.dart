@@ -15,7 +15,9 @@ class AppDatabase {
 
     return openDatabase(
       path,
-      version: 11, // 11: shop GSTIN + pincode (FEATURE_PLAN Phase 0)
+      version: _version,
+      // A new install creates the version-10 tables, then takes the same
+      // steps as an upgrading one, so both end up with the same columns.
       onCreate: (db, _) async {
         await _createOfflineVisitsTable(db);
         await _createShopsTable(db);
@@ -27,24 +29,76 @@ class AppDatabase {
         await _createOfflineCheckinStatusTable(db);
         await _createDeliveredOrdersTable(db);
         await createEmployeeTable(db);
+        await _upgrade(db, 10);
       },
-
-      onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 10) {
-          try {
-            await db.execute(
-              'ALTER TABLE products ADD COLUMN quantity_per_box INTEGER',
-            );
-          } catch (_) {
-            // Column may already exist; ignore.
-          }
-        }
-        if (oldVersion < 11) {
-          await db.execute('ALTER TABLE shops ADD COLUMN gstin TEXT');
-          await db.execute('ALTER TABLE shops ADD COLUMN pincode TEXT');
-        }
-      },
+      onUpgrade: (db, oldVersion, _) => _upgrade(db, oldVersion),
     );
+  }
+
+  static const _version = 15;
+
+  // One step per version; add new columns here, never in the CREATE TABLEs.
+  static Future<void> _upgrade(Database db, int from) async {
+    Future<void> add(String table, List<String> columns) async {
+      for (final c in columns) {
+        await db.execute('ALTER TABLE $table ADD COLUMN $c');
+      }
+    }
+
+    if (from < 10) {
+      try {
+        await db.execute('ALTER TABLE products ADD COLUMN quantity_per_box INTEGER');
+      } catch (_) {
+        // Column may already exist; ignore.
+      }
+    }
+    // 11 (FEATURE_PLAN Phase 0): shop GSTIN and pincode.
+    if (from < 11) {
+      await add('shops', ['gstin TEXT', 'pincode TEXT']);
+    }
+    // 12 (Phase 1): units with prices, product tax, price lists, priced orders.
+    if (from < 12) {
+      await add('shops', ['price_list_id INTEGER']);
+      await add('products', ['hsn_code TEXT', 'tax_rate REAL', 'price_inclusive_tax INTEGER DEFAULT 0']);
+      await add('product_subtypes', ['price REAL', 'quantity_per_box INTEGER', 'mrp REAL', 'barcode TEXT',
+        'stock_qty REAL', 'low_stock_threshold REAL']);
+      await add('offline_orders', ['notes TEXT', 'discount_pct REAL DEFAULT 0', 'discount_amount REAL DEFAULT 0',
+        'subtotal REAL', 'discount_total REAL', 'tax_amount REAL', 'order_status TEXT', 'cancel_reason TEXT']);
+      await add('offline_order_items', ['loose_qty INTEGER DEFAULT 0', 'qty_per_box INTEGER',
+        'discount_pct REAL DEFAULT 0', 'discount_amount REAL DEFAULT 0', 'discount_total REAL',
+        'tax_rate REAL', 'tax_amount REAL']);
+    }
+    // 13 (Phase 2): van-sale invoices printed on this phone, queued until
+    // they sync. status: pending | synced | attention (refused: see error).
+    if (from < 13) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS offline_invoices (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          local_id TEXT UNIQUE,
+          invoice_no TEXT NOT NULL,
+          shop_name TEXT,
+          invoice_date TEXT NOT NULL,
+          total REAL,
+          payload TEXT NOT NULL,
+          status TEXT NOT NULL,
+          error TEXT,
+          server_invoice_id INTEGER,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      // Invoicing: deliverable once invoiced; line ids to invoice part of an order.
+      await db.execute('ALTER TABLE offline_orders ADD COLUMN invoice_id INTEGER');
+      await db.execute('ALTER TABLE offline_order_items ADD COLUMN order_item_id INTEGER');
+    }
+    // 14 (Phase 4): receipts and credit notes share the queue; kind says which.
+    if (from < 14) {
+      await add('offline_invoices', ["kind TEXT NOT NULL DEFAULT 'invoice'"]);
+    }
+    // 15 (Phase 9): the distributor that supplies a shop, kept so an admin
+    // edit of a cached shop does not clear it.
+    if (from < 15) {
+      await add('shops', ['distributor_id INTEGER']);
+    }
   }
 
   static Future<void> _createOfflineVisitsTable(Database db) async {
@@ -83,8 +137,6 @@ class AppDatabase {
       shop_selfie TEXT,
       company_id TEXT,
         type INTEGER,
-      gstin TEXT,
-      pincode TEXT,
       is_synced INTEGER DEFAULT 0,
       is_deleted INTEGER DEFAULT 0,
       sync_action TEXT, -- create | update | delete

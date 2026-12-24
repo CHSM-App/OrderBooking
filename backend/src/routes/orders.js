@@ -1,7 +1,9 @@
 const express = require('express');
 const orders = require('../services/orders');
+const ledger = require('../services/ledger');
 const { requireRole, requireField } = require('../middleware/auth');
 const v = require('../lib/validate');
+const orderInput = require('../lib/orderInput');
 
 const router = express.Router();
 
@@ -13,39 +15,36 @@ router.get('/mine', requireField, async (req, res) => {
   res.json(await orders.listMine(req.user));
 });
 
-// Body matches the app's Order model. Client totals are ignored: the server
-// recomputes them from price x quantity (src/lib/money.js).
+// Body matches the app's Order model (lib/orderInput.js), plus order_date
+// and localOrderId (the offline id that makes a retry return the same order).
 router.post('/', async (req, res) => {
   const b = req.body;
-  const items = b.items;
   v.assert(
-    v.id(b.shop_id, 'shop_id', { required: true }),
-    v.id(b.employee_id, 'employee_id'),
     v.str(b.order_date, 'order_date', { max: 40 }),
     v.clientId(b.localOrderId, 'localOrderId'),
-    v.arr(items, 'items', { min: 1, max: 200 }),
-    ...(Array.isArray(items) ? items.flatMap((it, i) => [
-      v.id(it.product_id, `items[${i}].product_id`, { required: true }),
-      v.id(it.sub_item_id, `items[${i}].sub_item_id`),
-      v.int(it.quantity, `items[${i}].quantity`, { required: true, min: 1, max: 1000000 }),
-      v.money(it.price, `items[${i}].price`, { required: true }),
-    ]) : []),
   );
   const { orderId, created } = await orders.create(req.user, {
-    shop_id: Number(b.shop_id),
-    employee_id: v.isBlank(b.employee_id) ? null : Number(b.employee_id),
+    ...orderInput.parse(b),
     order_date: v.blankToNull(b.order_date),
     client_order_id: v.blankToNull(b.localOrderId),
-    items: items.map(it => ({
-      product_id: Number(it.product_id),
-      sub_item_id: v.isBlank(it.sub_item_id) ? null : Number(it.sub_item_id),
-      quantity: Number(it.quantity),
-      price: Number(it.price),
-    })),
   });
   res.status(created ? 201 : 200).json({
     success: true, order_id: orderId, message: created ? 'Order placed successfully' : 'Order already placed',
+    warnings: await ledger.orderWarnings(req.user.company_id, orderId),
   });
+});
+
+// Order approval (Phase 9), admin. Body: { note? } / { reason? } (the SO sees it).
+router.post('/:id/approve', requireRole('admin'), async (req, res) => {
+  v.assert(v.str(req.body.note, 'note', { max: 200 }));
+  await orders.decide(req.user, v.idParam(req.params.id), true, v.blankToNull(req.body.note));
+  res.json({ success: true, message: 'Order approved' });
+});
+
+router.post('/:id/reject', requireRole('admin'), async (req, res) => {
+  v.assert(v.str(req.body.reason, 'reason', { max: 190 }));
+  await orders.decide(req.user, v.idParam(req.params.id), false, v.blankToNull(req.body.reason));
+  res.json({ success: true, message: 'Order rejected' });
 });
 
 // Body: [{ order_id, delivered_on }] (as the app sends it). delivered_on is
@@ -65,6 +64,14 @@ router.post('/deliver', async (req, res) => {
   });
   await orders.markDelivered(req.user, deliveries);
   res.json({ success: true, message: 'Orders marked delivered' });
+});
+
+// Body: { reason }. Admins any order; employees their own. Online only.
+router.post('/:id/cancel', async (req, res) => {
+  const orderId = v.idParam(req.params.id, 'order_id');
+  v.assert(v.str(req.body.reason, 'reason', { required: true, max: 200 }));
+  await orders.cancel(req.user, orderId, req.body.reason.trim());
+  res.json({ success: true, message: 'Order cancelled' });
 });
 
 module.exports = router;

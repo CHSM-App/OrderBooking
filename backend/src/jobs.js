@@ -5,6 +5,7 @@ const cron = require('node-cron');
 const { logger } = require('./logger');
 const attendance = require('./services/attendance');
 const { getPool } = require('./db');
+const { notify } = require('./lib/notify');
 
 function start() {
   // Close check-ins still open at 15:30 India time (existing schedule).
@@ -14,6 +15,46 @@ function start() {
       logger.info({ closed }, 'auto checkout done');
     } catch (err) {
       logger.error({ err }, 'auto checkout failed');
+    }
+  }, { timezone: 'Asia/Kolkata' });
+
+  // 10:00 India time: tell each company's admins which SOs haven't checked in (Phase 7).
+  cron.schedule('0 10 * * 1-6', async () => {
+    try {
+      const pool = await getPool();
+      const r = await pool.request().query(`
+        SELECT e.company_id, STRING_AGG(e.emp_name, ', ') AS names, COUNT(*) AS n
+        FROM dbo.employee_login e
+        WHERE e.role_id = 2 AND e.active_status = 0 AND e.emp_mobile IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM dbo.employee_checkin c WHERE c.emp_id = e.emp_id
+                          AND CAST(c.checkIn AS DATE) = CAST(DATEADD(MINUTE, 330, SYSUTCDATETIME()) AS DATE))
+        GROUP BY e.company_id`);
+      for (const c of r.recordset) {
+        await notify({ company_id: c.company_id, to: 'admin', type: 'attendance.missing',
+          title: `${c.n} SO${c.n === 1 ? '' : 's'} not checked in by 10:00`, body: c.names });
+      }
+    } catch (err) {
+      logger.error({ err }, 'attendance reminder failed');
+    }
+  }, { timezone: 'Asia/Kolkata' });
+
+  // 09:00: one low-stock digest per company with stock on (Phase 7).
+  cron.schedule('0 9 * * *', async () => {
+    try {
+      const pool = await getPool();
+      const r = await pool.request().query(`
+        SELECT p.company_id, COUNT(*) AS n, SUM(CASE WHEN ps.stock_qty < 0 THEN 1 ELSE 0 END) AS negative
+        FROM dbo.product_subitems ps JOIN dbo.products p ON p.product_id = ps.product_id
+        JOIN order_book.company c ON c.company_id = p.company_id
+        WHERE c.inventory_enabled = 1 AND ISNULL(p.is_active, 1) = 1 AND ps.stock_qty IS NOT NULL
+          AND ps.stock_qty <= ISNULL(ps.low_stock_threshold, 0)
+        GROUP BY p.company_id`);
+      for (const c of r.recordset) {
+        await notify({ company_id: c.company_id, to: 'admin', type: 'stock.low',
+          title: `${c.n} item${c.n === 1 ? '' : 's'} low on stock`, body: c.negative ? `${c.negative} below zero (offline sales)` : null });
+      }
+    } catch (err) {
+      logger.error({ err }, 'low-stock digest failed');
     }
   }, { timezone: 'Asia/Kolkata' });
 

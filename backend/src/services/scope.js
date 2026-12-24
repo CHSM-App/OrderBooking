@@ -12,6 +12,8 @@ const TABLES = {
   shop: ['dbo.shop_details', 'shop_id'],
   product: ['dbo.products', 'product_id'],
   order: ['order_book.orders', 'order_id'],
+  price_list: ['order_book.price_lists', 'price_list_id'],
+  invoice: ['order_book.invoices', 'invoice_id'],
 };
 
 // requester: a pool or a transaction (anything with .request()).

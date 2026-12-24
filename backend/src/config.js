@@ -64,6 +64,14 @@ function load() {
       trustProxy,
       corsOrigins,
       publicBaseUrl: (env.PUBLIC_BASE_URL || 'https://retailpulse.vengurlatech.com').replace(/\/$/, ''),
+      // App update gate (GET /api/app/version): below min the app must update; below latest it may.
+      app: {
+        minVersion: env.APP_MIN_VERSION || null,
+        latestVersion: env.APP_LATEST_VERSION || null,
+        storeUrl: env.APP_STORE_URL || null,
+      },
+      // The terms version users must have accepted (bump it to ask everyone again).
+      termsVersion: env.TERMS_VERSION || '2026-12',
       db: {
         user: env.DB_USER,
         password: env.DB_PASSWORD,

@@ -37,4 +37,44 @@ const stateOfGstin = g => g.slice(0, 2);
 const isInterState = (companyState, shopState) =>
   Boolean(companyState && shopState && companyState !== shopState);
 
-module.exports = { GSTIN_RE, STATES, gstinValid, stateOfGstin, isInterState };
+// Splits tax (paise) by rate into CGST/SGST halves (the odd paisa to CGST,
+// as Billing's gstHalves/gstSplit) or IGST. Halving each rate's tax, not the
+// total, keeps the invoice's halves equal to the sum of its HSN summary rows.
+// lines: [{ tax_rate, tax }] (paise). Returns paise { cgst, sgst, igst }.
+function splitTax(lines, interstate) {
+  const byRate = new Map();
+  for (const l of lines) {
+    if (!l.tax) continue;
+    byRate.set(l.tax_rate, (byRate.get(l.tax_rate) || 0) + l.tax);
+  }
+  let cgst = 0;
+  let sgst = 0;
+  let igst = 0;
+  for (const tax of byRate.values()) {
+    if (interstate) {
+      igst += tax;
+    } else {
+      cgst += Math.ceil(tax / 2);
+      sgst += Math.floor(tax / 2);
+    }
+  }
+  return { cgst, sgst, igst };
+}
+
+// The same split row by row (HSN summary rows): each row's halves are the
+// difference in its rate's running halves, so the rows add up to splitTax.
+// rows: [{ tax_rate, tax }] (paise) -> the rows with cgst, sgst, igst added.
+// frontend/lib/core/money.dart splitTax mirrors it.
+function splitRows(rows, interstate) {
+  const upToHere = new Map();
+  return rows.map(r => {
+    if (interstate) return { ...r, cgst: 0, sgst: 0, igst: r.tax };
+    const before = upToHere.get(r.tax_rate) || 0;
+    const after = before + r.tax;
+    upToHere.set(r.tax_rate, after);
+    const cgst = Math.ceil(after / 2) - Math.ceil(before / 2);
+    return { ...r, cgst, sgst: r.tax - cgst, igst: 0 };
+  });
+}
+
+module.exports = { GSTIN_RE, STATES, gstinValid, stateOfGstin, isInterState, splitTax, splitRows };

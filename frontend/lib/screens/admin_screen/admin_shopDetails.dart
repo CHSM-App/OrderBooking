@@ -7,6 +7,8 @@ import 'package:order_booking_app/domain/models/shop_details.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_shop_edit_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
 import 'package:order_booking_app/widgets/app_search_bar.dart';
+import 'package:order_booking_app/screens/shop_account.dart';
+import 'package:order_booking_app/screens/admin_screen/online_orders_screen.dart';
 
 // ── Brand tokens ──────────────────────────────────────────────────────────────
 const _kPrimary = Color(0xFFE8720C);
@@ -802,7 +804,9 @@ class _ShopDetailSheet extends StatelessWidget {
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom + 32,
       ),
-      child: Column(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.9),
+      child: SingleChildScrollView(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           const SizedBox(height: 12),
@@ -974,6 +978,19 @@ class _ShopDetailSheet extends StatelessWidget {
             ),
           ),
 
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+            child: ShopAccountCard(shop: shop),
+          ),
+          // The shop's own ordering link, while Retailer ordering is on (Phase 8).
+          Consumer(
+            builder: (_, ref, _) => ref.watch(settingsProvider).portalEnabled && (shop.shopId ?? 0) > 0
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 0),
+                    child: PortalLinkCard(shopId: shop.shopId!, shopName: shop.shopName ?? ''),
+                  )
+                : const SizedBox.shrink(),
+          ),
           const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
@@ -1015,6 +1032,7 @@ class _ShopDetailSheet extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

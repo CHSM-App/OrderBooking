@@ -62,6 +62,26 @@ async function setPaid(companyId, isPaid) {
   await audit(ACTOR, 'company.set_paid', { companyId, entityId: companyId, newValues: { is_paid: isPaid } });
 }
 
+// The plan and its gates (migration 028). p: { plan, max_field_staff, trial_ends_at, allow_van_sales, allow_ai_scan }.
+async function setPlan(companyId, p) {
+  await updateCompany(companyId,
+    '[plan] = @plan, max_field_staff = @max, trial_ends_at = @trial, allow_van_sales = @van, allow_ai_scan = @ai',
+    r => r.input('plan', sql.NVarChar(20), p.plan).input('max', sql.Int, p.max_field_staff)
+      .input('trial', sql.Date, p.trial_ends_at).input('van', sql.Bit, p.allow_van_sales).input('ai', sql.Bit, p.allow_ai_scan));
+  await audit(ACTOR, 'company.plan', { companyId, entityId: companyId, newValues: p });
+}
+
+// Pending deletion requests, the due ones first (carried out by hand).
+async function deletionRequests() {
+  const pool = await getPool();
+  const r = await pool.request().query(`
+    SELECT d.request_id, d.company_id, c.company_name, d.phone, d.reason, d.scheduled_for, d.created_at,
+           CASE WHEN d.scheduled_for <= SYSUTCDATETIME() THEN 1 ELSE 0 END AS due
+    FROM order_book.account_deletion_requests d JOIN order_book.company c ON c.company_id = d.company_id
+    WHERE d.status = 'pending' ORDER BY d.scheduled_for`);
+  return r.recordset;
+}
+
 async function recordPayment(companyId, amount, paymentDate) {
   await withTransaction(async tx => {
     const r = await tx.request().input('cid', sql.NVarChar(30), companyId)
@@ -77,4 +97,4 @@ async function recordPayment(companyId, amount, paymentDate) {
   await audit(ACTOR, 'payment.record', { companyId, entityId: companyId, newValues: { amount, payment_date: paymentDate } });
 }
 
-module.exports = { SESSION_MS, login, companies, companyUsers, verifyCompany, setPaid, recordPayment };
+module.exports = { SESSION_MS, login, companies, companyUsers, verifyCompany, setPaid, setPlan, deletionRequests, recordPayment };

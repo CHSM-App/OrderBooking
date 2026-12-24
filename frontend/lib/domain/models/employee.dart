@@ -53,6 +53,12 @@
   @JsonKey(name : 'checkin_status')
   final int? checkinStatus;
 
+  // Last request from the app and its version (Phase 7); read-only.
+  @JsonKey(name: 'last_active_at', includeToJson: false)
+  final String? lastActiveAt;
+  @JsonKey(name: 'app_version', includeToJson: false)
+  final String? appVersion;
+
 
 
 
@@ -76,6 +82,8 @@
     this.regionName,
     this.companyName,
     this.checkinStatus,
+    this.lastActiveAt,
+    this.appVersion,
   });
 
     // JSON deserialization

@@ -1,58 +1,70 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/money.dart';
+import 'package:order_booking_app/presentation/providers/repository_provider.dart';
+import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
+import 'package:order_booking_app/screens/admin_screen/stock_screens.dart';
+import 'package:order_booking_app/screens/platform.dart';
 
-class AdminNotificationPage extends StatefulWidget {
+/// The admin's inbox (Phase 7) and alerts (FEATURE_PLAN Phase 5): stock at or under its
+/// threshold (negative stock from offline van sales first) and batches that
+/// expire within 30 days. Read live from the server; nothing is stored.
+class AdminNotificationPage extends ConsumerStatefulWidget {
   const AdminNotificationPage({super.key});
 
   @override
-  State<AdminNotificationPage> createState() => _AdminNotificationPageState();
+  ConsumerState<AdminNotificationPage> createState() => _AdminNotificationPageState();
 }
 
-class _AdminNotificationPageState extends State<AdminNotificationPage>
+class _AdminNotificationPageState extends ConsumerState<AdminNotificationPage>
     with SingleTickerProviderStateMixin {
   late AnimationController _animationController;
 
-  final List<NotificationItem> notifications = [
-    NotificationItem(
-      icon: Icons.shopping_bag_rounded,
-      iconColor: Colors.blue,
-      title: "New Order Assigned",
-      description: "Employee John Doe has received a new order #1234.",
-      time: "2h ago",
-      isUnread: true,
-    ),
-    NotificationItem(
-      icon: Icons.check_circle_rounded,
-      iconColor: Colors.green,
-      title: "Order Completed",
-      description: "Order #1230 has been successfully delivered.",
-      time: "5h ago",
-      isUnread: true,
-    ),
-    NotificationItem(
-      icon: Icons.person_add_rounded,
-      iconColor: Colors.purple,
-      title: "New Employee Added",
-      description: "Sarah Smith joined as a field executive.",
-      time: "1d ago",
-      isUnread: false,
-    ),
-    NotificationItem(
-      icon: Icons.warning_rounded,
-      iconColor: Colors.orange,
-      title: "Low Stock Alert",
-      description: "Product XYZ is running low in inventory.",
-      time: "2d ago",
-      isUnread: false,
-    ),
-    NotificationItem(
-      icon: Icons.info_rounded,
-      iconColor: Colors.cyan,
-      title: "System Update",
-      description: "App has been updated to version 2.1.0.",
-      time: "3d ago",
-      isUnread: false,
-    ),
-  ];
+  List<NotificationItem> notifications = [];
+  bool _loading = true;
+  String? _error;
+
+  Future<void> _load() async {
+    final repo = ref.read(stockRepositoryProvider);
+    final batches = ref.read(settingsProvider).batchTrackingEnabled;
+    try {
+      final low = await repo.low();
+      final expiring = batches ? await repo.batches(days: 30) : const [];
+      final today = DateTime.now().toIso8601String().substring(0, 10);
+      if (!mounted) return;
+      setState(() {
+        notifications = [
+          for (final u in low)
+            NotificationItem(
+              icon: Icons.warning_rounded,
+              iconColor: (u.stockQty ?? 0) < 0 ? Colors.red : Colors.orange,
+              title: (u.stockQty ?? 0) < 0 ? 'Stock below zero' : 'Low stock',
+              description: '${u.label}: ${piecesLabel(u.stockQty ?? 0, u.qtyPerBox)} left'
+                  '${(u.stockQty ?? 0) < 0 ? ' (sold offline more than was in stock)' : ''}',
+              time: '',
+              isUnread: true,
+            ),
+          for (final b in expiring)
+            NotificationItem(
+              icon: Icons.event_busy_rounded,
+              iconColor: (b.expiryDate ?? '').compareTo(today) < 0 ? Colors.red : Colors.deepOrange,
+              title: (b.expiryDate ?? '').compareTo(today) < 0 ? 'Expired batch' : 'Batch expiring',
+              description: '${b.productName ?? ''} · ${b.batchNo}: ${piecesLabel(b.qtyRemaining, b.qtyPerBox)}',
+              time: b.expiryDate ?? '',
+              isUnread: true,
+            ),
+        ];
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = '$e';
+          _loading = false;
+        });
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -61,6 +73,7 @@ class _AdminNotificationPageState extends State<AdminNotificationPage>
       duration: const Duration(milliseconds: 800),
       vsync: this,
     )..forward();
+    Future.microtask(() { if (ref.read(settingsProvider).inventoryEnabled) _load(); });
   }
 
   @override
@@ -69,47 +82,15 @@ class _AdminNotificationPageState extends State<AdminNotificationPage>
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.grey[50],
-      appBar: AppBar(
-        title: const Text(
-          "Notifications",
-          style: TextStyle(fontWeight: FontWeight.w600,
-          fontSize: 20,
-          color: Colors.white,
-          ),
-        ),
-        backgroundColor: const Color(0xFFFF6F00),
-         iconTheme: const IconThemeData(color: Colors.white),
-         centerTitle: false,
-        titleSpacing: 0,
-        elevation: 0,
-        actions: [
-          if (notifications.isNotEmpty)
-            TextButton(
-              onPressed: () {
-                setState(() {
-                  notifications.clear();
-                });
-              },
-              child: const Text(
-                "Clear",
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-        ],
-      ),
-
-      // 🔔 NOTIFICATION LIST ONLY
-      body: notifications.isEmpty
+  Widget _stockAlerts() {
+    return _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+          ? Center(child: Padding(padding: const EdgeInsets.all(32), child: Text(_error!, textAlign: TextAlign.center)))
+          : notifications.isEmpty
           ? const Center(
               child: Text(
-                "No notifications",
+                "No stock alerts",
                 style: TextStyle(
                   fontSize: 16,
                   color: Colors.grey,
@@ -127,10 +108,43 @@ class _AdminNotificationPageState extends State<AdminNotificationPage>
                     setState(() {
                       notifications[index].isUnread = false;
                     });
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => const StockScreen()));
+                    setState(() {
+                    });
                   },
                 );
               },
-            ),
+            );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stockOn = ref.watch(settingsProvider).inventoryEnabled;
+    final appBar = AppBar(
+      title: const Text('Notifications', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 20, color: Colors.white)),
+      backgroundColor: const Color(0xFFFF6F00),
+      iconTheme: const IconThemeData(color: Colors.white),
+      centerTitle: false,
+      titleSpacing: 0,
+      elevation: 0,
+      bottom: stockOn
+          ? const TabBar(
+              labelColor: Colors.white,
+              unselectedLabelColor: Colors.white70,
+              indicatorColor: Colors.white,
+              tabs: [Tab(text: 'Inbox'), Tab(text: 'Stock alerts')],
+            )
+          : null,
+    );
+    // Inbox: orders, deliveries, payments and the daily digests (Phase 7).
+    if (!stockOn) return Scaffold(backgroundColor: Colors.grey[50], appBar: appBar, body: const InboxList());
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        backgroundColor: Colors.grey[50],
+        appBar: appBar,
+        body: TabBarView(children: [const InboxList(), _stockAlerts()]),
+      ),
     );
   }
 }

@@ -162,7 +162,9 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
 - New `routes/priceLists.js` + `services/priceLists.js`: list CRUD, plus assigning a list to a shop.
 - `services/orders.js` `create`: run the money engine, write the snapshot columns, and add `cancel` (admin, or the SO who placed it, only before invoicing).
 - `GET /api/products` also returns the tax fields. `GET /api/price-lists` lets the app cache lists for offline pricing.
-- **Credit-limit warning:** `POST /api/orders` returns `warnings: ['CREDIT_LIMIT']` when outstanding + order > the limit. It never blocks; blocking comes in Phase 9 approvals.
+- **Credit-limit warning: moved to Phase 4.** It needs the shop's balance, which only exists once Phase 4 adds receipts and the ledger; before that, every delivered order would add to the balance with nothing to pay it off.
+- **Response naming (as built):** an order or line's `discount_amount` in a request is the ₹ discount entered. The total of all discounts comes back as `discount_total`, so one key never means two things (the app sends orders built from the same model). `status` is derived: booked, invoiced, delivered or cancelled.
+- **As built:** the price-list price is part of the money engine (`listPrice` in `lib/money.js` and `core/money.dart`, same cases), so the app shows exactly the price the server will use. Both test suites read one case file, `backend/test/unit/money_cases.json`.
 
 **App**
 - `admin_addProduct.dart`: add HSN, GST % and "price includes GST" (shown only when GST is on), plus MRP and barcode for each unit.
@@ -234,6 +236,13 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
 - New `invoices_screen.dart`: list and detail, with the same filters as the orders list.
 - SO, when van sales is on: a "Sell now" action on the shop. It reuses the order form in invoice mode, numbers the invoice from the local series, prints at once (Phase 3) and queues it in a new `offline_invoices` table (DB v13).
 - Sync: `presentation/controllers/sync_controller.dart` pushes offline invoices **before** receipts, because a receipt may pay that invoice.
+- **As built:**
+  - Every invoice has an order. A van sale is `POST /api/invoices/van` and creates a delivered order with it. Cancelling a van-sale invoice cancels that order; cancelling an office invoice sends the order back to booked.
+  - "Sell now" is a second button in the order form's step 2 (shown when van sales is on), not a separate screen. It asks for confirmation, then takes the next number on the phone.
+  - A phone told `SERIES_OTHER_DEVICE` forgets its stored series, so it cannot number offline. The admin frees the series from the employee details page ("Release van series").
+  - Refused van sales show as a banner on the SO's orders page, opening "Needs attention" with Retry (after the admin fixes the cause) or Discard.
+  - With invoicing on, only invoiced orders can be delivered: the SO's mark-delivered skips the others with a message, and the admin's button is hidden. The phone now stores `invoice_id` on orders and `order_item_id` on lines (DB v13). The review sheet invoices a cached order without line ids in full.
+  - Printing waits for Phase 3. The detail screen and the success dialog show the number and totals for now.
 
 **Tests**
 - Unit: the numbering format and the financial-year rollover (31 March → 1 April IST); intra vs interstate splitting.
@@ -291,6 +300,15 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
   It checks the build doesn't throw and that the printed totals equal `core/money.dart`.
 - Check each document by eye once on paper.
 
+**As built:**
+- One builder, `frontend/lib/services/print/invoice_pdf.dart` (`InvoicePdf.invoice`, `orderSlips`, and the shared `header` / `partyBox` / `grid` for the Phase 4 documents), not separate `docs_pdf.dart` and `print_settings.dart` files. The app's `PrintSettings` model (Phase 0) already mirrors `printSettings.js`.
+- It is written for RetailPulse's invoices rather than ported line by line. Invoices store each line's taxable value and tax, so Billing's discount-ratio corrections are not needed.
+- Fonts: built-in Helvetica, so printing works offline (the old order slip downloaded Google Fonts), with "Rs." for money. Devanagari falls back to Noto Sans Devanagari (`asset/fonts`) **without shaping**, so conjuncts may print wrong. Port Billing's `ShapedText` if shop names are often in Marathi.
+- HSN rows split with `splitTax` / `splitRows` (`core/money.dart`, `lib/gst.js`), which take each row's halves from its rate's running total. The rows always add up to the invoice's CGST/SGST.
+- `PrintPreviewScreen` (`screens/print_preview_screen.dart`) is the one preview. It has the A4/A5 switch (the last choice is kept on the phone), print and share, and "Share link" for `/i/:token`. The first print or share calls `POST /api/invoices/:id/printed`.
+- A van sale prints from the phone's own figures (`Invoice.fromPriced`) as soon as it is queued. The admin's "Create invoice" opens the invoice detail, which has Print.
+- `GET /i/:token` (`routes/publicDocs.js`, `lib/invoiceHtml.js`, `public/invoice.js`) inlines the logo as a data URI, because uploads need sign-in. It is rate-limited per IP (`limits.publicDoc`) and sent `no-store`. The WhatsApp Cloud API send is not built.
+
 ---
 
 ## Phase 4: Credit, collections, ledger and returns (size L)
@@ -317,6 +335,8 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
   - SOs can collect money (offline, idempotent).
   - SOs can create credit notes only when `van_sales_enabled`.
 
+- **Credit-limit warning** (moved here from Phase 1): `POST /api/orders` returns `warnings: ['CREDIT_LIMIT']` when the shop's balance + the order > its credit limit. It never blocks; blocking comes in Phase 9 approvals.
+
 **Backend:** `routes/receipts.js`, `routes/creditNotes.js`, and `services/ledger.js` (the balance and ageing SQL in one place). Endpoints:
 - `POST /api/receipts` and `POST /api/receipts/:id/cancel`
 - `GET /api/shops/:id/ledger?from&to`: rows with a running balance
@@ -335,6 +355,22 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
   - a receipt replayed offline stays one receipt
   - a return over the invoiced quantity → 400
   - cancelling a receipt brings the balance back
+
+**As built:**
+- Numbering: the office series is `RCPT/26/0001` for receipts and `CN/26/0001` for credit notes. Field staff number from their phone with `R<emp>` and `C<emp>`. These ride on the van-series binding: `GET /api/invoices/series` also returns `receipts` and `credit_notes` (`numbering.ownDeviceNo`).
+- Ageing is a pure function (`lib/ageing.js`). An opening balance with no date counts as the oldest debit; a negative one is an advance. The SO filter means "the shops in that SO's region".
+- A credit note line is its share of the invoice line (`returnedShare`, mirrored in `core/money.dart`). The line's last return takes what is left, so returns add back to the paisa. Credit notes have no round-off.
+- The credit-limit warning also shows in the order form when the phone is online. It never blocks.
+- The phone keeps one offline queue: `offline_invoices` gained a `kind` column (DB v14) instead of the planned `offline_receipts` / `offline_credit_notes` tables. It syncs invoices first, then receipts, then credit notes.
+  - Receipts always go through the queue, so collecting works offline.
+  - Return goods needs the server, to know what was invoiced and already returned. It sends the credit note straight away and queues it only if the connection drops mid-save.
+- The screens are in `lib/screens/shop_account.dart`, including `OutstandingScreen` (the plan said `outstanding_screen.dart`):
+  - the account card on the SO's shop visit and in the admin's shop sheet (shown while invoicing is on);
+  - Collect payment, Statement, Return goods, receipt and credit-note details (the admin cancels there);
+  - Outstanding: a region filter on the page and an SO filter on the server. "Send reminder" shares the statement PDF with a message.
+  - "Collected today" on the SO home: the server's receipts plus the ones still queued.
+- Public pages `/r/:token` and `/cn/:token` share the letterhead with `/i`. The PDFs are `InvoicePdf.receipt`, `creditNote` and `statement`.
+- Fixed along the way: `forbidden()` dropped its error code, so `SERIES_OTHER_DEVICE` and `VAN_SALES_OFF` never reached the app.
 
 ---
 
@@ -389,6 +425,25 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
   - editing a purchase reverses then reapplies the stock
   - with inventory off, no stock moves
 
+**As built:**
+- No allocation table. Every movement row names its document line (`ref_type`, `ref_id`, `ref_line_id`, plus `batch_id`). Reversals read those rows back (`stock.heldOut`), so a return goes back into the batch it came out of (last taken first).
+- FEFO takes unbatched (opening) stock first, as Billing does, then batches by expiry (`stock.fefoPlan`, pure and unit-tested).
+- Invoice lines get `unit_cost` and a printed `batch_label` (e.g. "SOON exp 01/29") rather than a `batch_id`, because one line may span several batches. Credit-note lines have no `batch_id` either; their movement rows carry it.
+- A unit starts being tracked with its opening stock (`POST /api/stock/adjust`, mode `opening`) **or with its first purchase**. Counts and damage can target one batch.
+- Purchases:
+  - They use the sales money engine (boxes + loose pieces, rate per box), not a port of `vendorBillMath`, so the two can't drift.
+  - An edit or delete is **refused (409 `PURCHASE_SOLD`) once goods of its batches were sold**, instead of porting Billing's `unreceive`. Correct the stock with a count then.
+  - Deleted bills are kept (`deleted_at`). `purchase_bill_items.batch_id` has no foreign key, because units are hard-deleted.
+- Cancelling an invoice that has active credit notes is refused (409 `INVOICE_HAS_RETURNS`), or the returned goods would come back twice.
+- A 409 can now carry `details` (the short lines of `STOCK_SHORT`).
+- App:
+  - `screens/admin_screen/stock_screens.dart` holds the Stock list (adjust and history per unit), Day book, Expiry, Purchases and the purchase entry form, behind a "Stock" card in the profile and a stock-alerts bell in the admin bar.
+  - The order form shows the cached stock and warns, without blocking, when a line asks for more.
+  - The units editor sets the low-stock threshold.
+- Barcode: Billing's "scanner" is a Bluetooth scanner in keyboard mode (no camera package), so purchase entry has a scan box that adds the unit by barcode. No new dependency.
+- The notifications pages were all samples. The admin's now lists real low-stock and expiring-batch alerts; the fake low-stock item is gone from the SO's page.
+- Not built: the optional AI bill scan (`purchaseScan.js`). It needs an Anthropic key and a superadmin switch; add it when a customer wants it.
+
 ---
 
 ## Phase 6: Reports, GST returns, expenses and audit (size M)
@@ -415,6 +470,21 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
 
 **Tests:** check GSTR-1 against a fixed set of invoices, including B2B, B2CL > ₹1 lakh interstate (`classify`), and credit notes. Integration tests for claim approval.
 
+**As built:**
+- GST:
+  - One call, `GET /api/gst/pack?month`, returns GSTR-1, the GSTR-3B working, cross-checks, data issues and the portal JSON. The plan's separate `/gstr1`, `/gstr3b` and `/gst-pack` are all in it.
+  - `lib/gstReports.js` is adapted rather than copied. Lines carry their own taxable value and tax, so there is no discount ratio. Shops have a state, so **B2CL** and GSTR-3B **3.2** are real. Taxed charges count in the rate tables but not in HSN.
+  - GSTR-2 is the purchase side of 3B (4(A)(5), 4(D)(2), 5). The 2B reconcile is `POST /api/gst/gstr2b` with the portal file (its own 5 MB parser; the global one skips that path).
+- Reports: `services/reports.js` reads invoices while invoicing is on, else orders. Profit uses the `unit_cost` frozen on invoice lines (Phase 5) and reports sales without a cost separately. The ASM distributor view waits for Phase 9.
+- The admin home's stats were already real (computed from loaded lists). A **Today** card (`/api/reports/dashboard`) adds invoices, collections, outstanding, and low and negative stock.
+- Expenses: one travel claim per day. Its amount is always worked out on the server; the SO sees a preview from `GET /api/expenses/travel`. Recurring office expenses were not built (optional).
+- The audit viewer is `GET /api/audit` (newest 500, filtered by event prefix).
+- App:
+  - `screens/admin_screen/reports_screens.dart` has Reports (Sales by day, month, region, SO, shop or product; Collections; Profit), GST returns (Excel with Offline-Tool sheets, the GSTR-1 JSON to share, the 2B match), the audit log, expense approvals and the Today card.
+  - `employee_screen/expenses_screen.dart` has the SO's claims, with a bill photo.
+  - The Excel export is `services/excel_export.dart`.
+- The `/api` router for reports checks the admin role on each route. Guarding the whole mount would have blocked employees from every endpoint.
+
 ---
 
 ## Phase 7: Platform (size L)
@@ -432,6 +502,29 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
 | **Marathi** | Set up `flutter gen-l10n` like Billing (`l10n.yaml`, `app_en.arb`, `app_mr.arb`) and hook it into the existing `locale_provider.dart`. For Marathi text in PDFs, port `devanagari_raster.dart` and the `NotoSansDevanagari` font, because the `pdf` package cannot shape Devanagari. |
 | **Thermal printer (58/80 mm)** | Add `print_bluetooth_thermal` and `esc_pos_utils_plus`, and port `printer_service_native.dart` and the raster receipt. Paper options become A4, A5, 58 mm and 80 mm. A van-sale invoice can then print at the shop. |
 
+**As built:**
+- Notifications: an in-app inbox, with no push yet.
+  - Migration `027_notifications` holds the inbox only. `lib/notify.js` writes a row and nudges the live feed, and it never fails the action that caused it.
+  - Events: new order (admins), order invoiced or delivered (the SO), van invoice and payment collected (admins), and two cron digests in `src/jobs.js`: low stock at 09:00, and SOs not checked in by 10:00 (Mon–Sat).
+  - API: `GET /api/notifications` (`?unread=1`) and `POST /api/notifications/read`.
+  - App: a bell with an unread badge on the admin and SO bars. The admin page has Inbox and Stock alerts tabs; the SO page is the inbox. Both sample screens are gone.
+  - FCM was not built: it needs the company's Firebase project (`google-services.json` and a service account), and adding `firebase_messaging` without that file breaks the Android build. `notify()` is where to add the push.
+- Live admin feed: Server-Sent Events (`GET /api/events`, `lib/live.js`) instead of WebSockets, so no new package. `web.config` sets `flushResponse`. While the admin dashboard is open, an event refreshes the badge and, for orders, the orders list. The app reconnects with backoff.
+- Sync conflicts: the Phase 2 "Needs attention" list (van sales the server refused) covers the main case. A general conflict screen for orders, shops and visits was not built.
+- Subscriptions:
+  - Migration `028_subscriptions` adds `[plan]`, `max_field_staff`, `trial_ends_at`, `allow_van_sales` and `allow_ai_scan`.
+  - The superadmin panel edits them (`POST /api/superadmin/companies/:id/plan`).
+  - Adding or re-activating staff over the limit gets 409 `PLAN_STAFF_LIMIT`. Turning on van sales without the plan gets 403 `PLAN_NO_VAN_SALES`.
+  - An ended, unpaid trial blocks writes with `SUBSCRIPTION_INACTIVE`, like `is_paid = 0`. Van sales, receipts, the account routes and marking notifications read stay open.
+  - Company settings shows the plan read-only, in place of a separate license screen.
+- Update gate: `GET /api/app/version` (public) returns `APP_MIN_VERSION`, `APP_LATEST_VERSION` and `APP_STORE_URL` from the server's environment. It replaces Firebase Remote Config. The splash screen blocks below the minimum and offers the update below the latest. `appVersion` in `core/constant.dart` must match `pubspec.yaml`, and a test fails when they differ.
+- Account deletion: `/api/account/deletion` (owner only: request with a typed DELETE, status, cancel), carried out after 30 days. The superadmin panel lists the requests (`GET /api/superadmin/deletion-requests`) and the deletion is done by hand there. App: "Delete account" in the owner's profile. `src/pages/deleteAc.html` stays for the Play Store listing.
+- Terms: `/api/account/terms` and `/terms/accept`, versioned by `TERMS_VERSION`. After sign-in, a screen the user cannot leave until they accept it.
+- Login log, last active and app version:
+  - The login log is the existing `auth.login` audit rows, shown in the audit viewer.
+  - Each request's `X-App-Version` header and time are stored on the employee, at most every 5 minutes. The employee list shows "Seen 3h ago · v1.0.3".
+- Not built, needing outside input: Marathi (the `gen-l10n` setup is easy, but the strings need a translator; the PDF already falls back to Noto Devanagari) and the thermal printer (Bluetooth packages and a printer to test with).
+
 ---
 
 ## Phase 8: Retailer self-service (size M)
@@ -445,6 +538,31 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
 - **Quotations:** port `routes/quotations.js` (a cart snapshot in JSON that converts to an order).
 - **Retailer loyalty:** optional, ported from `loyalty.js` (points on monthly purchase value). Build it only when a customer asks; it overlaps with Phase 9 schemes.
 
+**As built:**
+- Migration `029_retailer_portal` holds the whole phase:
+  - `company.portal_enabled`: the "Retailer ordering" switch, off by default.
+  - `shop_details.portal_token` and `orders.source` (field, portal or quotation).
+  - The tables `portal_orders` and `quotations`.
+  - Audit events, plus a `shop` actor kind in the audit log.
+- The link (`services/portal.js`, `routes/portal.js`, `routes/portalOrders.js`):
+  - Billing's store is a public storefront with a readable slug. Here each shop gets its own random 16-character key instead (`/s/<key>`), because the page shows the shop's balance and invoices.
+  - The page never asks for a phone number. The OTP goes to the shop's mobile on record, through `auth.checkOtp` (split out of `verifyOtp`, so no app session is started).
+  - The session is a typed `portal` token (4 h, `lib/tokens.js`). It carries the link key, so "New link" or "Turn off" ends every open session. App routes refuse it, and the portal refuses app tokens.
+  - Prices always come from the server, at the shop's price list with no discounts. Hand-priced units (no unit price) are not shown.
+  - A shop can have at most 5 orders waiting.
+  - Accepting places a normal order through `orders.create`, at that day's prices. It goes in the name of the region's only SO (or ASM, for distributors), or the admin picks one. `client_order_id = portal-<id>`, so a retried accept returns the same order. The SO gets an inbox note.
+  - The page is `public/portal.html` with `portal.js` (CSP: no inline script; all text set with `textContent`). It has three tabs: Order, My orders (status, cancel while waiting) and Account (balance, a 90-day statement, invoice links).
+- Quotations (`services/quotations.js`, `routes/quotations.js`):
+  - They take the same body as an order (`lib/orderInput.js`, now shared with `POST /api/orders`) and are priced by the same engine.
+  - Numbered QT/yy/nnnn per FY, with a public page at `/q/<key>` (`renderQuotation`).
+  - Converting re-prices under that day's rules (an SO who may not edit prices gets the current list price). It refuses after `valid_until`, and a retry returns the same order (`qt-<id>`).
+- App:
+  - "Retailer ordering" switch in company settings.
+  - "Ordering link" card on the admin's shop sheet: create, share, new link, turn off.
+  - "Online orders" (accept with an SO picker when needed, reject with a reason) and "Quotations" in the admin profile; "Quotations" in the SO profile.
+  - A quotation icon on the order form's review step.
+- Not built: retailer loyalty (optional; Phase 9 schemes cover discounts).
+
 ---
 
 ## Phase 9: Distribution-only features (new design, size L)
@@ -457,6 +575,48 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
 | **Dispatch and load sheet** | Migration `033_dispatch`: `dispatches` (date, vehicle no, delivery employee) and `dispatch_invoices`. The load sheet PDF (A4/A5) lists total boxes per product. Delivery marks each invoice delivered, partly delivered or refused, with optional proof-of-delivery photo and GPS. A partial delivery creates a credit note automatically (Phase 4). This later carries **van stock** too. |
 | **ASM distributor sales** | `shop_details.distributor_id` (a type-2 outlet). The ASM report groups shop orders and invoices by distributor in their region. |
 | **Order approval** | `company.approval_over_amount`. An order over that amount, or for a shop over its credit limit, waits as `pending_approval` (shown in the derived status). The admin approves or rejects, and the SO gets a push. |
+
+**As built:**
+- Migrations:
+  - `030_beats` (which also carries every Phase 9 audit event)
+  - `031_targets`
+  - `032_schemes` (and `scheme_id` on order and invoice lines)
+  - `033_dispatch`
+  - `034_distributors_approval`: `shop_details.distributor_id`, `company.approval_over_amount` and the order approval columns
+- Beats (`services/beats.js`):
+  - Weekdays are a bitmask (bit 0 Monday). An SO's beat holds shops and an ASM's holds distributors.
+  - `GET /api/beats/today` marks each shop visited (`employee_location`) and ordered.
+  - `GET /api/reports/beats` gives planned, visited, productive and off-plan visits per person and day, for up to 62 days.
+  - App: a Beats screen with an editor (weekday chips, shops in drag-to-reorder visiting order), a "Today's beat" card on the SO home, and the beat report.
+- Targets (`services/targets.js`):
+  - Each target has a value, new shops, and pieces per product. Achievement is computed from invoices while invoicing is on, else from orders.
+  - A "new shop" is one whose first order ever falls in the month; it counts for whoever took that order (shops have no created date).
+  - App: a Targets screen (month by month, with progress bars) and a target card on the SO home.
+- Trade schemes:
+  - `lib/schemes.js` is a pure step before `priceOrder`, mirrored in `core/schemes.dart`. The two have the same 8 test cases.
+  - Kinds: buy X get Y free (same or another unit, whole sets), a % by quantity slab, ₹ off each full box, and a % by order-value slab.
+  - The best line scheme wins and replaces a typed line discount. A value slab replaces a typed order discount. Free goods are price-0 lines.
+  - `orders.priceLines` applies schemes on the document's date. It now also returns `cats` (with the free lines), so orders, quotations, online orders and van sales all get them.
+  - Quotations store what was asked for, so converting re-applies that day's schemes.
+  - The app keeps `GET /api/schemes/active` on the device, so the order form previews schemes offline and a van sale prints its free lines.
+  - Deleting a scheme switches it off, so old lines keep their `scheme_id`.
+  - Not handled: a partial invoice of an order keeps the order's free line as ordered; reduce it in the invoice sheet when needed.
+- Dispatch (`services/dispatch.js`):
+  - Only active, undelivered invoices that are not on an open dispatch can be loaded.
+  - The load sheet totals boxes and pieces per unit. The app prints it as a PDF with the drops in order.
+  - Delivered marks the order delivered.
+  - Partial makes a credit note for the returns (office series through the new `creditNotes.create(..., { office: true })`, restocked, `client_cn_id = dispatch-<id>-<invoice>`) and marks the order delivered.
+  - Refused cancels the invoice through `invoices.cancel`: stock goes back and the order returns to booked, so it can be invoiced and dispatched again.
+  - A proof-of-delivery photo goes to the `pod` upload folder, and the phone's location is saved when it has a fix.
+  - Who delivers: any field account. They see the dispatch under "My deliveries".
+- Distributor sales:
+  - Admins set `distributor_id` on a shop (a type-2 outlet only). App DB v15 caches it, so editing a cached shop does not clear it.
+  - `GET /api/reports/distributors` groups shop sales by distributor; an ASM sees their region only.
+- Order approval:
+  - It is on only while `approval_over_amount` is set. Then a staff order over that amount, or one that takes the shop over its credit limit, waits as `pending_approval`. Without an amount, a credit limit still only warns, as in Phase 4.
+  - A waiting order cannot be invoiced or delivered (`APPROVAL_PENDING`). Rejecting cancels it.
+  - Admin orders and accepted online orders skip approval, and so do van sales, which are invoiced at the shop.
+  - App: "Orders to approve", plus Approve and Reject on the order screen. The SO is told through the inbox. No push (see Phase 7).
 
 **Later, not in this plan:** e-invoice (IRN) and e-way bill. These are needed by distributors with turnover over ₹5 Cr and for goods movements over ₹50k. Start with a JSON export for upload to the government portal; connect a GST provider's API later.
 

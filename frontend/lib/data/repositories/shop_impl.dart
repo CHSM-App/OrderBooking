@@ -40,6 +40,7 @@ class ShopImpl implements ShopRepository {
       'credit_limit': shop.creditLimit,
       'opening_balance': shop.openingBalance,
       'opening_balance_date': shop.openingBalanceDate,
+      'price_list_id': shop.priceListId,
     });
   }
 
@@ -122,7 +123,9 @@ class ShopImpl implements ShopRepository {
       for (final shop in serverShops) {
         final exists = await local.existsByServerId(shop.shopId!);
 
-        if (!exists) {
+        if (exists) {
+          await local.refreshFromServer(shop);
+        } else {
           final selfiePath = shop.shopSelfie;
           final selfieExists =
               selfiePath != null && File(selfiePath).existsSync();

@@ -7,6 +7,8 @@ part of 'shop_details.dart';
 // **************************************************************************
 
 ShopDetails _$ShopDetailsFromJson(Map<String, dynamic> json) => ShopDetails(
+  priceListId: (json['price_list_id'] as num?)?.toInt(),
+  distributorId: (json['distributor_id'] as num?)?.toInt(),
   gstin: json['gstin'] as String?,
   stateCode: json['state_code'] as String?,
   pincode: json['pincode'] as String?,
@@ -62,4 +64,6 @@ Map<String, dynamic> _$ShopDetailsToJson(ShopDetails instance) =>
       'credit_limit': instance.creditLimit,
       'opening_balance': instance.openingBalance,
       'opening_balance_date': instance.openingBalanceDate,
+      'price_list_id': instance.priceListId,
+      'distributor_id': instance.distributorId,
     };

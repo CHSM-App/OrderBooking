@@ -49,14 +49,65 @@ class Order {
 
   @JsonKey(name: 'mobile_no')
   final String? mobileNo;
-  final String? status;  
+
+  /// From the server, derived: pending_approval, booked, invoiced, delivered
+  /// or cancelled. Null for an order still waiting to sync.
+  @JsonKey(includeToJson: false)
+  final String? status;
 
   @JsonKey(name: 'delivered_on')
   final String? deliveredOn;
 
   final int? type;
 
+  final String? notes;
+
+  /// The order-level discount entered: a % or ₹ (not both). Sent to the server.
+  @JsonKey(name: 'discount_pct', defaultValue: 0)
+  final double discountPct;
+
+  @JsonKey(name: 'discount_amount', defaultValue: 0)
+  final double discountAmount;
+
+  // ── From the server only ──────────────────────────────────────────────────
+  /// Before discounts and tax.
+  @JsonKey(includeToJson: false)
+  final double? subtotal;
+
+  /// All discounts, line and order.
+  @JsonKey(name: 'discount_total', includeToJson: false)
+  final double? discountTotal;
+
+  @JsonKey(name: 'tax_amount', includeToJson: false)
+  final double? taxAmount;
+
+  @JsonKey(name: 'cancel_reason', includeToJson: false)
+  final String? cancelReason;
+
+  @JsonKey(name: 'invoice_id', includeToJson: false)
+  final int? invoiceId;
+
+  /// field (the app), portal (the shop's link) or quotation (Phase 8).
+  @JsonKey(includeToJson: false)
+  final String? source;
+
+  /// Why it waits for approval, then the admin's note (Phase 9).
+  @JsonKey(name: 'approval_reason', includeToJson: false)
+  final String? approvalReason;
+
+  bool get isCancelled => status == 'cancelled';
+
   Order({
+    this.notes,
+    this.discountPct = 0,
+    this.discountAmount = 0,
+    this.subtotal,
+    this.discountTotal,
+    this.taxAmount,
+    this.cancelReason,
+    this.invoiceId,
+    this.source,
+    this.approvalReason,
     this.deliveredOn,
     this.type,
     this.isDelivered,

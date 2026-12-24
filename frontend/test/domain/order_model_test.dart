@@ -3,17 +3,14 @@ import 'package:order_booking_app/domain/models/order_item.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 
 void main() {
-  test('OrderItem totalPrice is derived from price * quantity', () {
-    final item = OrderItem(
-      productId: 10,
-      subItemId: 4,
-      productUnit: 'kg',
-      price: 12.5,
-      quantity: 3,
-      totalPrice: 999, // should be ignored
-    );
+  test('OrderItem keeps the total it is given (money engine / server), else price * quantity', () {
+    // With discounts and GST the line total is the money engine's (or the
+    // server's), not price x quantity.
+    final priced = OrderItem(productId: 10, subItemId: 4, productUnit: 'kg', price: 12.5, quantity: 3, totalPrice: 33.75);
+    expect(priced.totalPrice, 33.75);
 
-    expect(item.totalPrice, 37.5);
+    final plain = OrderItem(productId: 10, subItemId: 4, productUnit: 'kg', price: 12.5, quantity: 3);
+    expect(plain.totalPrice, 37.5);
   });
 
   test('Order.fromJson normalizes legacy keys and fills product_unit', () {

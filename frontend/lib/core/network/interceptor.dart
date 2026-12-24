@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:order_booking_app/core/constant.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/domain/models/token_response.dart';
@@ -33,6 +34,8 @@ class TokenInterceptor extends QueuedInterceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    // Last seen and app version for the admin's employee list (Phase 7).
+    options.headers['X-App-Version'] = appVersion;
     final token = ref.read(tokenProvider).accessToken;
     if (token != null && token.isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $token';

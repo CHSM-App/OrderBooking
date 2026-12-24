@@ -4,7 +4,8 @@
 const { sql, getPool } = require('../db');
 const { logger } = require('../logger');
 
-// Keep in sync with CK_audit_logs_event_type (latest: db/migrations/015_company_settings.sql).
+// Keep in sync with CK_audit_logs_event_type in the latest migration that
+// recreates it (test/unit/settings.test.js checks this).
 const EVENTS = new Set([
   'auth.login', 'auth.locked', 'auth.register', 'auth.token_reuse',
   'admin.create', 'admin.update', 'admin.delete',
@@ -12,9 +13,23 @@ const EVENTS = new Set([
   'region.create', 'region.update', 'region.delete',
   'shop.create', 'shop.update', 'shop.delete',
   'product.save', 'product.subtype_delete',
-  'order.create', 'order.deliver',
+  'order.create', 'order.deliver', 'order.cancel',
   'company.verify', 'company.set_paid', 'payment.record',
   'settings.update', 'settings.logo',
+  'price_list.save', 'price_list.delete',
+  'invoice.create', 'invoice.cancel', 'invoice.series_release',
+  'receipt.create', 'receipt.cancel',
+  'credit_note.create', 'credit_note.cancel',
+  'stock.adjust',
+  'purchase.create', 'purchase.update', 'purchase.delete',
+  'expense.create', 'expense.approve', 'expense.reject',
+  'company.plan', 'account.delete_request', 'account.delete_cancel', 'terms.accept',
+  // Phase 8: the retailer link and quotations.
+  'portal.link', 'portal.login', 'portal.order', 'portal.accept', 'portal.reject',
+  'quotation.create', 'quotation.convert', 'quotation.cancel',
+  // Phase 9: beats, targets, schemes, dispatch, order approval.
+  'beat.save', 'beat.delete', 'target.save', 'target.delete', 'scheme.save', 'scheme.delete',
+  'dispatch.create', 'dispatch.deliver', 'dispatch.close', 'order.approve', 'order.reject',
 ]);
 
 // actor: req.user ({ kind, id, company_id }) or { kind: 'superadmin' | 'system' }

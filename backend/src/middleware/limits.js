@@ -58,6 +58,13 @@ module.exports = {
   refresh: limiter(15 * MIN, 60, 'Too many session refreshes. Try again later.'),
   superadminLogin: limiter(15 * MIN, 5, 'Too many login attempts. Try again later.'),
   upload: limiter(15 * MIN, 30, 'Too many uploads. Try again later.', userOrIpKey),
+  // Shared invoice links: a shop opening a few documents, not someone guessing tokens.
+  publicDoc: limiter(15 * MIN, 60, 'Too many requests. Try again later.'),
+  // The shop's ordering link: codes per link per day (paid WhatsApp messages),
+  // and a signed-in shop browsing and ordering.
+  portalOtp: limiter(DAY, 8, 'Too many codes for this link today. Try again tomorrow.',
+    req => `t:${String((req.body && req.body.token) || '').slice(0, 16)}`),
+  portal: limiter(15 * MIN, 300, 'Too many requests. Please slow down.'),
   // Each check-out calls the paid Google Directions API.
   checkout: limiter(HOUR, 10, 'Too many check-outs. Try again later.', userOrIpKey),
   // One point per 5 minutes is 12/hour; the headroom covers offline catch-up.

@@ -29,6 +29,10 @@ class CompanySettings {
   final String invoicePrefix;
   @JsonKey(name: 'ta_rate_per_km')
   final double? taRatePerKm;
+  /// Order approval (Phase 9): staff orders over this, or over a shop's
+  /// credit limit, wait for an admin. Null = off.
+  @JsonKey(name: 'approval_over_amount')
+  final double? approvalOverAmount;
 
   @JsonKey(name: 'gst_enabled')
   final bool gstEnabled;
@@ -46,9 +50,23 @@ class CompanySettings {
   final bool roundOffEnabled;
   @JsonKey(name: 'staff_can_edit_price')
   final bool staffCanEditPrice;
+  /// Shops can order from their own link (Phase 8).
+  @JsonKey(name: 'portal_enabled')
+  final bool portalEnabled;
 
   @JsonKey(name: 'print_settings')
   final PrintSettings printSettings;
+
+  // The plan (Phase 7): set by the superadmin, read-only here.
+  @JsonKey(includeToJson: false)
+  final String? plan;
+  /// Active SOs and ASMs allowed; null = no limit.
+  @JsonKey(name: 'max_field_staff', includeToJson: false)
+  final int? maxFieldStaff;
+  @JsonKey(name: 'trial_ends_at', includeToJson: false)
+  final String? trialEndsAt;
+  @JsonKey(name: 'allow_van_sales', includeToJson: false)
+  final bool allowVanSales;
 
   const CompanySettings({
     this.companyId,
@@ -63,6 +81,7 @@ class CompanySettings {
     this.logoUrl,
     this.invoicePrefix = 'INV',
     this.taRatePerKm,
+    this.approvalOverAmount,
     this.gstEnabled = false,
     this.invoicingEnabled = false,
     this.vanSalesEnabled = false,
@@ -70,7 +89,12 @@ class CompanySettings {
     this.batchTrackingEnabled = false,
     this.roundOffEnabled = false,
     this.staffCanEditPrice = true,
+    this.portalEnabled = false,
     this.printSettings = const PrintSettings(),
+    this.plan,
+    this.maxFieldStaff,
+    this.trialEndsAt,
+    this.allowVanSales = true,
   });
 
   /// What the app assumes before the first successful load: today's flow.

@@ -230,8 +230,10 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
 
   // ── Admin: counts split by type (SO = 1, ASM = 2) ──────────────────────────
   Future<void> countTodayOrders() async {
-    final list =
-        state.orders?.maybeWhen(data: (v) => v, orElse: () => []) ?? [];
+    // Cancelled orders are neither taken nor delivered.
+    final list = (state.orders?.maybeWhen(data: (v) => v, orElse: () => <Order>[]) ?? <Order>[])
+        .where((o) => !o.isCancelled)
+        .toList();
 
     // SO (type == 1)
     final soToday     = list.where((o) => o.type == 1 && _isToday(o.orderDate)).toList();
@@ -318,6 +320,10 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
       return false;
     }
   }
+
+  /// Cancel an order (online). Throws so the screen can show why (e.g. already
+  /// delivered). The caller refreshes its own list.
+  Future<void> cancelOrder(int orderId, String reason) => usecase.cancelOrder(orderId, reason);
 
   /// Admin "Mark delivered": straight to the server, then a fresh list.
   /// Throws so the screen can show what went wrong.

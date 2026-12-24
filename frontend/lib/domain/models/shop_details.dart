@@ -80,7 +80,17 @@ class ShopDetails {
   @JsonKey(name: 'opening_balance_date')
   final String? openingBalanceDate;
 
+  /// The shop's price list (admin sets it); null = plain unit prices.
+  @JsonKey(name: 'price_list_id')
+  final int? priceListId;
+
+  /// The distributor (a type-2 outlet) that supplies this shop (Phase 9).
+  @JsonKey(name: 'distributor_id')
+  final int? distributorId;
+
   ShopDetails({
+    this.priceListId,
+    this.distributorId,
     this.gstin,
     this.stateCode,
     this.pincode,
@@ -162,6 +172,8 @@ class ShopDetails {
       creditLimit: creditLimit,
       openingBalance: openingBalance,
       openingBalanceDate: openingBalanceDate,
+      priceListId: priceListId,
+      distributorId: distributorId,
     );
   }
 }

@@ -77,6 +77,32 @@ class _EmployeeDetailsPageState extends ConsumerState<EmployeeDetailsPage> {
     }
   }
 
+  // The SO's van series is tied to one phone; a new phone needs it released.
+  Future<void> _releaseVanSeries() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Release van series?'),
+        content: const Text('Do this when the SO changes phone. Make sure the old phone has synced its van sales first.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Release')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(invoiceProvider.notifier).releaseSeries(widget.empId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Van series released'), backgroundColor: MinimalTheme.successGreen));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorMessage(e)), backgroundColor: Colors.red));
+      }
+    }
+  }
+
   Future<void> _deleteEmployee(int? activeStatus) async {
     final isInactive = activeStatus == 1;
     final confirm = await showDialog<bool>(
@@ -687,6 +713,14 @@ class _EmployeeDetailsPageState extends ConsumerState<EmployeeDetailsPage> {
     icon: const Icon(Icons.edit_outlined, color: Colors.white),
     onPressed: _editEmployee,
   ),
+
+  // Van sales: free the SO's series so another phone can use it.
+  if (ref.watch(settingsProvider).vanSalesEnabled)
+    IconButton(
+      tooltip: 'Release van series',
+      icon: const Icon(Icons.phonelink_erase_outlined, color: Colors.white),
+      onPressed: _releaseVanSeries,
+    ),
 
   // Show delete icon only if superadmin
   if (isSuperadmin ?? false)

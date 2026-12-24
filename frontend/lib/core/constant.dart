@@ -2,3 +2,8 @@
 const String baseUrl = 'http://192.168.1.2:8000/';
 
 
+
+/// This build's version, sent as X-App-Version and checked against
+/// GET /api/app/version. Keep in step with `version:` in pubspec.yaml
+/// (test/core/app_version_test.dart fails when they differ).
+const String appVersion = '1.0.3';

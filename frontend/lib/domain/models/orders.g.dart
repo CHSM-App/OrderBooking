@@ -7,6 +7,16 @@ part of 'orders.dart';
 // **************************************************************************
 
 Order _$OrderFromJson(Map<String, dynamic> json) => Order(
+  notes: json['notes'] as String?,
+  discountPct: (json['discount_pct'] as num?)?.toDouble() ?? 0,
+  discountAmount: (json['discount_amount'] as num?)?.toDouble() ?? 0,
+  subtotal: (json['subtotal'] as num?)?.toDouble(),
+  discountTotal: (json['discount_total'] as num?)?.toDouble(),
+  taxAmount: (json['tax_amount'] as num?)?.toDouble(),
+  cancelReason: json['cancel_reason'] as String?,
+  invoiceId: (json['invoice_id'] as num?)?.toInt(),
+  source: json['source'] as String?,
+  approvalReason: json['approval_reason'] as String?,
   deliveredOn: json['delivered_on'] as String?,
   type: (json['type'] as num?)?.toInt(),
   isDelivered: (json['is_delivered'] as num?)?.toInt(),
@@ -45,7 +55,9 @@ Map<String, dynamic> _$OrderToJson(Order instance) => <String, dynamic>{
   'region_name': instance.regionName,
   'is_delivered': instance.isDelivered,
   'mobile_no': instance.mobileNo,
-  'status': instance.status,
   'delivered_on': instance.deliveredOn,
   'type': instance.type,
+  'notes': instance.notes,
+  'discount_pct': instance.discountPct,
+  'discount_amount': instance.discountAmount,
 };

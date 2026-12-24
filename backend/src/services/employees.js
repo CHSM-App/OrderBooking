@@ -9,7 +9,7 @@ const { endSessions } = require('./auth');
 // Columns of order_book.employee_details_vw (what the app's EmployeeLogin reads).
 const DETAILS_SQL = `
   SELECT e.emp_id, e.emp_name, e.emp_mobile, e.role_id, e.emp_address, e.emp_email, e.region_id, r.region_name,
-         e.id_proof, e.joining_date, e.company_id, c.company_name, e.active_status,
+         e.id_proof, e.joining_date, e.company_id, c.company_name, e.active_status, e.last_active_at, e.app_version,
          ISNULL((SELECT TOP 1 ec.checkin_status FROM dbo.employee_checkin ec
                  WHERE ec.emp_id = e.emp_id ORDER BY ec.checkIn DESC), 0) AS checkin_status
   FROM dbo.employee_login e
@@ -52,8 +52,21 @@ async function assertMobileFree(companyId, mobile, excludeEmpId) {
   }
 }
 
+// The plan's field-staff limit (migration 028): active SOs and ASMs, not admins' field accounts.
+async function assertSeat(pool, companyId) {
+  const r = await pool.request().input('cid', sql.NVarChar(30), companyId).query(`
+    SELECT (SELECT max_field_staff FROM order_book.company WHERE company_id = @cid) AS max,
+           (SELECT COUNT(*) FROM dbo.employee_login WHERE company_id = @cid AND active_status = 0
+              AND role_id IN (2, 3) AND emp_mobile IS NOT NULL) AS used`);
+  const { max, used } = r.recordset[0];
+  if (max != null && used >= max) {
+    throw conflict(`Your plan allows ${max} field staff. Contact support to add more.`, 'PLAN_STAFF_LIMIT');
+  }
+}
+
 async function create(user, b) {
   const pool = await getPool();
+  await assertSeat(pool, user.company_id);
   if (b.region_id) await assertOwned(pool, 'region', b.region_id, user.company_id, 'region');
   await assertMobileFree(user.company_id, b.emp_mobile, 0);
   const r = await pool.request()
@@ -97,6 +110,7 @@ async function update(user, empId, b) {
 async function toggleActive(user, empId) {
   const cur = (await get(user.company_id, empId))[0];
   const next = cur.active_status === 1 ? 0 : 1;
+  if (next === 0) await assertSeat(await getPool(), user.company_id); // re-activating takes a seat
   await withTransaction(async tx => {
     await tx.request().input('id', sql.Int, empId).input('s', sql.Int, next)
       .input('d', sql.Date, next === 1 ? nowIst() : null)

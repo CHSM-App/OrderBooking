@@ -6,6 +6,7 @@ import 'package:order_booking_app/screens/admin_screen/admin_addEmployee.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_employeeDetails.dart';
 import 'package:order_booking_app/screens/admin_screen/attendance_report.dart';
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
+import 'package:order_booking_app/screens/platform.dart';
 import 'package:order_booking_app/widgets/app_search_bar.dart';
 
 // Minimal Theme Colors
@@ -164,6 +165,7 @@ class _AdminEmployeesPageState extends ConsumerState<AdminEmployeesPage>
             "address": e.empAddress ?? "",
             "region": e.regionName ?? "",
             "status": e.checkinStatus == 1 ? "Active" : "Inactive",
+            "seen": lastSeen(e.lastActiveAt, e.appVersion),
           },
         )
         .toList();
@@ -725,6 +727,13 @@ class _AdminEmployeesPageState extends ConsumerState<AdminEmployeesPage>
                             ),
                         ],
                       ),
+                      if (employee["seen"].toString().isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          employee["seen"].toString(),
+                          style: const TextStyle(color: MinimalTheme.iconGray, fontSize: 11),
+                        ),
+                      ],
                     ],
                   ),
                 ),

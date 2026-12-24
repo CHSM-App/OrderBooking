@@ -5,6 +5,7 @@ import 'package:order_booking_app/screens/admin_screen/admin_addProduct.dart';
 import 'package:order_booking_app/domain/models/product.dart';
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
 import 'package:order_booking_app/widgets/app_search_bar.dart';
+import 'package:order_booking_app/widgets/unit_list.dart';
 
 // ── Brand tokens ──────────────────────────────────────────────────────────────
 const _kPrimary = Color(0xFFE8720C);
@@ -285,7 +286,7 @@ class _ProductCardState extends State<_ProductCard>
   @override
   Widget build(BuildContext context) {
     //final color = _typeColor(widget.product.productType);
-    final units =  [];
+    final units = widget.product.subtypes;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -425,7 +426,7 @@ class _ProductCardState extends State<_ProductCard>
               child: Column(
                 children: [
                   const Divider(height: 1, color: _kDivider),
-                  // _buildUnits(units),
+                  UnitList(units: units),
                 ],
               ),
             ),

@@ -399,6 +399,11 @@ function renderCards(companies) {
           💳 Payment
         </button>
 
+        <button class="action-btn btn-payment"
+          data-action="editPlan" data-company-id="${esc(c.company_id)}" data-company-name="${esc(c.company_name)}">
+          📋 Plan
+        </button>
+
         <button class="action-btn ${isPaid ? 'btn-disable' : 'btn-enable'}"
           id="togglebtn-${c.user_id}"
           data-action="toggleUser" data-user-id="${esc(c.user_id)}" data-company-id="${esc(c.company_id)}" data-paid="${isPaid ? 1 : 0}">
@@ -679,6 +684,29 @@ function openVerifyDialog(userId, companyName, companyId) {
   openModal('confirmDialog');
 }
 
+// The plan and its gates (migration 028), asked one by one (no extra modal).
+async function editPlan(companyId, companyName) {
+  const plan = prompt(`Plan for ${companyName}`, 'standard');
+  if (plan == null) return;
+  const max = prompt('Most field staff (blank = no limit)', '');
+  if (max == null) return;
+  const trial = prompt('Trial ends on (YYYY-MM-DD, blank = no trial)', '');
+  if (trial == null) return;
+  const van = confirm('Allow van sales? (OK = yes)');
+  const r = await apiCall(`/api/superadmin/companies/${encodeURIComponent(companyId)}/plan`, 'POST', {
+    plan, max_field_staff: max, trial_ends_at: trial, allow_van_sales: van, allow_ai_scan: false,
+  });
+  if (r) alert(r.message || 'Plan saved');
+}
+
+// Account deletion requests waiting to be carried out (Play Store requirement).
+async function showDeletions() {
+  const rows = await apiCall('/api/superadmin/deletion-requests');
+  if (!rows) return;
+  const line = x => `${x.due ? 'DUE ' : ''}${x.company_name} (${x.company_id}) on ${String(x.scheduled_for).slice(0, 10)}${x.reason ? `: ${x.reason}` : ''}`;
+  alert(rows.length ? rows.map(line).join('\n') : 'No pending deletion requests');
+}
+
 // One delegated listener instead of inline on*= handlers, so the strict
 // Content-Security-Policy (script-src 'self') can stay on.
 document.addEventListener('click', e => {
@@ -697,6 +725,8 @@ document.addEventListener('click', e => {
     case 'viewEmployees': return viewEmployees(d.companyId, d.companyName);
     case 'openPaymentModal': return openPaymentModal(d.companyId, d.companyName, d.userId);
     case 'toggleUser': return toggleUser(d.companyId, d.userId, d.paid === '1');
+    case 'editPlan': return editPlan(d.companyId, d.companyName);
+    case 'showDeletions': return showDeletions();
   }
 });
 document.getElementById('searchInput')?.addEventListener('input', filterCards);

@@ -12,5 +12,5 @@ process.env.SUPERADMIN_ID = 'superadmin';
 // bcrypt hash of "test-password" (cost 4, tests only).
 process.env.SUPERADMIN_PASSWORD_HASH = '$2b$04$NpBuVP77DpwDn/HDudtFzemgndqDGDlGQ3Np5BXKZH4wwKJaS65RS';
 // Seeded test users sign in through the demo path (fixed OTP, no WhatsApp).
-process.env.DEMO_MOBILES = '9000000001,9000000002,9000000003,9000000009';
+process.env.DEMO_MOBILES = '9000000001,9000000002,9000000003,9000000008,9000000009'; // 08: Shop A's own number (Phase 8 link)
 process.env.DEMO_OTP = '123456';

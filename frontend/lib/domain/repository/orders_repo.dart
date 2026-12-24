@@ -22,4 +22,7 @@ abstract class OrdersRepository {
 
   /// Admin: marks server orders delivered today, online (no offline queue).
   Future<void> markDeliveredNow(List<int> orderIds);
+
+  /// Online only; the server refuses a delivered or invoiced order.
+  Future<void> cancelOrder(int orderId, String reason);
 }

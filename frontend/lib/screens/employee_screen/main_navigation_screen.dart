@@ -9,6 +9,7 @@ import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/screens/employee_screen/orders_page.dart';
 
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
+import 'package:order_booking_app/screens/platform.dart';
 import 'package:order_booking_app/screens/theme.dart';
 
 import 'home_page.dart';
@@ -80,8 +81,16 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     _currentIndex = widget.initialIndex;
 
     Future.microtask(() async {
+      if (!mounted) return;
+      ensureTermsAccepted(context, ref);
+      refreshUnread(ref);
       await ref.read(adminloginViewModelProvider.notifier).loadFromStorage();
-      ref.read(settingsProvider.notifier).load(ref.read(adminloginViewModelProvider).companyId ?? '');
+      ref.read(settingsProvider.notifier).load(ref.read(adminloginViewModelProvider).companyId ?? '').then((_) {
+        // Van sales: the next number from the server, then send any queued ones.
+        if (!mounted || !ref.read(settingsProvider).vanSalesEnabled) return;
+        final invoices = ref.read(invoiceProvider.notifier);
+        invoices.refreshSeries().then((_) {}, onError: (_) {}).whenComplete(invoices.syncVanSales);
+      });
       final userId = ref.read(adminloginViewModelProvider).userId;
       if (userId != 0) {
         await ref
@@ -313,6 +322,10 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
               ),
 
               actions: [
+                InboxBell(
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InboxPage()))
+                      .then((_) => refreshUnread(ref)),
+                ),
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: InkWell(

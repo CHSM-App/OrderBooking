@@ -30,7 +30,15 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
   late final _limit = TextEditingController(text: _num(widget.shop.creditLimit));
   late final _opening = TextEditingController(text: _num(widget.shop.openingBalance));
   late String? _openingDate = widget.shop.openingBalanceDate?.substring(0, 10);
+  late int? _priceListId = widget.shop.priceListId;
+  late int? _distributorId = widget.shop.distributorId;
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() => ref.read(priceListProvider.notifier).load());
+  }
 
   static String _num(double? v) => v == null || v == 0 ? '' : v.toStringAsFixed(v % 1 == 0 ? 0 : 2);
   static String? _blankToNull(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
@@ -75,6 +83,8 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
       creditLimit: double.tryParse(_limit.text.trim()),
       openingBalance: double.tryParse(_opening.text.trim()) ?? 0,
       openingBalanceDate: _openingDate,
+      priceListId: _priceListId,
+      distributorId: _distributorId,
     );
     setState(() => _saving = true);
     try {
@@ -94,6 +104,7 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
   @override
   Widget build(BuildContext context) {
     final gst = ref.watch(settingsProvider).gstEnabled;
+    final lists = ref.watch(priceListProvider);
     final money = [FilteringTextInputFormatter.allow(RegExp(r'^-?\d*\.?\d{0,2}'))];
 
     return Scaffold(
@@ -115,6 +126,42 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
             if (gst)
               _field(_gstin, 'GSTIN', max: 15, caps: true,
                   check: (v) => v.isEmpty || gstinValid(v.toUpperCase()) ? null : 'Invalid GSTIN. Check the 15 characters.'),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
+              child: Text('Pricing', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: DropdownButtonFormField<int?>(
+                // A list deleted meanwhile is not offered; fall back to none.
+                initialValue: lists.any((l) => l.priceListId == _priceListId) ? _priceListId : null,
+                decoration: const InputDecoration(labelText: 'Price list', border: OutlineInputBorder()),
+                items: [
+                  const DropdownMenuItem<int?>(value: null, child: Text('None (unit prices)')),
+                  for (final l in lists) DropdownMenuItem<int?>(value: l.priceListId, child: Text(l.name)),
+                ],
+                onChanged: (v) => setState(() => _priceListId = v),
+              ),
+            ),
+            // Shops only: the distributor that supplies it (Phase 9 report).
+            if ((widget.shop.type ?? 1) == 1)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Builder(builder: (_) {
+                  final distributors = (ref.watch(shopViewModelProvider).shopList?.value ?? const <ShopDetails>[])
+                      .where((s) => s.type == 2 && (s.shopId ?? 0) > 0 && s.isDeleted != true)
+                      .toList();
+                  return DropdownButtonFormField<int?>(
+                    initialValue: distributors.any((d) => d.shopId == _distributorId) ? _distributorId : null,
+                    decoration: const InputDecoration(labelText: 'Supplied by distributor', border: OutlineInputBorder()),
+                    items: [
+                      const DropdownMenuItem<int?>(value: null, child: Text('None')),
+                      for (final d in distributors) DropdownMenuItem<int?>(value: d.shopId, child: Text(d.shopName ?? '')),
+                    ],
+                    onChanged: (v) => setState(() => _distributorId = v),
+                  );
+                }),
+              ),
             const Padding(
               padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
               child: Text('Credit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),

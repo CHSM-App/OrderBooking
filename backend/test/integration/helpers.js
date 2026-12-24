@@ -15,6 +15,18 @@ async function reset() {
   if (!/test/i.test(db)) throw new Error(`Refusing to reset database "${db}": its name must contain "test"`);
   await pool.request().batch(`
     UPDATE dbo.admin_login SET field_emp_id = NULL;
+    -- Orders and invoices point at each other; shops at price lists.
+    UPDATE order_book.orders SET invoice_id = NULL; UPDATE dbo.shop_details SET price_list_id = NULL, distributor_id = NULL;
+    DELETE FROM order_book.dispatch_invoices; DELETE FROM order_book.dispatches; DELETE FROM order_book.schemes;
+    DELETE FROM order_book.target_products; DELETE FROM order_book.targets; DELETE FROM order_book.beat_shops; DELETE FROM order_book.beats;
+    DELETE FROM order_book.notifications; DELETE FROM order_book.terms_acceptances; DELETE FROM order_book.account_deletion_requests;
+    DELETE FROM order_book.expense_claims; DELETE FROM order_book.portal_orders; DELETE FROM order_book.quotations;
+    DELETE FROM order_book.stock_movements; DELETE FROM order_book.stock_batches;
+    DELETE FROM order_book.purchase_bill_items; DELETE FROM order_book.purchase_bills;
+    DELETE FROM order_book.credit_note_items; DELETE FROM order_book.credit_notes;
+    DELETE FROM order_book.shop_receipt_tenders; DELETE FROM order_book.shop_receipts;
+    DELETE FROM order_book.invoice_items; DELETE FROM order_book.invoices; DELETE FROM order_book.invoice_series;
+    DELETE FROM order_book.price_lists;
     DELETE FROM dbo.audit_logs; DELETE FROM dbo.refresh_tokens; DELETE FROM order_book.auth_lockouts;
     DELETE FROM order_book.otp_verification; DELETE FROM order_book.order_items; DELETE FROM order_book.orders;
     DELETE FROM order_book.payments; DELETE FROM dbo.employee_location; DELETE FROM dbo.employee_tracking; DELETE FROM dbo.employee_checkin;

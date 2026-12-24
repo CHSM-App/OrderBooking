@@ -192,8 +192,10 @@ async function recordFailure(pool, mobile, otpId) {
   return r.recordset[0] ? r.recordset[0].locked_until : null;
 }
 
-async function verifyOtp(rawMobile, otp, deviceInfo) {
-  const mobile = requireMobile(rawMobile);
+// Checks the latest OTP for this number and uses it up; throws 400/423 on a
+// wrong, expired or used-up code. Also used by the shop's ordering link
+// (services/portal.js), which then opens a portal session, not an app one.
+async function checkOtp(mobile, otp) {
   if (!/^\d{6}$/.test(String(otp ?? ''))) throw badRequest('Enter the 6-digit OTP');
   const pool = await getPool();
   throwIfLocked(await lockoutState(pool, mobile));
@@ -220,6 +222,11 @@ async function verifyOtp(rawMobile, otp, deviceInfo) {
   await pool.request().input('m', sql.VarChar(15), mobile).query(`
     DELETE FROM order_book.otp_verification WHERE mobile_no = @m;
     DELETE FROM order_book.auth_lockouts WHERE mobile_no = @m;`);
+}
+
+async function verifyOtp(rawMobile, otp, deviceInfo) {
+  const mobile = requireMobile(rawMobile);
+  await checkOtp(mobile, otp);
 
   const accounts = await accountsByMobile(mobile);
   // Company verification (is_verified) is informational only: it never blocks sign-in.
@@ -387,4 +394,4 @@ async function endSessions(requester, kind, userId) {
   forgetAccount(kind, userId);
 }
 
-module.exports = { normalizeMobile, sendWhatsAppOtp, sendOtp, verifyOtp, refresh, logout, register, profile, endSessions };
+module.exports = { normalizeMobile, sendWhatsAppOtp, sendOtp, checkOtp, verifyOtp, refresh, logout, register, profile, endSessions };

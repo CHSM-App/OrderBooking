@@ -3,41 +3,65 @@ import 'package:order_booking_app/domain/models/order_item.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:sqflite/sqflite.dart';
 
+/// The device's orders: ones waiting to sync (status 'pending'), and copies
+/// of the server's ('synced'). One mapping between an [Order] and its rows,
+/// used by every write and read below.
 class OfflineOrderDao {
+  Map<String, Object?> _orderRow(Order o, {required String localId, int? serverOrderId, required String syncStatus}) => {
+        'local_order_id': localId,
+        'server_order_id': serverOrderId ?? o.serverOrderId,
+        'employee_id': o.employeeId,
+        'shop_id': o.shopId,
+        'shop_name': o.shopNamep,
+        'emp_name': o.empName,
+        'address': o.address,
+        'owner_name': o.ownerName,
+        'mobile_no': o.mobileNo,
+        'order_date': o.orderDate,
+        'total_price': o.totalPrice,
+        'company_id': o.companyId,
+        'status': syncStatus,
+        'is_delivered': o.isDelivered ?? 0,
+        'notes': o.notes,
+        'discount_pct': o.discountPct,
+        'discount_amount': o.discountAmount,
+        'subtotal': o.subtotal,
+        'discount_total': o.discountTotal,
+        'tax_amount': o.taxAmount,
+        'order_status': o.status,
+        'cancel_reason': o.cancelReason,
+        'invoice_id': o.invoiceId,
+        'created_at': DateTime.now().toIso8601String(),
+      };
+
+  Map<String, Object?> _itemRow(String localId, OrderItem i) => {
+        'local_order_id': localId,
+        'product_id': i.productId,
+        'product_name': i.productName,
+        'sub_item_id': i.subItemId,
+        'product_unit': i.productUnit,
+        'price': i.price,
+        'quantity': i.quantity,
+        'total_price': i.totalPrice,
+        'measuring_unit': i.measuringUnit,
+        'loose_qty': i.looseQty,
+        'qty_per_box': i.qtyPerBox,
+        'discount_pct': i.discountPct,
+        'discount_amount': i.discountAmount,
+        'discount_total': i.discountTotal,
+        'tax_rate': i.taxRate,
+        'tax_amount': i.taxAmount,
+        'order_item_id': i.orderItemId,
+      };
+
+  /// An order taken on this device, queued until it syncs.
   Future<void> insertOrder(Order order) async {
     final db = await AppDatabase.database;
     final batch = db.batch();
-
-    batch.insert('offline_orders', {
-      'local_order_id': order.localOrderId,
-      'employee_id': order.employeeId,
-      'shop_id': order.shopId,
-      'shop_name': order.shopNamep,
-      'emp_name': order.empName,
-      'address': order.address,
-      'owner_name': order.ownerName,
-      'mobile_no': order.mobileNo,
-      'order_date': order.orderDate,
-      'total_price': order.totalPrice,
-      'status': 'pending',
-      'company_id': order.companyId,
-      'created_at': DateTime.now().toIso8601String(),
-    });
-
+    batch.insert('offline_orders', _orderRow(order, localId: order.localOrderId!, syncStatus: 'pending'));
     for (final item in order.items) {
-      batch.insert('offline_order_items', {
-        'local_order_id': order.localOrderId,
-        'product_id': item.productId,
-        'product_name': item.productName,
-        'sub_item_id': item.subItemId,
-        'product_unit': item.productUnit,
-        'price': item.price,
-        'quantity': item.quantity,
-        'total_price': item.totalPrice,
-        'measuring_unit': item.measuringUnit,
-      });
+      batch.insert('offline_order_items', _itemRow(order.localOrderId!, item));
     }
-
     await batch.commit(noResult: true);
   }
 
@@ -82,10 +106,10 @@ class OfflineOrderDao {
     );
   }
 
-  Future<List<Map<String, dynamic>>> fetchAllOrders() async {
+  /// Every order on the device, newest first, with its lines.
+  Future<List<Order>> fetchAllOrders() async {
     final db = await AppDatabase.database;
-
-    return db.query('offline_orders', orderBy: 'created_at DESC');
+    return mapOrders(await db.query('offline_orders', orderBy: 'created_at DESC'));
   }
 
   Future<bool> existsByServerOrderId(int serverOrderId) async {
@@ -106,40 +130,33 @@ class OfflineOrderDao {
   }) async {
     final db = await AppDatabase.database;
     final batch = db.batch();
-
-    batch.insert('offline_orders', {
-      'owner_name': order.ownerName,
-      'mobile_no': order.mobileNo,
-      'local_order_id': order.localOrderId,
-      'server_order_id': serverOrderId,
-      'employee_id': order.employeeId,
-      'shop_id': order.shopId,
-      'shop_name': order.shopNamep,
-      'emp_name': order.empName,
-      'address': order.address,
-      'order_date': order.orderDate,
-      'total_price': order.totalPrice,
-      'company_id': order.companyId,
-      'status': 'synced',
-      'is_delivered': order.isDelivered??0,
-      'created_at': DateTime.now().toIso8601String(),
-    }, conflictAlgorithm: ConflictAlgorithm.ignore);
-
+    batch.insert('offline_orders', _orderRow(order, localId: order.localOrderId!, serverOrderId: serverOrderId, syncStatus: 'synced'),
+        conflictAlgorithm: ConflictAlgorithm.ignore);
     for (final item in order.items) {
-      batch.insert('offline_order_items', {
-        'local_order_id': order.localOrderId,
-        'product_id': item.productId,
-        'product_name': item.productName,
-        'sub_item_id': item.subItemId,
-        'product_unit': item.productUnit,
-        'price': item.price,
-        'quantity': item.quantity,
-        'total_price': item.totalPrice,
-        'measuring_unit': item.measuringUnit,
-      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      batch.insert('offline_order_items', _itemRow(order.localOrderId!, item), conflictAlgorithm: ConflictAlgorithm.ignore);
     }
-
     await batch.commit(noResult: true);
+  }
+
+  /// What the server may have changed on an order the device already has:
+  /// its status (delivered, cancelled) and the totals it priced.
+  Future<void> refreshFromServer(Order o) async {
+    final db = await AppDatabase.database;
+    await db.update(
+      'offline_orders',
+      {
+        'is_delivered': o.isDelivered ?? 0,
+        'order_status': o.status,
+        'cancel_reason': o.cancelReason,
+        'invoice_id': o.invoiceId,
+        'total_price': o.totalPrice,
+        'subtotal': o.subtotal,
+        'discount_total': o.discountTotal,
+        'tax_amount': o.taxAmount,
+      },
+      where: 'server_order_id = ?',
+      whereArgs: [o.serverOrderId],
+    );
   }
 
   Future<List<Order>> fetchCachedCompanyOrders(String companyId) async {
@@ -150,7 +167,7 @@ class OfflineOrderDao {
       whereArgs: [companyId, 'synced'],
       orderBy: 'order_date DESC',
     );
-    return _mapOrdersWithItems(rows);
+    return mapOrders(rows);
   }
 
   Future<void> replaceCachedCompanyOrders(
@@ -188,34 +205,11 @@ class OfflineOrderDao {
         if (serverOrderId == null) continue;
         final localId = 'server-$serverOrderId';
         batch.insert('offline_orders', {
-          'local_order_id': localId,
-          'server_order_id': serverOrderId,
-          'employee_id': o.employeeId,
-          'shop_id': o.shopId,
-          'owner_name': o.ownerName,
-          'mobile_no': o.mobileNo,
-          'shop_name': o.shopNamep,
-          'emp_name': o.empName,
-          'address': o.address,
-          'order_date': o.orderDate,
-          'total_price': o.totalPrice,
+          ..._orderRow(o, localId: localId, syncStatus: 'synced'),
           'company_id': o.companyId ?? companyId,
-          'status': 'synced',
-          'created_at': DateTime.now().toIso8601String(),
         }, conflictAlgorithm: ConflictAlgorithm.replace);
-
         for (final item in o.items) {
-          batch.insert('offline_order_items', {
-            'local_order_id': localId,
-            'product_id': item.productId,
-            'product_name': item.productName,
-            'sub_item_id': item.subItemId,
-            'product_unit': item.productUnit,
-            'price': item.price,
-            'quantity': item.quantity,
-            'total_price': item.totalPrice,
-            'measuring_unit': item.measuringUnit,
-          }, conflictAlgorithm: ConflictAlgorithm.replace);
+          batch.insert('offline_order_items', _itemRow(localId, item), conflictAlgorithm: ConflictAlgorithm.replace);
         }
       }
 
@@ -223,14 +217,12 @@ class OfflineOrderDao {
     });
   }
 
-  Future<List<Order>> _mapOrdersWithItems(
-    List<Map<String, dynamic>> rows,
-  ) async {
+  /// Rows of offline_orders -> orders with their lines.
+  Future<List<Order>> mapOrders(List<Map<String, dynamic>> rows) async {
     final result = <Order>[];
     for (final row in rows) {
       final localOrderId = row['local_order_id'] as String;
       final itemRows = await fetchItems(localOrderId);
-      final items = itemRows.map(_mapRowToOrderItem).toList();
       result.add(
         Order(
           localOrderId: localOrderId,
@@ -243,9 +235,19 @@ class OfflineOrderDao {
           ownerName: row['owner_name'] as String?,
           mobileNo: row['mobile_no'] as String?,
           orderDate: row['order_date'] as String,
-          items: items,
+          items: itemRows.map(_mapRowToOrderItem).toList(),
           totalPrice: (row['total_price'] as num).toDouble(),
           companyId: row['company_id'] as String?,
+          isDelivered: row['is_delivered'] as int?,
+          notes: row['notes'] as String?,
+          discountPct: (row['discount_pct'] as num?)?.toDouble() ?? 0,
+          discountAmount: (row['discount_amount'] as num?)?.toDouble() ?? 0,
+          subtotal: (row['subtotal'] as num?)?.toDouble(),
+          discountTotal: (row['discount_total'] as num?)?.toDouble(),
+          taxAmount: (row['tax_amount'] as num?)?.toDouble(),
+          status: row['order_status'] as String?,
+          cancelReason: row['cancel_reason'] as String?,
+          invoiceId: row['invoice_id'] as int?,
         ),
       );
     }
@@ -257,13 +259,20 @@ class OfflineOrderDao {
       productId: row['product_id'] as int,
       productName: row['product_name'] as String?,
       subItemId: row['sub_item_id'] as int?,
-      productUnit: row['product_unit'] as String,
+      productUnit: (row['product_unit'] as String?) ?? '',
       price: (row['price'] as num).toDouble(),
       quantity: row['quantity'] as int,
       totalPrice: (row['total_price'] as num).toDouble(),
       measuringUnit: row['measuring_unit'] as String?,
+      looseQty: (row['loose_qty'] as int?) ?? 0,
+      qtyPerBox: row['qty_per_box'] as int?,
+      discountPct: (row['discount_pct'] as num?)?.toDouble() ?? 0,
+      discountAmount: (row['discount_amount'] as num?)?.toDouble() ?? 0,
+      discountTotal: (row['discount_total'] as num?)?.toDouble(),
+      taxRate: (row['tax_rate'] as num?)?.toDouble(),
+      taxAmount: (row['tax_amount'] as num?)?.toDouble(),
+      orderItemId: row['order_item_id'] as int?,
     );
-
   }
 
   Future<void> markDeliveredByLocalIds(List<String> localOrderIds) async {
@@ -320,6 +329,16 @@ class OfflineOrderDao {
       where: 'status = ?',
       whereArgs: ['pending'],
     );
+  }
+
+  /// The server refused this delivery (e.g. the order was cancelled): stop
+  /// retrying it, and undo the device's "delivered" mark.
+  Future<void> markDeliveredRejected(int serverOrderId) async {
+    final db = await AppDatabase.database;
+    await db.update('delivered_orders', {'status': 'rejected'},
+        where: 'server_order_id = ?', whereArgs: [serverOrderId]);
+    await db.update('offline_orders', {'is_delivered': 0},
+        where: 'server_order_id = ?', whereArgs: [serverOrderId]);
   }
 
   Future<void> markDeliveredSynced(List<int> serverOrderIds) async {

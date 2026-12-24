@@ -9,7 +9,7 @@ const v = require('../lib/validate');
 const router = express.Router();
 
 const SWITCHES = ['gst_enabled', 'invoicing_enabled', 'van_sales_enabled', 'inventory_enabled',
-  'batch_tracking_enabled', 'round_off_enabled', 'staff_can_edit_price'];
+  'batch_tracking_enabled', 'round_off_enabled', 'staff_can_edit_price', 'portal_enabled'];
 const UPI_RE = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z][a-zA-Z0-9.]{1,30}$/;
 
 const bool = (val, name) => (val === undefined || typeof val === 'boolean' ? null : `${name} must be true or false`);
@@ -37,6 +37,8 @@ router.put('/', requireRole('admin'), async (req, res) => {
     v.str(b.invoice_prefix, 'invoice_prefix', { pattern: /^[A-Za-z0-9]{1,6}$/, patternMsg: 'Invoice prefix must be 1–6 letters or digits' }),
     b.invoice_prefix !== undefined && v.isBlank(b.invoice_prefix) && 'invoice_prefix is required',
     v.num(b.ta_rate_per_km, 'ta_rate_per_km', { min: 0, max: 9999.99, decimals: 2 }),
+    // Order approval (Phase 9): set to turn it on; blank turns it off.
+    v.money(b.approval_over_amount, 'approval_over_amount', { min: 1 }),
     ...SWITCHES.map(k => bool(b[k], k)),
   );
   const input = {
@@ -50,6 +52,8 @@ router.put('/', requireRole('admin'), async (req, res) => {
     upi_id: text(b.upi_id),
     invoice_prefix: upper(b.invoice_prefix),
     ta_rate_per_km: b.ta_rate_per_km === undefined ? undefined : (v.isBlank(b.ta_rate_per_km) ? null : Number(b.ta_rate_per_km)),
+    approval_over_amount: b.approval_over_amount === undefined ? undefined
+      : (v.isBlank(b.approval_over_amount) ? null : Number(b.approval_over_amount)),
     print_settings: b.print_settings,
   };
   for (const k of SWITCHES) input[k] = b[k];

@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/money.dart';
+import 'package:order_booking_app/core/numbering.dart';
+import 'package:order_booking_app/core/schemes.dart';
+import 'package:order_booking_app/data/local/offline_invoice_dao.dart';
+import 'package:order_booking_app/domain/models/invoice.dart';
+import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/domain/models/product.dart';
 import 'package:order_booking_app/domain/models/order_item.dart';
@@ -8,6 +14,7 @@ import 'package:order_booking_app/domain/models/shop_details.dart';
 import 'package:order_booking_app/domain/models/visite.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/screens/employee_screen/main_navigation_screen.dart';
+import 'package:order_booking_app/screens/quotations_screen.dart';
 import 'package:uuid/uuid.dart';
 
 class _AppColors {
@@ -23,48 +30,73 @@ class _AppColors {
   static const bgLight = Color(0xFFF9FAFB);
 }
 
+/// One sellable choice: a product's unit (pack size), or the product itself
+/// when it has no units (then the price is typed by hand).
 class _ProductVariant {
   final Product product;
-  final String displayLabel;
-  final String unit;
-  final int? quantityPerBox;
+  final ProductSubType? unit;
 
-  _ProductVariant({
-    required this.product,
-    required this.displayLabel,
-    required this.unit,
-    required this.quantityPerBox,
-  });
+  _ProductVariant(this.product, this.unit);
 
-  // Products have no units any more, so one line per product.
-  String get uniqueKey => '${product.productId}';
+  String get displayLabel =>
+      unit == null ? (product.productName ?? '') : '${product.productName ?? ''} · ${unit!.label}';
+
+  /// The unit's box size, else the product's; null = sold by the piece.
+  int? get quantityPerBox {
+    final q = unit?.quantityPerBox ?? product.quantityPerBox;
+    return q != null && q > 0 ? q : null;
+  }
+
+  String get uniqueKey => '${product.productId}_${unit?.subItemId ?? 0}';
 }
 
+/// A line being edited in step 2.
 class _TempOrderItem {
-  final int productId;
-  final String productName;
-  final String unit;
-  final TextEditingController priceController;
-  final TextEditingController quantityController;
+  final _ProductVariant variant;
+  /// The shop's price for the unit (price list, else unit price); null = none.
+  final double? listPrice;
+  final priceController = TextEditingController();
+  final quantityController = TextEditingController();
+  final looseController = TextEditingController();
+  final discountController = TextEditingController();
+  bool discountIsPct = true;
 
-  _TempOrderItem({
-    required this.productId,
-    required this.productName,
-    required this.unit,
-    String initialPrice = '',
-    String initialQty = '',
-  })  : priceController = TextEditingController(text: initialPrice),
-        quantityController = TextEditingController(text: initialQty);
+  _TempOrderItem(this.variant, this.listPrice) {
+    if (listPrice != null) priceController.text = listPrice!.toStringAsFixed(2);
+  }
 
   double get price => double.tryParse(priceController.text) ?? 0;
   int get quantity => int.tryParse(quantityController.text) ?? 0;
-  double get totalPrice => price * quantity;
+  int get looseQty => int.tryParse(looseController.text) ?? 0;
+  double get discount => double.tryParse(discountController.text) ?? 0;
 
-  bool get isValid => price > 0 && quantity > 0;
+  /// For core/money.dart. [fixedPrice]: staff may not edit prices, so the
+  /// list price and no discount (what the server will do anyway).
+  MoneyLine toMoneyLine({required bool fixedPrice}) => MoneyLine(
+        price: fixedPrice && listPrice != null ? listPrice! : price,
+        quantity: quantity,
+        looseQty: variant.quantityPerBox == null ? 0 : looseQty,
+        qtyPerBox: variant.quantityPerBox,
+        discountPct: fixedPrice || !discountIsPct ? 0 : discount,
+        discountAmount: fixedPrice || discountIsPct ? 0 : discount,
+        taxRate: variant.product.taxRate,
+        inclusive: variant.product.priceInclusiveTax,
+      );
+
+  /// Null when the line can be ordered, else why not.
+  String? problem({required bool fixedPrice}) {
+    final p = fixedPrice && listPrice != null ? listPrice! : price;
+    if (p <= 0) return 'Set a price for ${variant.displayLabel}';
+    if (quantity == 0 && looseQty == 0) return 'Set a quantity for ${variant.displayLabel}';
+    final qpb = variant.quantityPerBox;
+    if (qpb != null && looseQty >= qpb) return 'Pieces must be fewer than a box ($qpb) for ${variant.displayLabel}';
+    return null;
+  }
 
   void dispose() {
-    priceController.dispose();
-    quantityController.dispose();
+    for (final c in [priceController, quantityController, looseController, discountController]) {
+      c.dispose();
+    }
   }
 }
 
@@ -94,6 +126,13 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
   late TabController _tabController;
   bool _showProductList = true; // Step 1: select products, Step 2: set prices
 
+  // Order-level discount (% or ₹) and notes.
+  final _orderDiscountController = TextEditingController();
+  bool _orderDiscountIsPct = true;
+  final _notesController = TextEditingController();
+  /// The shop's balance from the server; null offline or without a credit limit.
+  double? _balance;
+
   @override
   void initState() {
     super.initState();
@@ -103,6 +142,18 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       ref.read(productViewModelProvider.notifier).fetchProductList(
             ref.read(adminloginViewModelProvider).companyId ?? '',
           );
+      // The shop's price list prices each unit (device copy works offline).
+      ref.read(priceListProvider.notifier).load();
+      // Trade schemes, so the form shows what the server will charge (Phase 9).
+      ref.read(schemeBookProvider.notifier).load();
+      // For the credit-limit warning (online only; it never blocks the order).
+      final shopId = widget.shop.shopId ?? 0;
+      if (widget.shop.creditLimit != null && shopId != 0) {
+        ref.read(invoiceProvider.notifier).statement(shopId).then(
+              (s) => mounted ? setState(() => _balance = s.balance) : null,
+              onError: (_) {},
+            );
+      }
     });
     _searchController.addListener(() {
       _filterVariants(_searchController.text);
@@ -111,16 +162,80 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
+  /// Staff may not edit prices (company setting): list prices, no discounts.
+  bool get _fixedPrice => !ref.read(settingsProvider).staffCanEditPrice;
+
   List<_ProductVariant> _buildVariants(List<Product> products) {
     return [
       for (final p in products)
-        _ProductVariant(
-          product: p,
-          displayLabel: p.productName ?? '',
-          unit: p.productUnit ?? '',
-          quantityPerBox: p.quantityPerBox,
-        ),
+        if (p.subtypes.isEmpty) _ProductVariant(p, null) else for (final u in p.subtypes) _ProductVariant(p, u),
     ];
+  }
+
+  /// The shop's price for a unit: its price list's, else the unit's own.
+  double? _listPriceFor(_ProductVariant v) {
+    final unit = v.unit;
+    if (unit == null) return null;
+    final list = ref.read(priceListProvider.notifier).byId(widget.shop.priceListId);
+    return list == null ? unit.price : list.priceFor(unit.subItemId, unit.price);
+  }
+
+  /// The lines after trade schemes (core/schemes.dart mirrors the server):
+  /// the paid lines in order, then any free lines.
+  SchemeResult _schemed() {
+    final fixed = _fixedPrice;
+    final orderDiscount = double.tryParse(_orderDiscountController.text) ?? 0;
+    final book = ref.read(schemeBookProvider);
+    return applySchemes(
+      [
+        for (final i in _orderItems.values)
+          () {
+            final m = i.toMoneyLine(fixedPrice: fixed);
+            return SchemeLine(
+              productId: i.variant.product.productId ?? 0,
+              subItemId: i.variant.unit?.subItemId,
+              quantity: m.quantity,
+              looseQty: m.looseQty,
+              qtyPerBox: m.qtyPerBox,
+              price: m.price,
+              discountPct: m.discountPct,
+              discountAmount: m.discountAmount,
+            );
+          }(),
+      ],
+      book.schemes,
+      date: nowIst().toIso8601String().substring(0, 10),
+      regionId: widget.shop.regionId,
+      outletType: widget.shop.type,
+      units: book.units,
+      orderDiscountPct: fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
+      orderDiscountAmount: fixed || _orderDiscountIsPct ? 0 : orderDiscount,
+    );
+  }
+
+  /// The product of a free line (for its name and tax), from the loaded catalogue.
+  _ProductVariant? _variantOf(SchemeLine l) {
+    for (final v in _allVariants) {
+      if (v.product.productId == l.productId && v.unit?.subItemId == l.subItemId) return v;
+    }
+    return null;
+  }
+
+  /// The order as the server will price it (core/money.dart mirrors it).
+  PricedOrder _priced() {
+    final s = _schemed();
+    return priceOrder(
+      [
+        for (final l in s.lines)
+          () {
+            final p = _variantOf(l)?.product;
+            return moneyLineOf(l, taxRate: p?.taxRate, inclusive: p?.priceInclusiveTax ?? false);
+          }(),
+      ],
+      gst: ref.read(settingsProvider).gstEnabled,
+      discountPct: s.orderDiscountPct,
+      discountAmount: s.orderDiscountAmount,
+    );
   }
 
   void _filterVariants(String query) {
@@ -142,11 +257,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
         _orderItems.remove(v.uniqueKey);
       } else {
         _selectedKeys.add(v.uniqueKey);
-        _orderItems[v.uniqueKey] = _TempOrderItem(
-          productId: v.product.productId!,
-          productName: v.displayLabel,
-          unit: v.unit,
-        );
+        _orderItems[v.uniqueKey] = _TempOrderItem(v, _listPriceFor(v));
       }
     });
   }
@@ -158,9 +269,6 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       _orderItems.remove(key);
     });
   }
-
-  double _calculateTotal() =>
-      _orderItems.values.fold(0.0, (s, i) => s + i.totalPrice);
 
   void _goToStep2() {
     if (_selectedKeys.isEmpty) {
@@ -176,30 +284,213 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
     _tabController.animateTo(0);
   }
 
-  Future<void> _submitOrder() async {
+  /// Null when the lines can be ordered or sold, else why not (shown).
+  bool _linesOk() {
     if (_orderItems.isEmpty) {
       _showError('Please select at least one product');
-      return;
+      return false;
     }
-    // Validate all items have price and quantity
     for (final item in _orderItems.values) {
-      if (!item.isValid) {
-        _showError(
-            'Please set price and quantity for all items');
-        return;
+      final problem = item.problem(fixedPrice: _fixedPrice);
+      if (problem != null) {
+        _showError(problem);
+        return false;
       }
     }
+    return true;
+  }
 
-    final orderItems = _orderItems.values
-        .map((item) => OrderItem(
-              productName: item.productName,
-              productId: item.productId,
-              productUnit: item.unit,
-              price: item.price,
-              quantity: item.quantity,
-            ))
-        .toList();
+  /// Van sale: invoice at the shop with the next number from this phone's
+  /// series; queued and sent when online (the server records it delivered).
+  Future<void> _sellNow() async {
+    if (!_linesOk()) return;
+    if ((widget.shop.shopId ?? 0) == 0) {
+      _showError('Sync this shop first, then sell.');
+      return;
+    }
+    final settings = ref.read(settingsProvider);
+    final fixed = _fixedPrice;
+    final priced = _priced();
+    final total = priced.total + roundOff(priced.total, settings.roundOffEnabled);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Sell now?'),
+        content: Text('Invoice ${widget.shop.shopName ?? ''} for ₹${toRupees(total).toStringAsFixed(2)}. '
+            'An invoice cannot be edited later.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Back')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Sell')),
+        ],
+      ),
+    );
+    if (ok != true) return;
 
+    final invoices = ref.read(invoiceProvider.notifier);
+    final String invoiceNo;
+    try {
+      invoiceNo = await invoices.takeNextNumber();
+    } catch (e) {
+      _showError(e is StateError ? e.message : '$e');
+      return;
+    }
+    final orderDiscount = double.tryParse(_orderDiscountController.text) ?? 0;
+    final notes = _notesController.text.trim();
+    final date = nowIst().toIso8601String().substring(0, 10);
+    final payload = <String, dynamic>{
+      'client_invoice_id': const Uuid().v4(),
+      'invoice_no': invoiceNo,
+      'invoice_date': date,
+      'sold_at': DateTime.now().toUtc().toIso8601String(),
+      'shop_id': widget.shop.shopId,
+      'discount_pct': fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
+      'discount_amount': fixed || _orderDiscountIsPct ? 0 : orderDiscount,
+      if (notes.isNotEmpty) 'notes': notes,
+      'client_total': toRupees(total),
+      'items': [
+        for (final l in _orderItems.values)
+          {
+            'product_id': l.variant.product.productId,
+            'sub_item_id': l.variant.unit?.subItemId,
+            'quantity': l.quantity,
+            'loose_qty': l.toMoneyLine(fixedPrice: fixed).looseQty,
+            'price': l.toMoneyLine(fixedPrice: fixed).price,
+            'discount_pct': l.toMoneyLine(fixedPrice: fixed).discountPct,
+            'discount_amount': l.toMoneyLine(fixedPrice: fixed).discountAmount,
+            // The GST snapshot printed on the invoice.
+            if (settings.gstEnabled) 'tax_rate': l.variant.product.taxRate,
+            if (settings.gstEnabled) 'hsn_code': l.variant.product.hsnCode,
+          },
+      ],
+    };
+    await invoices.queueVanSale(QueuedInvoice(
+      localId: payload['client_invoice_id'] as String,
+      invoiceNo: invoiceNo,
+      shopName: widget.shop.shopName,
+      invoiceDate: date,
+      total: toRupees(total),
+      payload: payload,
+      status: 'pending',
+    ));
+
+    // Printed at the shop from the phone's figures (the server's will match),
+    // with any free lines the schemes add (the server adds the same).
+    final lines = _orderItems.values.toList();
+    final freeLines = _schemed().lines.where((l) => l.free).toList();
+    final invoice = Invoice.fromPriced(
+      invoiceNo: invoiceNo,
+      invoiceDate: date,
+      shopId: widget.shop.shopId!,
+      shopName: widget.shop.shopName,
+      buyerGstin: widget.shop.gstin,
+      buyerAddress: widget.shop.address,
+      buyerMobile: widget.shop.mobileNo,
+      priced: priced,
+      gst: settings.gstEnabled,
+      interstate: isInterState(settings.stateCode, widget.shop.stateCode),
+      roundOffEnabled: settings.roundOffEnabled,
+      items: [
+        for (var i = 0; i < lines.length; i++)
+          InvoiceItem(
+            productName: lines[i].variant.product.productName,
+            measuringUnit: lines[i].variant.unit?.measuringUnit,
+            availableUnit: lines[i].variant.unit?.availableUnit,
+            mrp: lines[i].variant.unit?.mrp,
+            quantity: lines[i].quantity,
+            looseQty: lines[i].toMoneyLine(fixedPrice: fixed).looseQty,
+            qtyPerBox: lines[i].variant.quantityPerBox,
+            price: lines[i].toMoneyLine(fixedPrice: fixed).price.toDouble(),
+            discountAmount: toRupees(priced.lines[i].lineDiscount + priced.lines[i].orderDiscount),
+            taxRate: settings.gstEnabled ? lines[i].variant.product.taxRate : null,
+            hsnCode: settings.gstEnabled ? lines[i].variant.product.hsnCode : null,
+            taxableAmount: toRupees(priced.lines[i].taxable),
+            taxAmount: toRupees(priced.lines[i].tax),
+            totalPrice: toRupees(priced.lines[i].total),
+          ),
+        for (final f in freeLines)
+          InvoiceItem(
+            productName: '${_variantOf(f)?.product.productName ?? 'Free'} (free)',
+            measuringUnit: _variantOf(f)?.unit?.measuringUnit,
+            availableUnit: _variantOf(f)?.unit?.availableUnit,
+            quantity: f.quantity,
+            looseQty: 0,
+            qtyPerBox: f.qtyPerBox,
+            price: 0,
+            discountAmount: 0,
+            taxRate: settings.gstEnabled ? _variantOf(f)?.product.taxRate : null,
+            hsnCode: settings.gstEnabled ? _variantOf(f)?.product.hsnCode : null,
+            taxableAmount: 0,
+            taxAmount: 0,
+            totalPrice: 0,
+          ),
+      ],
+    );
+    if (mounted) await openInvoicePrint(context, ref, invoice);
+    await _finish(_orderItems.length, toRupees(total), invoiceNo: invoiceNo);
+  }
+
+  /// Keeps the lines as a quotation for the shop (online; Phase 8). The
+  /// visit stays open: the SO can still place an order.
+  Future<void> _saveQuotation() async {
+    if (!_linesOk()) return;
+    if ((widget.shop.shopId ?? 0) == 0) {
+      _showError('Sync this shop first, then make a quotation.');
+      return;
+    }
+    final fixed = _fixedPrice;
+    final orderDiscount = double.tryParse(_orderDiscountController.text) ?? 0;
+    final notes = _notesController.text.trim();
+    await saveQuotation(context, ref, {
+      'shop_id': widget.shop.shopId,
+      'discount_pct': fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
+      'discount_amount': fixed || _orderDiscountIsPct ? 0 : orderDiscount,
+      if (notes.isNotEmpty) 'notes': notes,
+      'items': [
+        for (final l in _orderItems.values)
+          {
+            'product_id': l.variant.product.productId,
+            'sub_item_id': l.variant.unit?.subItemId,
+            'quantity': l.quantity,
+            'loose_qty': l.toMoneyLine(fixedPrice: fixed).looseQty,
+            'price': l.toMoneyLine(fixedPrice: fixed).price,
+            'discount_pct': l.toMoneyLine(fixedPrice: fixed).discountPct,
+            'discount_amount': l.toMoneyLine(fixedPrice: fixed).discountAmount,
+          },
+      ],
+    });
+  }
+
+  Future<void> _submitOrder() async {
+    if (!_linesOk()) return;
+    final fixed = _fixedPrice;
+
+    // Priced here exactly as the server will (core/money.dart); the server
+    // still recomputes and keeps its own figures.
+    final lines = _orderItems.values.toList();
+    final priced = _priced();
+    final orderItems = [
+      for (var i = 0; i < lines.length; i++)
+        OrderItem(
+          productName: lines[i].variant.displayLabel,
+          productId: lines[i].variant.product.productId!,
+          subItemId: lines[i].variant.unit?.subItemId,
+          productUnit: lines[i].variant.unit?.label ?? '',
+          measuringUnit: lines[i].variant.unit?.measuringUnit,
+          price: lines[i].toMoneyLine(fixedPrice: fixed).price.toDouble(),
+          quantity: lines[i].quantity,
+          looseQty: lines[i].toMoneyLine(fixedPrice: fixed).looseQty,
+          qtyPerBox: lines[i].variant.quantityPerBox,
+          discountPct: lines[i].toMoneyLine(fixedPrice: fixed).discountPct.toDouble(),
+          discountAmount: lines[i].toMoneyLine(fixedPrice: fixed).discountAmount.toDouble(),
+          discountTotal: toRupees(priced.lines[i].lineDiscount + priced.lines[i].orderDiscount),
+          taxRate: ref.read(settingsProvider).gstEnabled ? lines[i].variant.product.taxRate : null,
+          taxAmount: toRupees(priced.lines[i].tax),
+          totalPrice: toRupees(priced.lines[i].total),
+        ),
+    ];
+
+    final orderDiscount = double.tryParse(_orderDiscountController.text) ?? 0;
+    final notes = _notesController.text.trim();
     final now = DateTime.now().toLocal().toIso8601String();
     final order = Order(
       localOrderId: const Uuid().v4(),
@@ -211,10 +502,22 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       orderDate: now,
       items: orderItems,
       companyId: ref.read(adminloginViewModelProvider).companyId,
+      totalPrice: toRupees(priced.total),
+      subtotal: toRupees(priced.subtotal),
+      discountTotal: toRupees(priced.discount),
+      taxAmount: toRupees(priced.tax),
+      discountPct: fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
+      discountAmount: fixed || _orderDiscountIsPct ? 0 : orderDiscount,
+      notes: notes.isEmpty ? null : notes,
     );
 
     await ref.read(ordersViewModelProvider.notifier).addOrderLineItem(order);
+    await _finish(order.items.length, order.totalPrice);
+  }
 
+  /// Closes the visit and shows the result.
+  Future<void> _finish(int itemCount, double total, {String? invoiceNo}) async {
+    final now = DateTime.now().toLocal().toIso8601String();
     setState(() {
       _visit = VisitPayload(
         localId: _visit.localId,
@@ -238,8 +541,9 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       barrierDismissible: false,
       builder: (_) => _SuccessDialog(
         shopName: widget.shop.shopName ?? '',
-        itemCount: order.items.length,
-        total: order.totalPrice,
+        itemCount: itemCount,
+        total: total,
+        invoiceNo: invoiceNo,
         onDone: () {
           Navigator.pop(context);
           Navigator.of(context).pushAndRemoveUntil(
@@ -286,6 +590,14 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
               fontSize: 18,
               fontWeight: FontWeight.w600),
         ),
+        actions: [
+          if (!_showProductList)
+            IconButton(
+              tooltip: 'Save as quotation',
+              icon: const Icon(Icons.request_quote_outlined, color: _AppColors.textDark),
+              onPressed: _orderItems.isEmpty ? null : _saveQuotation,
+            ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(35),
           child: _StepIndicator(
@@ -351,6 +663,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
                       variant: v,
                       isSelected: isSelected,
                       onTap: () => _toggleVariant(v),
+                      showStock: ref.watch(settingsProvider).inventoryEnabled,
                     );
                   },
                 ),
@@ -463,9 +776,11 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
   // ── Step 2: Set Price & Quantity ───────────────────────────────────────────
 
   Widget _buildStep2() {
-    final items = _orderItems.values.toList();
+    final items = _orderItems.entries.toList();
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final isKeyboardOpen = bottomInset > 0;
+    final fixed = _fixedPrice;
+    final priced = _priced();
 
     return Column(
       children: [
@@ -475,109 +790,149 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // _ShopHeader(shop: widget.shop),
-                // const SizedBox(height: 20),
-
-                // Header row
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     const Text(
                       'Set Price & Quantity',
-                      style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: _AppColors.textDark),
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: _AppColors.textDark),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: _AppColors.orangeLight,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        '${items.length}',
-                        style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: _AppColors.orange),
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(color: _AppColors.orangeLight, borderRadius: BorderRadius.circular(20)),
+                      child: Text('${items.length}',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _AppColors.orange)),
                     ),
                   ],
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  'Enter price and quantity for each selected product',
-                  style: TextStyle(fontSize: 13, color: _AppColors.textGray),
+                Text(
+                  fixed
+                      ? 'Prices come from the price list. Enter the quantity for each product.'
+                      : 'Enter price, quantity and any discount for each product',
+                  style: const TextStyle(fontSize: 13, color: _AppColors.textGray),
                 ),
-                const SizedBox(height: 16),
-
-                // Column headers
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Row(
-                    children: const [
-                      Expanded(
-                        flex: 5,
-                        child: Text('Product',
-                            style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: _AppColors.textGray)),
-                      ),
-                      SizedBox(width: 8),
-                      SizedBox(
-                        width: 80,
-                        child: Text('Price per box',
-                            style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: _AppColors.textGray)),
-                      ),
-                      SizedBox(width: 8),
-                      SizedBox(
-                        width: 70,
-                        child: Text('Box Qty',
-                            style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: _AppColors.textGray)),
-                      ),
-                      SizedBox(width: 8),
-                      SizedBox(width: 20),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Divider(height: 1, color: _AppColors.border),
-
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: items.length,
-                  separatorBuilder: (_, __) =>
-                      const Divider(height: 1, color: _AppColors.border),
-                  itemBuilder: (_, i) => _EditableOrderRow(
-                    item: items[i],
-                    onRemove: () => _removeItem(items[i].productId.toString()),
+                const SizedBox(height: 12),
+                for (var i = 0; i < items.length; i++)
+                  _EditableOrderRow(
+                    item: items[i].value,
+                    lineTotal: toRupees(priced.lines[i].total),
+                    lineTax: toRupees(priced.lines[i].tax),
+                    fixedPrice: fixed,
+                    onRemove: () => _removeItem(items[i].key),
                     onChanged: () => setState(() {}),
                   ),
+                const SizedBox(height: 8),
+                if (!fixed) _buildOrderDiscount(),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _notesController,
+                  maxLength: 500,
+                  maxLines: 2,
+                  style: const TextStyle(fontSize: 13, color: _AppColors.textDark),
+                  decoration: InputDecoration(
+                    labelText: 'Notes (optional)',
+                    filled: true,
+                    fillColor: _AppColors.bgLight,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    isDense: true,
+                  ),
                 ),
-
-                const Divider(height: 1, color: _AppColors.border),
+                _buildSummary(priced),
                 const SizedBox(height: 80),
               ],
             ),
           ),
         ),
-        if (!isKeyboardOpen) _buildStep2BottomBar(),
+        if (!isKeyboardOpen) _buildStep2BottomBar(priced),
       ],
     );
   }
 
-  Widget _buildStep2BottomBar() {
-    final total = _calculateTotal();
+  Widget _buildOrderDiscount() {
+    return Row(children: [
+      const Expanded(
+        child: Text('Order discount', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _AppColors.textDark)),
+      ),
+      SizedBox(
+        width: 90,
+        child: _CompactInputField(
+          controller: _orderDiscountController,
+          hint: '0',
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))],
+          onChanged: (_) => setState(() {}),
+        ),
+      ),
+      const SizedBox(width: 8),
+      _PctRupeeToggle(
+        isPct: _orderDiscountIsPct,
+        onChanged: (v) => setState(() => _orderDiscountIsPct = v),
+      ),
+    ]);
+  }
+
+  Widget _buildSummary(PricedOrder p) {
+    Widget row(String label, String value, {bool bold = false}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(children: [
+            Expanded(child: Text(label, style: TextStyle(fontSize: 13, color: bold ? _AppColors.textDark : _AppColors.textGray))),
+            Text(value, style: TextStyle(fontSize: 13, fontWeight: bold ? FontWeight.w700 : FontWeight.w500, color: _AppColors.textDark)),
+          ]),
+        );
+    String money(int paise) => '₹${toRupees(paise).toStringAsFixed(2)}';
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _AppColors.bgLight,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _AppColors.border),
+      ),
+      child: Column(children: [
+        row('Subtotal', money(p.subtotal)),
+        if (p.discount > 0) row('Discount', '− ${money(p.discount)}'),
+        // Trade schemes (Phase 9): set by the company, applied on the server too.
+        for (final s in _schemed().applied)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(children: [
+              const Icon(Icons.local_offer_outlined, size: 14, color: _AppColors.orange),
+              const SizedBox(width: 6),
+              Expanded(child: Text(s.name, style: const TextStyle(fontSize: 12, color: _AppColors.orange, fontWeight: FontWeight.w600))),
+            ]),
+          ),
+        for (final f in _schemed().lines.where((l) => l.free))
+          row('Free: ${_variantOf(f)?.displayLabel ?? 'item'}', f.qtyPerBox == null ? '× ${f.quantity}' : '× ${f.quantity} box'),
+        if (p.tax > 0) row('GST', money(p.tax)),
+        const Divider(height: 12, color: _AppColors.border),
+        row('Total', money(p.total), bold: true),
+        // Stock on: lines asking for more than the (cached) stock. A warning only.
+        if (ref.watch(settingsProvider).inventoryEnabled)
+          for (final i in _orderItems.values)
+            if (i.variant.unit?.stockQty != null &&
+                unitsOf(i.quantity, i.toMoneyLine(fixedPrice: false).looseQty, i.variant.quantityPerBox) > i.variant.unit!.stockQty!)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '${i.variant.displayLabel}: only ${piecesLabel(i.variant.unit!.stockQty!, i.variant.quantityPerBox)} in stock.',
+                  style: const TextStyle(fontSize: 12, color: _AppColors.red, fontWeight: FontWeight.w600),
+                ),
+              ),
+        if (_balance != null && _balance! + toRupees(p.total) > widget.shop.creditLimit!)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Over the credit limit: the shop owes ₹${_balance!.toStringAsFixed(2)} '
+              '(limit ₹${widget.shop.creditLimit!.toStringAsFixed(2)}).',
+              style: const TextStyle(fontSize: 12, color: _AppColors.red, fontWeight: FontWeight.w600),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _buildStep2BottomBar(PricedOrder priced) {
     final isSubmitDisabled = _orderItems.isEmpty;
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
@@ -593,20 +948,29 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('Total',
-                      style: TextStyle(
-                          fontSize: 12, color: _AppColors.textGray)),
+                  const Text('Total', style: TextStyle(fontSize: 12, color: _AppColors.textGray)),
                   Text(
-                    '₹${total.toStringAsFixed(2)}',
-                    style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: _AppColors.textDark),
+                    '₹${toRupees(priced.total).toStringAsFixed(2)}',
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: _AppColors.textDark),
                   ),
                 ],
               ),
             ),
             const SizedBox(width: 16),
+            if (ref.watch(settingsProvider).vanSalesEnabled) ...[
+              OutlinedButton(
+                onPressed: isSubmitDisabled ? null : _sellNow,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _AppColors.orange,
+                  side: const BorderSide(color: _AppColors.orange),
+                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                child: const Text('Sell now'),
+              ),
+              const SizedBox(width: 8),
+            ],
             Expanded(
               child: ElevatedButton(
                 onPressed: isSubmitDisabled ? null : _submitOrder,
@@ -614,11 +978,9 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
                   backgroundColor: _AppColors.orange,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   elevation: 0,
-                  textStyle: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w600),
+                  textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                 ),
                 child: const Text('Submit Order'),
               ),
@@ -677,6 +1039,8 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
   void dispose() {
     _tabController.dispose();
     _searchController.dispose();
+    _orderDiscountController.dispose();
+    _notesController.dispose();
     for (final item in _orderItems.values) {
       item.dispose();
     }
@@ -780,7 +1144,11 @@ class _ProductSelectRow extends StatelessWidget {
   const _ProductSelectRow(
       {required this.variant,
       required this.isSelected,
-      required this.onTap});
+      required this.onTap,
+      this.showStock = false});
+
+  /// Stock is on: show what the catalogue copy says is in stock.
+  final bool showStock;
 
   @override
   Widget build(BuildContext context) {
@@ -809,14 +1177,23 @@ class _ProductSelectRow extends StatelessWidget {
             ),
             const SizedBox(width: 14),
             Expanded(
-              child: Text(
-                variant.displayLabel,
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight:
-                        isSelected ? FontWeight.w600 : FontWeight.w400,
-                    color: _AppColors.textDark),
-              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(
+                  variant.displayLabel,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight:
+                          isSelected ? FontWeight.w600 : FontWeight.w400,
+                      color: _AppColors.textDark),
+                ),
+                if (showStock && variant.unit?.stockQty != null)
+                  Text(
+                    'In stock: ${piecesLabel(variant.unit!.stockQty!, variant.quantityPerBox)}',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: variant.unit!.stockQty! <= 0 ? _AppColors.red : _AppColors.textGray),
+                  ),
+              ]),
             ),
             if (variant.quantityPerBox != null &&
                 variant.quantityPerBox! > 0) ...[
@@ -848,89 +1225,160 @@ class _ProductSelectRow extends StatelessWidget {
 
 // ── Editable Order Row (Step 2) ───────────────────────────────────────────────
 
+/// One order line: price (read-only when staff may not edit prices), boxes,
+/// loose pieces (when the unit has a box size) and the line's discount.
+/// [lineTotal] and [lineTax] come from core/money.dart.
 class _EditableOrderRow extends StatelessWidget {
   final _TempOrderItem item;
+  final double lineTotal;
+  final double lineTax;
+  final bool fixedPrice;
   final VoidCallback onRemove;
   final VoidCallback onChanged;
 
-  const _EditableOrderRow(
-      {required this.item,
-      required this.onRemove,
-      required this.onChanged});
+  const _EditableOrderRow({
+    required this.item,
+    required this.lineTotal,
+    required this.lineTax,
+    required this.fixedPrice,
+    required this.onRemove,
+    required this.onChanged,
+  });
+
+  static final _decimal = [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))];
+  static final _digits = [FilteringTextInputFormatter.digitsOnly];
+
+  Widget _field(String label, Widget input) => Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: const TextStyle(fontSize: 11, color: _AppColors.textGray)),
+          const SizedBox(height: 3),
+          input,
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Product name
+    final qpb = item.variant.quantityPerBox;
+    final priceLocked = fixedPrice && item.listPrice != null;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _AppColors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _AppColors.border),
+      ),
+      child: Column(children: [
+        Row(children: [
           Expanded(
-            flex: 5,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.productName,
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: _AppColors.textDark),
-                ),
-                if (item.price > 0 && item.quantity > 0)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      '= ₹${item.totalPrice.toStringAsFixed(0)}',
-                      style: const TextStyle(
-                          fontSize: 11,
-                          color: _AppColors.green,
-                          fontWeight: FontWeight.w600),
-                    ),
+            child: Text(item.variant.displayLabel,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _AppColors.textDark)),
+          ),
+          if (qpb != null)
+            Text('$qpb / box  ', style: const TextStyle(fontSize: 11, color: _AppColors.textGray)),
+          GestureDetector(
+            onTap: onRemove,
+            child: const Icon(Icons.delete_outline, size: 18, color: _AppColors.red),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Row(children: [
+          _field(
+            qpb != null ? 'Price / box' : 'Price',
+            priceLocked
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Text('₹${item.listPrice!.toStringAsFixed(2)}',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  )
+                : _CompactInputField(
+                    controller: item.priceController,
+                    hint: '0.00',
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: _decimal,
+                    onChanged: (_) => onChanged(),
                   ),
-              ],
-            ),
           ),
           const SizedBox(width: 8),
-
-          // Price field
-          SizedBox(
-            width: 80,
-            child: _CompactInputField(
-              controller: item.priceController,
-              hint: '0.00',
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))
-              ],
-              onChanged: (_) => onChanged(),
-            ),
-          ),
-          const SizedBox(width: 8),
-
-          // Quantity field
-          SizedBox(
-            width: 70,
-            child: _CompactInputField(
+          _field(
+            qpb != null ? 'Boxes' : 'Qty',
+            _CompactInputField(
               controller: item.quantityController,
               hint: '0',
               keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              inputFormatters: _digits,
               onChanged: (_) => onChanged(),
             ),
           ),
-          const SizedBox(width: 8),
-
-          // Remove button
-          GestureDetector(
-            onTap: onRemove,
-            child: const Icon(Icons.delete_outline,
-                size: 18, color: _AppColors.red),
-          ),
+          if (qpb != null) ...[
+            const SizedBox(width: 8),
+            _field(
+              'Pieces',
+              _CompactInputField(
+                controller: item.looseController,
+                hint: '0',
+                keyboardType: TextInputType.number,
+                inputFormatters: _digits,
+                onChanged: (_) => onChanged(),
+              ),
+            ),
+          ],
+        ]),
+        if (!fixedPrice) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            const Text('Discount', style: TextStyle(fontSize: 12, color: _AppColors.textGray)),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 80,
+              child: _CompactInputField(
+                controller: item.discountController,
+                hint: '0',
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: _decimal,
+                onChanged: (_) => onChanged(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            _PctRupeeToggle(
+              isPct: item.discountIsPct,
+              onChanged: (v) {
+                item.discountIsPct = v;
+                onChanged();
+              },
+            ),
+          ]),
         ],
-      ),
+        const SizedBox(height: 8),
+        Row(children: [
+          if (lineTax > 0)
+            Text('incl. GST ₹${lineTax.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 11, color: _AppColors.textGray)),
+          const Spacer(),
+          Text('₹${lineTotal.toStringAsFixed(2)}',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _AppColors.green)),
+        ]),
+      ]),
+    );
+  }
+}
+
+/// "%" / "₹" switch for a discount.
+class _PctRupeeToggle extends StatelessWidget {
+  final bool isPct;
+  final ValueChanged<bool> onChanged;
+  const _PctRupeeToggle({required this.isPct, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return ToggleButtons(
+      isSelected: [isPct, !isPct],
+      onPressed: (i) => onChanged(i == 0),
+      borderRadius: BorderRadius.circular(8),
+      constraints: const BoxConstraints(minHeight: 34, minWidth: 34),
+      selectedColor: Colors.white,
+      fillColor: _AppColors.orange,
+      children: const [Text('%'), Text('₹')],
     );
   }
 }
@@ -999,12 +1447,15 @@ class _SuccessDialog extends StatelessWidget {
   final String shopName;
   final int itemCount;
   final double total;
+  /// A van sale's invoice number; null for an order.
+  final String? invoiceNo;
   final VoidCallback onDone;
 
   const _SuccessDialog({
     required this.shopName,
     required this.itemCount,
     required this.total,
+    this.invoiceNo,
     required this.onDone,
   });
 
@@ -1027,8 +1478,8 @@ class _SuccessDialog extends StatelessWidget {
                 color: _AppColors.green, size: 44),
           ),
           const SizedBox(height: 16),
-          const Text('Order Submitted',
-              style: TextStyle(
+          Text(invoiceNo == null ? 'Order Submitted' : 'Invoice $invoiceNo',
+              style: const TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.bold,
                   color: _AppColors.textDark)),

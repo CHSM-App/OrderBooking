@@ -10,10 +10,12 @@ const { STATES, gstinValid, stateOfGstin } = require('../lib/gst');
 const printSettings = require('../lib/printSettings');
 
 const SWITCHES = ['gst_enabled', 'invoicing_enabled', 'van_sales_enabled', 'inventory_enabled',
-  'batch_tracking_enabled', 'round_off_enabled', 'staff_can_edit_price'];
+  'batch_tracking_enabled', 'round_off_enabled', 'staff_can_edit_price', 'portal_enabled'];
 const PROFILE = ['company_name', 'address', 'gstin_no', 'state_code', 'phone', 'email', 'fssai_no', 'upi_id',
-  'invoice_prefix', 'ta_rate_per_km'];
-const COLUMNS = ['company_id', ...PROFILE, ...SWITCHES, 'logo_url', 'print_settings'];
+  'invoice_prefix', 'ta_rate_per_km', 'approval_over_amount'];
+// The plan (migration 028) is read here and set only by the superadmin.
+const PLAN = ['[plan]', 'max_field_staff', 'trial_ends_at', 'allow_van_sales', 'allow_ai_scan'];
+const COLUMNS = ['company_id', ...PROFILE, ...SWITCHES, 'logo_url', 'print_settings', ...PLAN];
 
 async function read(requester, companyId, lock = false) {
   const r = await requester.request().input('cid', sql.NVarChar(30), companyId)
@@ -45,6 +47,9 @@ async function update(user, input) {
     if (next.state_code && !STATES[next.state_code]) throw badRequest('Unknown state code');
     if (next.gst_enabled && !next.gstin_no) throw badRequest('Enter the company GSTIN to turn GST on.', 'GST_NEEDS_GSTIN');
     if (next.van_sales_enabled && !next.invoicing_enabled) throw badRequest('Turn invoicing on before van sales.', 'VAN_NEEDS_INVOICING');
+    if (next.van_sales_enabled && !cur.van_sales_enabled && !cur.allow_van_sales) {
+      throw forbidden('Van sales are not part of your plan. Contact support to add them.', 'PLAN_NO_VAN_SALES');
+    }
     if (next.batch_tracking_enabled && !next.inventory_enabled) throw badRequest('Turn stock on before batch tracking.', 'BATCHES_NEED_INVENTORY');
 
     if (input.print_settings !== undefined) {
@@ -63,18 +68,20 @@ async function update(user, input) {
       .input('phone', sql.NVarChar(15), next.phone).input('email', sql.NVarChar(100), next.email)
       .input('fssai_no', sql.NVarChar(14), next.fssai_no).input('upi_id', sql.NVarChar(64), next.upi_id)
       .input('invoice_prefix', sql.NVarChar(6), next.invoice_prefix).input('ta_rate_per_km', sql.Decimal(6, 2), next.ta_rate_per_km)
+      .input('approval_over_amount', sql.Decimal(12, 2), next.approval_over_amount)
       .input('gst_enabled', sql.Bit, next.gst_enabled).input('invoicing_enabled', sql.Bit, next.invoicing_enabled)
       .input('van_sales_enabled', sql.Bit, next.van_sales_enabled).input('inventory_enabled', sql.Bit, next.inventory_enabled)
       .input('batch_tracking_enabled', sql.Bit, next.batch_tracking_enabled).input('round_off_enabled', sql.Bit, next.round_off_enabled)
-      .input('staff_can_edit_price', sql.Bit, next.staff_can_edit_price)
+      .input('staff_can_edit_price', sql.Bit, next.staff_can_edit_price).input('portal_enabled', sql.Bit, next.portal_enabled)
       .input('print_settings', sql.NVarChar(sql.MAX), next.print_settings)
       .query(`UPDATE order_book.company SET
                 company_name = @company_name, address = @address, gstin_no = @gstin_no, state_code = @state_code,
                 phone = @phone, email = @email, fssai_no = @fssai_no, upi_id = @upi_id,
-                invoice_prefix = @invoice_prefix, ta_rate_per_km = @ta_rate_per_km,
+                invoice_prefix = @invoice_prefix, ta_rate_per_km = @ta_rate_per_km, approval_over_amount = @approval_over_amount,
                 gst_enabled = @gst_enabled, invoicing_enabled = @invoicing_enabled, van_sales_enabled = @van_sales_enabled,
                 inventory_enabled = @inventory_enabled, batch_tracking_enabled = @batch_tracking_enabled,
                 round_off_enabled = @round_off_enabled, staff_can_edit_price = @staff_can_edit_price,
+                portal_enabled = @portal_enabled,
                 print_settings = @print_settings
               WHERE company_id = @cid`);
     return { before: cur, after: next };

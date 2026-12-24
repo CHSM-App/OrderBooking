@@ -67,7 +67,7 @@ function errorHandler(err, req, res, next) {
   if (err instanceof HttpError) {
     if (err.status === 503) errorOnce(`http-503:${err.message}`, { err }, err.message);
     if (err.retryAfter) res.set('Retry-After', String(err.retryAfter));
-    return res.status(err.status).json({ error: err.message, ...(err.code && { code: err.code }) });
+    return res.status(err.status).json({ error: err.message, ...(err.code && { code: err.code }), ...(err.details && { details: err.details }) });
   }
   req.log ? req.log.error({ err }, 'unhandled error') : logger.error({ err }, 'unhandled error');
   if (config.sentryDsn) require('@sentry/node').captureException(err);

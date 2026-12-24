@@ -20,6 +20,7 @@ CompanySettings _$CompanySettingsFromJson(Map<String, dynamic> json) =>
       logoUrl: json['logo_url'] as String?,
       invoicePrefix: json['invoice_prefix'] as String? ?? 'INV',
       taRatePerKm: (json['ta_rate_per_km'] as num?)?.toDouble(),
+      approvalOverAmount: (json['approval_over_amount'] as num?)?.toDouble(),
       gstEnabled: json['gst_enabled'] as bool? ?? false,
       invoicingEnabled: json['invoicing_enabled'] as bool? ?? false,
       vanSalesEnabled: json['van_sales_enabled'] as bool? ?? false,
@@ -27,11 +28,16 @@ CompanySettings _$CompanySettingsFromJson(Map<String, dynamic> json) =>
       batchTrackingEnabled: json['batch_tracking_enabled'] as bool? ?? false,
       roundOffEnabled: json['round_off_enabled'] as bool? ?? false,
       staffCanEditPrice: json['staff_can_edit_price'] as bool? ?? true,
+      portalEnabled: json['portal_enabled'] as bool? ?? false,
       printSettings: json['print_settings'] == null
           ? const PrintSettings()
           : PrintSettings.fromJson(
               json['print_settings'] as Map<String, dynamic>,
             ),
+      plan: json['plan'] as String?,
+      maxFieldStaff: (json['max_field_staff'] as num?)?.toInt(),
+      trialEndsAt: json['trial_ends_at'] as String?,
+      allowVanSales: json['allow_van_sales'] as bool? ?? true,
     );
 
 Map<String, dynamic> _$CompanySettingsToJson(CompanySettings instance) =>
@@ -45,6 +51,7 @@ Map<String, dynamic> _$CompanySettingsToJson(CompanySettings instance) =>
       'upi_id': instance.upiId,
       'invoice_prefix': instance.invoicePrefix,
       'ta_rate_per_km': instance.taRatePerKm,
+      'approval_over_amount': instance.approvalOverAmount,
       'gst_enabled': instance.gstEnabled,
       'invoicing_enabled': instance.invoicingEnabled,
       'van_sales_enabled': instance.vanSalesEnabled,
@@ -52,6 +59,7 @@ Map<String, dynamic> _$CompanySettingsToJson(CompanySettings instance) =>
       'batch_tracking_enabled': instance.batchTrackingEnabled,
       'round_off_enabled': instance.roundOffEnabled,
       'staff_can_edit_price': instance.staffCanEditPrice,
+      'portal_enabled': instance.portalEnabled,
       'print_settings': instance.printSettings.toJson(),
     };
 

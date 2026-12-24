@@ -10,11 +10,11 @@ const cache = new Map(); // ponytail: per-process cache; one iisnode process (we
 
 const ACCOUNT_SQL = {
   admin: `SELECT a.admin_id AS id, a.role_id, a.company_id, a.mobile_no, a.active_status, a.sessions_valid_after,
-                 a.is_superadmin, CAST(NULL AS INT) AS region_id, c.is_verified, c.is_paid, a.field_emp_id
+                 a.is_superadmin, CAST(NULL AS INT) AS region_id, c.is_verified, c.is_paid, c.trial_ends_at, a.field_emp_id
           FROM dbo.admin_login a JOIN order_book.company c ON c.company_id = a.company_id
           WHERE a.admin_id = @id`,
   employee: `SELECT e.emp_id AS id, e.role_id, e.company_id, e.emp_mobile AS mobile_no, e.active_status, e.sessions_valid_after,
-                    CAST(0 AS BIT) AS is_superadmin, e.region_id, c.is_verified, c.is_paid, CAST(NULL AS INT) AS field_emp_id
+                    CAST(0 AS BIT) AS is_superadmin, e.region_id, c.is_verified, c.is_paid, c.trial_ends_at, CAST(NULL AS INT) AS field_emp_id
              FROM dbo.employee_login e JOIN order_book.company c ON c.company_id = e.company_id
              WHERE e.emp_id = @id`,
 };
@@ -77,12 +77,37 @@ async function requireAuth(req, res, next) {
   };
   const store = als.getStore();
   if (store) Object.assign(store, { user_id: req.user.id, company_id: req.user.company_id });
-  // Business gate: a company the superadmin disabled (is_paid = 0) can still
-  // read and export, but not write. NULL (never set) is allowed.
-  if (acct.is_paid === 0 && WRITE_METHODS.has(req.method)) {
-    throw new HttpError(403, 'Your subscription is inactive. Please contact support.', 'SUBSCRIPTION_INACTIVE');
+  seen(req);
+  // Business gate: a company the superadmin disabled (is_paid = 0), or one
+  // past its trial and not paid, can still read and export, but not write.
+  // NULL (never set) is allowed. Money already taken offline still syncs, and
+  // the account itself (terms, deletion, inbox) stays manageable.
+  const today = nowIst().toISOString().slice(0, 10);
+  const trialOver = acct.is_paid !== 1 && acct.trial_ends_at && acct.trial_ends_at.toISOString().slice(0, 10) < today;
+  if ((acct.is_paid === 0 || trialOver) && WRITE_METHODS.has(req.method) && !ALWAYS_WRITABLE.test(req.originalUrl)) {
+    throw new HttpError(403, trialOver ? 'Your trial has ended. Please contact support to continue.'
+      : 'Your subscription is inactive. Please contact support.', 'SUBSCRIPTION_INACTIVE');
   }
   next();
+}
+
+const ALWAYS_WRITABLE = /^\/api\/(invoices\/van|receipts|account|notifications\/read)\b/;
+
+// Last seen and app version (migration 027), written at most every 5 minutes
+// per user, after the response path (never slows or fails a request).
+const SEEN_MS = 5 * 60 * 1000;
+const lastSeen = new Map(); // ponytail: per process, like the account cache
+function seen(req) {
+  const key = `${req.user.kind}:${req.user.id}`;
+  const version = (req.get('x-app-version') || '').slice(0, 30) || null;
+  const prev = lastSeen.get(key);
+  if (prev && Date.now() - prev.at < SEEN_MS && prev.version === version) return;
+  lastSeen.set(key, { at: Date.now(), version });
+  const table = req.user.kind === 'admin' ? 'dbo.admin_login SET' : 'dbo.employee_login SET';
+  const idCol = req.user.kind === 'admin' ? 'admin_id' : 'emp_id';
+  getPool().then(pool => pool.request().input('id', sql.Int, req.user.id).input('v', sql.NVarChar(30), version)
+    .query(`UPDATE ${table} last_active_at = SYSUTCDATETIME(), app_version = COALESCE(@v, app_version) WHERE ${idCol} = @id`))
+    .catch(err => errorOnce('last-seen', { err }, 'last-seen update failed'));
 }
 
 // requireRole('admin') | requireRole('employee') | requireRole('admin', 'employee')

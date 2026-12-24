@@ -6,6 +6,7 @@ import 'admin_addProduct.dart';
 import 'live_locations_screen.dart';
 import 'admin_regionDetails.dart';
 import 'admin_shopDetails.dart';
+import 'package:order_booking_app/screens/admin_screen/reports_screens.dart';
 
 class AdminHomePage extends ConsumerStatefulWidget {
   final Function(int, {int ordersTab}) onNavigate;
@@ -110,6 +111,8 @@ class _AdminHomePageState extends ConsumerState<AdminHomePage>
                     delegate: SliverChildListDelegate([
                       _buildLoadErrorBanner(),
                       _buildWelcomeSection(),
+                      const SizedBox(height: 16),
+                      const TodayCard(),
                       const SizedBox(height: 24),
                       _buildStatsOverview(),
                       const SizedBox(height: 24),

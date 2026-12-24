@@ -109,6 +109,8 @@ router.put('/:id', requireRole('admin'), async (req, res) => {
     v.mobile(b.mobile_no, 'mobile_no'),
     v.email(b.email, 'email'),
     v.id(b.region_id, 'region_id'),
+    v.id(b.price_list_id, 'price_list_id'),
+    v.id(b.distributor_id, 'distributor_id'),
   );
   await shops.update(req.user, shopId, {
     shop_name: b.shop_name.trim(),
@@ -117,6 +119,8 @@ router.put('/:id', requireRole('admin'), async (req, res) => {
     mobile_no: v.blankToNull(b.mobile_no),
     email: v.blankToNull(b.email),
     region_id: v.isBlank(b.region_id) ? null : Number(b.region_id),
+    price_list_id: v.isBlank(b.price_list_id) ? null : Number(b.price_list_id),
+    distributor_id: b.distributor_id === undefined ? undefined : (v.isBlank(b.distributor_id) ? null : Number(b.distributor_id)),
     ...billingFields(b, { admin: true }),
   });
   res.json({ success: true, shop_id: shopId, message: 'Shop updated successfully' });

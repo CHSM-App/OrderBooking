@@ -52,6 +52,28 @@ router.post('/companies/:companyId/paid', async (req, res) => {
   res.json({ success: true, message: isPaid ? 'Company enabled' : 'Company disabled' });
 });
 
+// Body: { plan, max_field_staff?, trial_ends_at?, allow_van_sales, allow_ai_scan } (blank = no limit / no trial).
+router.post('/companies/:companyId/plan', async (req, res) => {
+  const companyId = companyParam(req);
+  const b = req.body;
+  v.assert(
+    v.str(b.plan, 'plan', { required: true, max: 20 }),
+    v.int(b.max_field_staff, 'max_field_staff', { min: 0, max: 100000 }),
+    v.str(b.trial_ends_at, 'trial_ends_at', { pattern: /^\d{4}-\d{2}-\d{2}$/, patternMsg: 'trial_ends_at must be YYYY-MM-DD' }),
+  );
+  await sa.setPlan(companyId, {
+    plan: b.plan.trim(), max_field_staff: v.isBlank(b.max_field_staff) ? null : Number(b.max_field_staff),
+    trial_ends_at: v.blankToNull(b.trial_ends_at), allow_van_sales: b.allow_van_sales !== false && b.allow_van_sales !== 0,
+    allow_ai_scan: b.allow_ai_scan === true || b.allow_ai_scan === 1,
+  });
+  res.json({ success: true, message: 'Plan saved' });
+});
+
+// Pending account deletion requests, due first.
+router.get('/deletion-requests', async (req, res) => {
+  res.json(await sa.deletionRequests());
+});
+
 router.post('/companies/:companyId/payments', async (req, res) => {
   const companyId = companyParam(req);
   const { payment_amount: amount, payment_date: date } = req.body;

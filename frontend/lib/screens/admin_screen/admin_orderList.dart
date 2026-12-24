@@ -632,9 +632,12 @@ Widget _buildGroupedList(
           order: order,
           orderNumber: numberMap[_orderKey(order)] ?? 0,
           responsive: r,
-          onDeliver: order.isDelivered != 1 && order.serverOrderId != null
+          // With invoicing on, an order is delivered once invoiced.
+          onDeliver: order.isDelivered != 1 && !order.isCancelled && order.serverOrderId != null &&
+                  (order.invoiceId != null || !ref.watch(settingsProvider).invoicingEnabled)
               ? () => _markDelivered(order)
               : null,
+          onChanged: _refresh,
         );
       },
     ),
@@ -1408,12 +1411,15 @@ class _OrderCard extends StatelessWidget {
   final _Responsive responsive;
   /// Shows a "Mark delivered" button when set (pending orders only).
   final VoidCallback? onDeliver;
+  /// Called when the details page changed the order (e.g. cancelled it).
+  final VoidCallback? onChanged;
 
   const _OrderCard({
     required this.order,
     required this.orderNumber,
     required this.responsive,
     this.onDeliver,
+    this.onChanged,
   });
 
   String _formatDate(String raw) {
@@ -1447,13 +1453,15 @@ class _OrderCard extends StatelessWidget {
         color: _kSurface,
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
-          onTap: () => Navigator.push(
+          onTap: () => Navigator.push<bool>(
             context,
             MaterialPageRoute(
               builder: (_) => OrderDetailsPage(
                   order: order, orderNumber: orderNumber),
             ),
-          ),
+          ).then((changed) {
+            if (changed == true) onChanged?.call(); // e.g. cancelled
+          }),
           borderRadius: BorderRadius.circular(16),
           child: Container(
             decoration: BoxDecoration(
@@ -1525,6 +1533,12 @@ class _OrderCard extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
+
+                    if (order.isCancelled) ...[
+                      const SizedBox(width: 8),
+                      const Text('Cancelled',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
+                    ],
 
                     const Spacer(),
 

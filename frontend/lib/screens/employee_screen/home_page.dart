@@ -5,6 +5,8 @@ import 'package:order_booking_app/presentation/providers/viewModel_provider.dart
 import 'package:order_booking_app/presentation/viewModels/orders_viewmodel.dart';
 import 'package:order_booking_app/presentation/viewModels/shop_visit.dart';
 import 'package:order_booking_app/screens/employee_screen/add_shop_screen.dart';
+import 'package:order_booking_app/screens/shop_account.dart';
+import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
 
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({Key? key}) : super(key: key);
@@ -68,7 +70,11 @@ class _HomePageState extends ConsumerState<HomePage>
     super.dispose();
   }
 
+  // Bumped on pull-to-refresh so "Collected today" reloads.
+  int _refreshes = 0;
+
   Future<void> _onRefresh() async {
+    setState(() => _refreshes++);
     try {
       final userId = ref.read(adminloginViewModelProvider).userId;
 
@@ -110,6 +116,11 @@ class _HomePageState extends ConsumerState<HomePage>
                       _buildPerformanceSection(),
                       const SizedBox(height: 24),
                       _buildStatsOverview(),
+                      const SizedBox(height: 16),
+                      CollectedTodayCard(key: ValueKey(_refreshes)),
+                      // Today's beat and this month's target (Phase 9); hidden when none.
+                      TodayBeatCard(key: ValueKey('beat$_refreshes')),
+                      MyTargetCard(key: ValueKey('target$_refreshes')),
                       const SizedBox(height: 24),
                       _buildQuickActions(context),
                       const SizedBox(height: 24),

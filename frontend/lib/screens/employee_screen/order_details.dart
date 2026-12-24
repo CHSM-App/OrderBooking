@@ -1,10 +1,23 @@
+
+
+
+
+
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/network/api_exception.dart';
+import 'package:order_booking_app/core/network/token_provider.dart';
+import 'package:order_booking_app/screens/admin_screen/create_invoice_sheet.dart';
+import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
+import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/domain/models/order_item.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/screens/employee_screen/order_printPdf.dart';
+import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
 
 
-class OrderDetailsPage extends StatefulWidget {
+class OrderDetailsPage extends ConsumerStatefulWidget {
   final Order order;
   final int orderNumber;
 
@@ -15,10 +28,10 @@ class OrderDetailsPage extends StatefulWidget {
   }) : super(key: key);
 
   @override
-  State<OrderDetailsPage> createState() => _OrderDetailsPageState();
+  ConsumerState<OrderDetailsPage> createState() => _OrderDetailsPageState();
 }
 
-class _OrderDetailsPageState extends State<OrderDetailsPage> with TickerProviderStateMixin {
+class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with TickerProviderStateMixin {
   late AnimationController _headerController;
   late AnimationController _itemsController;
   late AnimationController _summaryController;
@@ -130,15 +143,110 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> with TickerProvider
     }
   }
 
+  // A synced order not yet delivered or invoiced. An order cached before
+  // status existed has none; it counts as booked unless delivered.
+  bool get _canCancel {
+    final o = widget.order;
+    if (o.serverOrderId == null) return false;
+    final status = o.status ?? (o.isDelivered == 1 ? 'delivered' : 'booked');
+    return status == 'booked' || status == 'pending_approval';
+  }
+
+  // Order approval (Phase 9): the admin, not in Field work.
+  bool get _canDecide {
+    final t = ref.read(tokenProvider);
+    return widget.order.status == 'pending_approval' && t.roleId == 1 && !t.fieldMode;
+  }
+
+  // Office invoicing: the admin (not in Field work) invoices a booked order.
+  bool get _canInvoice {
+    final t = ref.read(tokenProvider);
+    return _canCancel && widget.order.status != 'pending_approval' && widget.order.invoiceId == null && t.roleId == 1 && !t.fieldMode &&
+        ref.read(settingsProvider).invoicingEnabled;
+  }
+
+  Future<void> _cancel() async {
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Cancel this order?'),
+        content: TextField(
+          controller: reason,
+          maxLength: 200,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Reason', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep order')),
+          TextButton(
+            onPressed: () => reason.text.trim().isEmpty ? null : Navigator.pop(c, true),
+            child: const Text('Cancel order', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    final text = reason.text.trim();
+    reason.dispose();
+    if (ok != true || text.isEmpty) return;
+    try {
+      await ref.read(ordersViewModelProvider.notifier).cancelOrder(widget.order.serverOrderId!, text);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Order cancelled'), backgroundColor: Colors.green));
+      Navigator.pop(context, true); // the list refreshes
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorMessage(e)), backgroundColor: Colors.red));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.grey[50],
       appBar: AppBar(
         title: const Text('Order Details'),
-        
+
         elevation: 0,
         actions: [
+          if (_canDecide) ...[
+            IconButton(
+              tooltip: 'Approve',
+              icon: const Icon(Icons.check_circle_outline),
+              onPressed: () async {
+                if (await decideOrder(context, ref, widget.order.serverOrderId!, approve: true) && context.mounted) Navigator.pop(context);
+              },
+            ),
+            IconButton(
+              tooltip: 'Reject',
+              icon: const Icon(Icons.block),
+              onPressed: () async {
+                if (await decideOrder(context, ref, widget.order.serverOrderId!, approve: false) && context.mounted) Navigator.pop(context);
+              },
+            ),
+          ],
+          if (_canInvoice)
+            IconButton(
+              tooltip: 'Create invoice',
+              icon: const Icon(Icons.receipt_long_outlined),
+              onPressed: () => showCreateInvoiceSheet(context, widget.order),
+            ),
+          if (widget.order.invoiceId != null)
+            IconButton(
+              tooltip: 'View invoice',
+              icon: const Icon(Icons.receipt_long),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => InvoiceDetailScreen(invoiceId: widget.order.invoiceId!)),
+              ),
+            ),
+          if (_canCancel)
+            IconButton(
+              tooltip: 'Cancel order',
+              icon: const Icon(Icons.cancel_outlined),
+              onPressed: _cancel,
+            ),
           IconButton(
             icon: const Icon(Icons.print),
             onPressed: () {
@@ -264,10 +372,31 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> with TickerProvider
           _buildInfoRow(Icons.location_on_outlined, 'Address', widget.order.address ?? 'Unknown'),
           const SizedBox(height: 8),
           _buildInfoRow(Icons.shopping_bag_outlined, 'Total Items', widget.order.items.length.toString()),
-        ],  
+          if (widget.order.status != null) ...[
+            const SizedBox(height: 8),
+            _buildInfoRow(Icons.flag_outlined, 'Status', _statusLabel(widget.order.status!)),
+          ],
+          if (widget.order.cancelReason != null) ...[
+            const SizedBox(height: 8),
+            _buildInfoRow(Icons.block_outlined, 'Cancelled because', widget.order.cancelReason!),
+          ],
+          if (widget.order.notes != null) ...[
+            const SizedBox(height: 8),
+            _buildInfoRow(Icons.notes_outlined, 'Notes', widget.order.notes!),
+          ],
+        ],
       ),
     );
   }
+
+  static String _statusLabel(String s) => switch (s) {
+        'pending_approval' => 'Waiting for approval',
+        'booked' => 'Booked',
+        'invoiced' => 'Invoiced',
+        'delivered' => 'Delivered',
+        'cancelled' => 'Cancelled',
+        _ => s,
+      };
 
   Widget _buildInfoRow(IconData icon, String label, String value) {
     return Row(
@@ -488,7 +617,7 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> with TickerProvider
                           ],
                         ),
                         Text(
-                          '${item.quantity}',
+                          item.quantityLabel,
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -508,7 +637,7 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> with TickerProvider
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'Price per unit',
+                              (item.qtyPerBox ?? 0) > 0 ? 'Price per box' : 'Price per unit',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: Colors.grey[700],
@@ -525,6 +654,11 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> with TickerProvider
                         ),
                       ],
                     ),
+                    if ((item.discountTotal ?? 0) > 0)
+                      _smallRow('Discount', '− ₹${item.discountTotal!.toStringAsFixed(2)}'),
+                    if ((item.taxAmount ?? 0) > 0)
+                      _smallRow('GST ${item.taxRate?.toStringAsFixed(item.taxRate! % 1 == 0 ? 0 : 2) ?? ''}%',
+                          '₹${item.taxAmount!.toStringAsFixed(2)}'),
                   ],
                 ),
               ),
@@ -534,6 +668,29 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> with TickerProvider
       ],
     );
   }
+
+  Widget _smallRow(String label, String value) => Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[700])),
+            Text(value, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      );
+
+  Widget _summaryRow(String label, double value, {String sign = ''}) => Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 13, color: Colors.white)),
+            Text('$sign₹${value.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 13, color: Colors.white, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      );
 
   Widget _buildPriceSummary(BuildContext context) {
     return Container(
@@ -568,8 +725,8 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> with TickerProvider
                 ),
               ),
               Text(
-                '₹${(widget.order.totalPrice).toStringAsFixed(2)}',
-                style: const TextStyle(   
+                '₹${(widget.order.subtotal ?? widget.order.totalPrice).toStringAsFixed(2)}',
+                style: const TextStyle(
                   fontSize: 13,
                   color: Colors.white,
                   fontWeight: FontWeight.w600,
@@ -577,6 +734,8 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> with TickerProvider
               ),
             ],
           ),
+          if ((widget.order.discountTotal ?? 0) > 0) _summaryRow('Discount', widget.order.discountTotal!, sign: '− '),
+          if ((widget.order.taxAmount ?? 0) > 0) _summaryRow('GST', widget.order.taxAmount!),
           const SizedBox(height: 10), // Reduced from 12
           const Divider(color: Colors.white, height: 1),
           const SizedBox(height: 10),

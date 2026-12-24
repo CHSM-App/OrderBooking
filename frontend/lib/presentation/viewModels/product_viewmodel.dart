@@ -39,7 +39,7 @@ class ProductViewModel extends StateNotifier<ProductState> {
 
   ProductViewModel(this.usecase) : super(const ProductState());
 
-  /// Add or Update Product (offline + online)
+  /// Add or update a product (online). Throws with the server's reason.
   Future<void> addOrUpdateProduct(Product product) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
@@ -51,6 +51,7 @@ class ProductViewModel extends StateNotifier<ProductState> {
         error: e.toString(),
         addUpdateResponse: AsyncValue.error(e, st),
       );
+      rethrow;
     }
   }
 
@@ -84,6 +85,7 @@ class ProductViewModel extends StateNotifier<ProductState> {
         error: e.toString(),
         addUpdateResponse: AsyncValue.error(e, st),
       );
+      rethrow;
     }
   }
   

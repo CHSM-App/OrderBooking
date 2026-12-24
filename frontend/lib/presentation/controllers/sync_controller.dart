@@ -21,6 +21,8 @@ final syncControllerProvider = Provider<void>((ref) {
         try {
           // Call sync methods for all offline data
           await ref.read(visitViewModelProvider.notifier).sync();
+          // Van sales before anything that may pay them (receipts, Phase 4).
+          await ref.read(invoiceProvider.notifier).syncVanSales();
           await ref.read(shopViewModelProvider.notifier).getEmpShopList(companyId, regionId,type);
           await ref.read(productViewModelProvider.notifier).fetchProductList(companyId);
           await ref.read(ordersViewModelProvider.notifier).getAllOrders(userId);

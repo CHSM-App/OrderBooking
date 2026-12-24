@@ -51,4 +51,6 @@ class OrderUsecase {
 
   Future<void> markDeliveredNow(List<int> orderIds) =>
       ordersRepository.markDeliveredNow(orderIds);
+
+  Future<void> cancelOrder(int orderId, String reason) => ordersRepository.cancelOrder(orderId, reason);
 }

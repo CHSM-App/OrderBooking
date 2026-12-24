@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const v = require('../../src/lib/validate');
-const { lineTotal, orderTotal } = require('../../src/lib/money');
+const { priceOrder, toRupees } = require('../../src/lib/money');
 const { clientTimeIst, IST_OFFSET_MS } = require('../../src/lib/dates');
 const { createBatches, mergePolylines } = require('../../src/lib/geo');
 const { normalizeMobile } = require('../../src/services/auth');
@@ -28,10 +28,11 @@ test('validate: text, numbers, enums, money', () => {
 });
 
 test('money: totals are exact and ignore float drift', () => {
-  assert.equal(lineTotal(0.1, 3), 0.3);
-  assert.equal(lineTotal(19.99, 7), 139.93);
-  assert.equal(orderTotal([{ price: 0.1, quantity: 1 }, { price: 0.2, quantity: 1 }]), 0.3);
-  assert.equal(orderTotal([{ price: 1234.56, quantity: 1000 }, { price: 0.01, quantity: 1 }]), 1234560.01);
+  const total = lines => toRupees(priceOrder(lines).total);
+  assert.equal(total([{ price: 0.1, quantity: 3 }]), 0.3);
+  assert.equal(total([{ price: 19.99, quantity: 7 }]), 139.93);
+  assert.equal(total([{ price: 0.1, quantity: 1 }, { price: 0.2, quantity: 1 }]), 0.3);
+  assert.equal(total([{ price: 1234.56, quantity: 1000 }, { price: 0.01, quantity: 1 }]), 1234560.01);
 });
 
 test('dates: client times become IST wall time with a sane window', () => {

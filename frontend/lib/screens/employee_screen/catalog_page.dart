@@ -348,6 +348,9 @@ class _ProductCardState extends State<_ProductCard>
     super.dispose();
   }
 
+  // Tap the card to show or hide its units.
+  void _toggle() => _ctrl.isCompleted ? _ctrl.reverse() : _ctrl.forward();
+
   @override
   Widget build(BuildContext context) {
     final color = widget.typeColor(widget.product.productType);
@@ -364,7 +367,7 @@ class _ProductCardState extends State<_ProductCard>
           children: [
             // ── Header row ─────────────────────────────────────────────
             InkWell(
-              // onTap: _toggle,
+              onTap: _toggle,
               borderRadius: BorderRadius.circular(16),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -485,7 +488,7 @@ class _ProductCardState extends State<_ProductCard>
   }
 
   Widget _buildUnits(Color color) {
-    final units = [];
+    final units = widget.product.subtypes;
 
     if (units.isEmpty) {
       return Padding(

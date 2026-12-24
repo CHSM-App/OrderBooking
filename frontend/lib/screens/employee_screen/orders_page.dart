@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/orders_viewmodel.dart';
+import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
 import 'package:order_booking_app/screens/employee_screen/order_details.dart';
 import 'package:order_booking_app/screens/employee_screen/order_printPdf.dart';
 import 'package:order_booking_app/widgets/app_search_bar.dart';
@@ -124,7 +125,9 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
   }
 
   // ── Selection helpers ───────────────────────────────────────────────────────
+  // A cancelled order can't be marked delivered (the server refuses it).
   void _enterSelectionMode(Order order) {
+    if (order.isCancelled) return;
     HapticFeedback.mediumImpact();
     setState(() {
       _isSelectionMode = true;
@@ -142,6 +145,7 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
   }
 
   void _toggleOrder(Order order) {
+    if (order.isCancelled) return;
     setState(() {
       if (_selectedIds.contains(order.localOrderId)) {
         _selectedIds.remove(order.localOrderId);
@@ -160,7 +164,10 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
     return any && !_isDayFullySelected(dayOrders);
   }
 
-  void _toggleDay(List<Order> dayOrders) {
+  void _toggleDay(List<Order> allDayOrders) {
+    // Cancelled orders can't be marked delivered.
+    final dayOrders = allDayOrders.where((o) => !o.isCancelled).toList();
+    if (dayOrders.isEmpty) return;
     HapticFeedback.selectionClick();
     setState(() {
       if (_isDayFullySelected(dayOrders)) {
@@ -180,9 +187,18 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
   }
 
   Future<void> _onMarkAsDelivered() async {
-    final result = _selectedIds
-        .map((localId) => _orderMap[localId])
-        .whereType<Order>()
+    final selected = _selectedIds.map((localId) => _orderMap[localId]).whereType<Order>().toList();
+    // With invoicing on, only invoiced orders can be delivered (the server checks too).
+    final deliverable = ref.read(settingsProvider).invoicingEnabled
+        ? selected.where((o) => o.invoiceId != null).toList()
+        : selected;
+    if (deliverable.length < selected.length && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('${selected.length - deliverable.length} order(s) need an invoice before delivery'),
+        backgroundColor: Colors.orange,
+      ));
+    }
+    final result = deliverable
         .map((o) => {
               'serverId': o.serverOrderId,
               'localId': o.localOrderId,
@@ -426,6 +442,19 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
             children: [
               _buildSearchBar(),
               _buildFilterBar(),       // ← new filter toggle row
+              if (ref.watch(invoiceProvider).needsAttention > 0)
+                MaterialBanner(
+                  backgroundColor: const Color(0xFFFEE2E2),
+                  leading: const Icon(Icons.error_outline, color: Colors.red),
+                  content: Text('${ref.watch(invoiceProvider).needsAttention} invoice(s) or payment(s) from this phone were not accepted'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.push(
+                          context, MaterialPageRoute(builder: (_) => const VanSalesAttentionScreen())),
+                      child: const Text('View'),
+                    ),
+                  ],
+                ),
               Expanded(child: _buildBody(state)),
             ],
           ),
@@ -680,7 +709,7 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
                 if (_isSelectionMode) {
                   _toggleOrder(item.order);
                 } else {
-                  Navigator.push(
+                  Navigator.push<bool>(
                     context,
                     MaterialPageRoute(
                       builder: (_) => OrderDetailsPage(
@@ -688,7 +717,9 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
                         orderNumber: item.number,
                       ),
                     ),
-                  );
+                  ).then((changed) {
+                    if (changed == true) _refresh(); // e.g. cancelled
+                  });
                 }
               },
             );
@@ -1100,6 +1131,13 @@ class _OrderCard extends StatelessWidget {
                                     color: _kDelivered,
                                   ),
                                 ),
+                              ),
+                            ],
+                            if (order.isCancelled) ...[
+                              const SizedBox(width: 10),
+                              const Text(
+                                'Cancelled',
+                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFFDC2626)),
                               ),
                             ],
                           ],

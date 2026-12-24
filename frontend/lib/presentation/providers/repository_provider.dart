@@ -20,6 +20,11 @@ import 'package:order_booking_app/data/repositories/shop_impl.dart';
 import 'package:order_booking_app/data/repositories/login_impl.dart';
 import 'package:order_booking_app/data/repositories/auth_impl.dart';
 import 'package:order_booking_app/data/repositories/employee_impl.dart';
+import 'package:order_booking_app/data/local/offline_invoice_dao.dart';
+import 'package:order_booking_app/data/repositories/invoice_impl.dart';
+import 'package:order_booking_app/data/repositories/stock_impl.dart';
+import 'package:order_booking_app/data/repositories/reports_impl.dart';
+import 'package:order_booking_app/data/repositories/price_list_impl.dart';
 import 'package:order_booking_app/data/repositories/settings_impl.dart';
 import 'package:order_booking_app/data/repositories/shop_visit.dart';
 import 'package:order_booking_app/domain/repository/checkin_repo.dart';
@@ -32,6 +37,10 @@ import 'package:order_booking_app/domain/repository/shop_repo.dart';
 import 'package:order_booking_app/domain/repository/login_repo.dart';
 import 'package:order_booking_app/domain/repository/auth_repo.dart';
 import 'package:order_booking_app/domain/repository/employee_repo.dart';
+import 'package:order_booking_app/domain/repository/invoice_repo.dart';
+import 'package:order_booking_app/domain/repository/stock_repo.dart';
+import 'package:order_booking_app/domain/repository/reports_repo.dart';
+import 'package:order_booking_app/domain/repository/price_list_repo.dart';
 import 'package:order_booking_app/domain/repository/settings_repo.dart';
 import 'package:order_booking_app/domain/repository/shop_visit.dart';
 
@@ -113,4 +122,24 @@ final ordersRepositoryProvider = Provider<OrdersRepository>((ref) {
 final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
   final dio = ref.watch(dioProvider).value!;
   return SettingsImpl(ApiService(dio));
+});
+
+final priceListRepositoryProvider = Provider<PriceListRepository>((ref) {
+  final dio = ref.watch(dioProvider).value!;
+  return PriceListImpl(ApiService(dio));
+});
+
+final invoiceRepositoryProvider = Provider<InvoiceRepository>((ref) {
+  final dio = ref.watch(dioProvider).value!;
+  return InvoiceImpl(ApiService(dio), OfflineInvoiceDao());
+});
+
+final stockRepositoryProvider = Provider<StockRepository>((ref) {
+  final dio = ref.watch(dioProvider).value!;
+  return StockImpl(ApiService(dio));
+});
+
+final reportsRepositoryProvider = Provider<ReportsRepository>((ref) {
+  final dio = ref.watch(dioProvider).value!;
+  return ReportsImpl(ApiService(dio));
 });

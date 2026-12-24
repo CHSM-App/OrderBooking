@@ -9,8 +9,9 @@ info:
 
     Errors: JSON `{ "error": "<readable message>", "code": "<MACHINE_CODE>" }`
     (code optional). 401 = sign in / refresh, 403 = not allowed (or
-    SUBSCRIPTION_INACTIVE on writes), 404 = not found or another company's
-    record, 409 = conflict, 423 = number locked (Retry-After), 429 = rate
+    SUBSCRIPTION_INACTIVE on writes, also once a trial ends unpaid; van
+    sales, receipts, the account and marking notifications read stay open),
+    404 = not found or another company's record, 409 = conflict, 423 = number locked (Retry-After), 429 = rate
     limited (Retry-After).
 
     Offline-safe creates: orders (`localOrderId`), visits (`localId`) and
@@ -25,6 +26,7 @@ components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
     superadminCookie: { type: apiKey, in: cookie, name: sa_token }
+    portalBearer: { type: http, scheme: bearer, description: 'A shop session from POST /api/portal/otp/verify (4 h). Not an app token, and app tokens are refused here.' }
   parameters:
     Id: { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
     CompanyId: { name: companyId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,30}$' } }
@@ -84,6 +86,8 @@ components:
         company_id: { type: string }
         active_status: { type: integer }
         checkin_status: { type: integer }
+        last_active_at: { type: string, format: date-time, nullable: true, readOnly: true, description: 'Last request from the app (updated at most every 5 minutes)' }
+        app_version: { type: string, nullable: true, readOnly: true, description: 'From the X-App-Version header' }
     Region:
       type: object
       required: [region_name]
@@ -112,6 +116,7 @@ components:
         state_code: { type: string, nullable: true, description: 'From the GSTIN; null without one' }
         pincode: { type: string, nullable: true, pattern: '^[0-9]{6}$' }
         price_list_id: { type: integer, nullable: true }
+        distributor_id: { type: integer, nullable: true, description: 'The distributor (a type-2 outlet) supplying this shop; left out of a PUT keeps it (Phase 9)' }
         credit_limit: { type: number, nullable: true, description: 'null = no limit' }
         opening_balance: { type: number }
         opening_balance_date: { type: string, format: date, nullable: true }
@@ -138,6 +143,13 @@ components:
         batch_tracking_enabled: { type: boolean, description: 'Needs inventory_enabled' }
         round_off_enabled: { type: boolean }
         staff_can_edit_price: { type: boolean }
+        portal_enabled: { type: boolean, description: 'Retailer ordering: shops order from their own link (Phase 8)' }
+        approval_over_amount: { type: number, nullable: true, description: 'Order approval (Phase 9): staff orders over this, or over a shop''s credit limit, wait for an admin. Null = off.' }
+        plan: { type: string, readOnly: true, description: 'Set by the superadmin' }
+        max_field_staff: { type: integer, nullable: true, readOnly: true, description: 'Active SOs and ASMs allowed; null = no limit' }
+        trial_ends_at: { type: string, format: date, nullable: true, readOnly: true }
+        allow_van_sales: { type: boolean, readOnly: true, description: 'false: van_sales_enabled is refused with 403 PLAN_NO_VAN_SALES' }
+        allow_ai_scan: { type: boolean, readOnly: true }
         print_settings:
           type: object
           description: Shaped by backend/src/lib/printSettings.js
@@ -159,16 +171,35 @@ components:
       properties:
         product_id: { type: integer }
         product_name: { type: string, maxLength: 100 }
-        quantity_per_box: { type: integer }
+        quantity_per_box: { type: integer, description: 'Default box size for units without their own' }
+        hsn_code: { type: string, nullable: true, pattern: '^(\d{4}|\d{6}|\d{8})$' }
+        tax_rate: { type: number, nullable: true, enum: [0, 0.25, 3, 5, 12, 18, 28, 40], description: 'Used only when the company charges GST' }
+        price_inclusive_tax: { type: boolean, description: 'Unit prices already contain the GST' }
         subtypes:
           type: array
+          description: 'On save: a unit with sub_item_id is updated, one without is added; fields left out keep their value.'
           items:
             type: object
             properties:
               sub_item_id: { type: integer }
               measuring_unit: { type: string }
               available_unit: { type: number }
-              price: { type: number, nullable: true }
+              price: { type: number, nullable: true, description: 'Per box when the unit has a box size' }
+              quantity_per_box: { type: integer, nullable: true }
+              mrp: { type: number, nullable: true }
+              barcode: { type: string, nullable: true }
+              stock_qty: { type: number, nullable: true, readOnly: true, description: 'Pieces; null = not tracked (Phase 5)' }
+              low_stock_threshold: { type: number, nullable: true, readOnly: true }
+    PriceList:
+      type: object
+      properties:
+        price_list_id: { type: integer, readOnly: true }
+        name: { type: string, maxLength: 60 }
+        adjust_pct: { type: number, nullable: true, minimum: -90, maximum: 500, description: '% on every unit price' }
+        items:
+          type: array
+          description: Fixed prices; they win over adjust_pct
+          items: { type: object, properties: { sub_item_id: { type: integer }, price: { type: number } } }
     OrderInput:
       type: object
       required: [shop_id, items]
@@ -177,6 +208,9 @@ components:
         shop_id: { type: integer }
         employee_id: { type: integer, description: 'Admins only; employees always order as themselves' }
         order_date: { type: string, description: 'ISO time; without a zone = India time. Outside -30 d..+10 min becomes server time.' }
+        discount_pct: { type: number, minimum: 0, maximum: 100, description: 'Order discount; % or ₹, not both. Spread over the lines before tax.' }
+        discount_amount: { type: number, minimum: 0 }
+        notes: { type: string, maxLength: 500 }
         items:
           type: array
           minItems: 1
@@ -186,9 +220,12 @@ components:
             required: [product_id, quantity, price]
             properties:
               product_id: { type: integer }
-              sub_item_id: { type: integer }
-              quantity: { type: integer, minimum: 1 }
-              price: { type: number, minimum: 0, description: 'Negotiated unit price, 2 decimals. Totals are computed by the server.' }
+              sub_item_id: { type: integer, nullable: true, description: 'null for a product without units' }
+              quantity: { type: integer, minimum: 0, description: 'Whole boxes (or pieces for a unit without a box size)' }
+              loose_qty: { type: integer, minimum: 0, description: 'Pieces beyond the boxes; less than the box size' }
+              price: { type: number, minimum: 0, description: 'Per box. Replaced by the list price when staff may not edit prices. Totals are computed by the server (src/lib/money.js).' }
+              discount_pct: { type: number, minimum: 0, maximum: 100, description: 'Line discount; % or ₹, not both' }
+              discount_amount: { type: number, minimum: 0 }
     Order:
       type: object
       properties:
@@ -202,6 +239,17 @@ components:
         is_delivered: { type: integer }
         delivered_on: { type: string, nullable: true }
         localOrderId: { type: string, nullable: true }
+        status: { type: string, enum: [pending_approval, booked, invoiced, delivered, cancelled], description: 'Derived, never stored' }
+        approval_status: { type: string, nullable: true, enum: [pending, approved, rejected], readOnly: true }
+        approval_reason: { type: string, nullable: true, readOnly: true, description: 'Why it waits, then the admin''s note' }
+        source: { type: string, enum: [field, portal, quotation], readOnly: true, description: 'Where it was placed: the app, the shop''s link, or a quotation' }
+        subtotal: { type: number, nullable: true, description: Before discounts and tax }
+        discount_total: { type: number, description: 'All discounts, line and order' }
+        tax_amount: { type: number }
+        notes: { type: string, nullable: true }
+        cancelled_at: { type: string, nullable: true }
+        cancel_reason: { type: string, nullable: true }
+        invoice_id: { type: integer, nullable: true }
         items:
           type: array
           items:
@@ -213,8 +261,148 @@ components:
               sub_item_id: { type: integer, nullable: true }
               measuring_unit: { type: string, nullable: true }
               quantity: { type: integer }
+              loose_qty: { type: integer }
+              qty_per_box: { type: integer, nullable: true, description: Snapshot of the box size used }
               price: { type: number }
+              list_price: { type: number, nullable: true, description: 'Catalogue / price-list price at the time' }
+              discount_pct: { type: number }
+              discount_total: { type: number, description: 'All ₹ off the line: its own discount plus its share of the order discount' }
+              tax_rate: { type: number, nullable: true }
+              hsn_code: { type: string, nullable: true }
+              taxable_amount: { type: number, nullable: true }
+              tax_amount: { type: number }
               total_price: { type: number }
+    Invoice:
+      type: object
+      description: 'Never edited; cancel (keeps the number) and re-issue. Money as rupees.'
+      properties:
+        invoice_id: { type: integer }
+        invoice_no: { type: string, maxLength: 16, description: 'OFFICE INV/26/0001 or van V12/26/0001; yy = year the FY starts (IST, 1 April)' }
+        series: { type: string }
+        fy: { type: integer }
+        seq: { type: integer }
+        invoice_date: { type: string }
+        shop_id: { type: integer }
+        shop_name: { type: string }
+        order_id: { type: integer, description: 'Every invoice has one; a van sale creates a delivered order' }
+        employee_id: { type: integer, nullable: true }
+        emp_name: { type: string, nullable: true }
+        supply_type: { type: string, enum: [B2B, B2C] }
+        place_of_supply: { type: string, nullable: true, description: GST state code }
+        is_interstate: { type: boolean, description: 'IGST instead of CGST + SGST' }
+        gst_applied: { type: boolean, description: '"Tax Invoice" on print when true' }
+        buyer_name: { type: string, nullable: true }
+        buyer_gstin: { type: string, nullable: true }
+        buyer_address: { type: string, nullable: true }
+        buyer_state: { type: string, nullable: true }
+        subtotal: { type: number }
+        discount_amount: { type: number }
+        taxable_amount: { type: number }
+        cgst: { type: number }
+        sgst: { type: number }
+        igst: { type: number }
+        charges: { type: array, items: { type: object, properties: { name: { type: string }, amount: { type: number }, tax_rate: { type: number, nullable: true }, tax: { type: number } } } }
+        charges_amount: { type: number }
+        round_off: { type: number }
+        total: { type: number }
+        client_total: { type: number, nullable: true, description: 'Van sale: what the phone printed, kept only when it differs from total' }
+        status: { type: string, enum: [active, cancelled] }
+        cancel_reason: { type: string, nullable: true }
+        printed_at: { type: string, nullable: true }
+        receipt_token: { type: string, description: 'Key of the public page /i/{token}' }
+        items: { type: array, description: 'GET /api/invoices/{id} only; the order line snapshot plus order_item_id', items: { type: object } }
+    PurchaseInput:
+      type: object
+      required: [supplier_name, bill_no, bill_date, lines]
+      properties:
+        supplier_name: { type: string, maxLength: 100 }
+        supplier_gstin: { type: string, description: 'Valid GSTIN; its state decides CGST + SGST or IGST' }
+        bill_no: { type: string, maxLength: 30 }
+        bill_date: { type: string, format: date }
+        discount_amount: { type: number, description: 'Bill discount, spread over the lines before tax' }
+        round_off: { type: number, minimum: -0.99, maximum: 0.99 }
+        itc_eligible: { type: boolean, description: 'GST claimable (default true): then GST is not part of the cost' }
+        payment_status: { type: string, enum: [unpaid, partial, paid] }
+        amount_paid: { type: number }
+        notes: { type: string, maxLength: 500 }
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            required: [sub_item_id, quantity, rate]
+            properties:
+              sub_item_id: { type: integer }
+              quantity: { type: integer, minimum: 0, description: Boxes (or pieces without a box size) }
+              loose_qty: { type: integer, minimum: 0 }
+              free_qty: { type: integer, minimum: 0, description: 'Scheme pieces: into stock, no cost' }
+              rate: { type: number, description: 'Per box, ex-GST' }
+              discount_pct: { type: number, minimum: 0, maximum: 100 }
+              tax_rate: { type: number, nullable: true, description: A GST slab }
+              hsn_code: { type: string }
+              batch_no: { type: string, maxLength: 30, description: 'With batch tracking; default P<purchase_id>' }
+              mfg_date: { type: string, format: date }
+              expiry_date: { type: string, format: date }
+    Receipt:
+      type: object
+      properties:
+        receipt_id: { type: integer }
+        receipt_no: { type: string, description: 'RCPT/26/0001 (office) or R12/26/0001 (an SO''s phone)' }
+        receipt_date: { type: string }
+        shop_id: { type: integer }
+        shop_name: { type: string }
+        employee_id: { type: integer, nullable: true }
+        emp_name: { type: string, nullable: true }
+        total: { type: number }
+        notes: { type: string, nullable: true }
+        status: { type: string, enum: [active, cancelled] }
+        cancel_reason: { type: string, nullable: true }
+        receipt_token: { type: string, description: 'Key of /r/{token}' }
+        tenders: { type: array, items: { type: object, properties: { mode: { type: string }, amount: { type: number }, reference: { type: string, nullable: true }, cheque_date: { type: string, nullable: true } } } }
+    CreditNote:
+      type: object
+      properties:
+        cn_id: { type: integer }
+        cn_no: { type: string, description: 'CN/26/0001 or C12/26/0001' }
+        cn_date: { type: string }
+        invoice_id: { type: integer }
+        invoice_no: { type: string }
+        shop_id: { type: integer }
+        shop_name: { type: string }
+        reason: { type: string }
+        settle_mode: { type: string, enum: [adjust, refund] }
+        refund_mode: { type: string, nullable: true }
+        taxable_amount: { type: number }
+        cgst: { type: number }
+        sgst: { type: number }
+        igst: { type: number }
+        total: { type: number }
+        status: { type: string, enum: [active, cancelled] }
+        receipt_token: { type: string, description: 'Key of /cn/{token}' }
+        items: { type: array, description: 'GET /api/credit-notes/{id} only', items: { type: object } }
+    Statement:
+      type: object
+      properties:
+        shop: { $ref: '#/components/schemas/Shop' }
+        from: { type: string, nullable: true }
+        to: { type: string, nullable: true }
+        opening: { type: number, description: 'Balance before from' }
+        rows: { type: array, items: { type: object, properties: { kind: { type: string, enum: [invoice, receipt, credit_note] }, id: { type: integer }, no: { type: string }, date: { type: string }, debit: { type: number }, credit: { type: number }, balance: { type: number } } } }
+        closing: { type: number, description: 'Balance after to' }
+        balance: { type: number, description: 'Today; negative = an advance' }
+    Outstanding:
+      type: object
+      properties:
+        shop_id: { type: integer }
+        shop_name: { type: string }
+        mobile_no: { type: string, nullable: true }
+        region_id: { type: integer, nullable: true }
+        region_name: { type: string, nullable: true }
+        credit_limit: { type: number, nullable: true }
+        balance: { type: number }
+        oldest_due: { type: string, nullable: true, description: 'Date of the oldest invoice not yet paid' }
+        buckets: { type: array, minItems: 4, maxItems: 4, items: { type: number }, description: '0-30, 31-60, 61-90, 90+ days' }
     CheckinResult:
       type: object
       description: "Legacy contract: check-out answers success 0 on both outcomes; read message."
@@ -228,6 +416,11 @@ components:
     Ok: { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
 
 paths:
+  /api/app/version:
+    get:
+      security: []
+      summary: 'The update gate: below minVersion the app blocks with a store link; below latestVersion it offers one'
+      responses: { '200': { description: '{ minVersion, latestVersion, storeUrl } (each may be null)' } }
   /api/health:
     get:
       security: []
@@ -286,7 +479,7 @@ paths:
     post:
       summary: Add an employee (admin)
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Employee' } } } }
-      responses: { '201': { $ref: '#/components/responses/Ok' }, '409': { $ref: '#/components/responses/Error' } }
+      responses: { '201': { $ref: '#/components/responses/Ok' }, '409': { description: 'MOBILE_IN_USE, or PLAN_STAFF_LIMIT when the plan''s field staff are all used' } }
   /api/employees/me:
     get: { summary: Own employee record (employee), responses: { '200': { description: One-element list } } }
   /api/employees/mobile-check:
@@ -296,8 +489,8 @@ paths:
       responses: { '200': { description: '{ exists, status }' } }
   /api/employees/{id}:
     parameters: [{ $ref: '#/components/parameters/Id' }]
-    get: { summary: One employee (admin, or the employee themself), responses: { '200': { description: One-element list }, '404': { $ref: '#/components/responses/Error' } } }
-    put: { summary: Partial update (employees may change only name, address, email), responses: { '200': { $ref: '#/components/responses/Ok' } } }
+    get: { summary: 'One employee (admin, or the employee themself)', responses: { '200': { description: One-element list }, '404': { $ref: '#/components/responses/Error' } } }
+    put: { summary: 'Partial update (employees may change only name, address, email)', responses: { '200': { $ref: '#/components/responses/Ok' } } }
   /api/employees/{id}/toggle-active:
     parameters: [{ $ref: '#/components/parameters/Id' }]
     post: { summary: Deactivate / re-activate (admin), responses: { '200': { description: '{ success, active_status, message }' } } }
@@ -333,7 +526,7 @@ paths:
   /api/attendance/today:
     get: { summary: Latest check-in row (employee), responses: { '200': { description: List } } }
   /api/attendance/report:
-    get: { summary: Per employee per month — days, hours, km (admin), responses: { '200': { description: List } } }
+    get: { summary: 'Per employee per month — days, hours, km (admin)', responses: { '200': { description: List } } }
 
   /api/visits:
     post:
@@ -372,12 +565,12 @@ paths:
       responses: { '200': { description: List } }
   /api/shops/{id}/image:
     parameters: [{ $ref: '#/components/parameters/Id' }]
-    post: { summary: Replace the shop photo (JPG/PNG, 5 MB), responses: { '201': { description: '{ image_url }' } } }
+    post: { summary: 'Replace the shop photo (JPG/PNG, 5 MB)', responses: { '201': { description: '{ image_url }' } } }
   /api/shops/{id}:
     parameters: [{ $ref: '#/components/parameters/Id' }]
     put:
       summary: Edit a shop's details and billing fields (admin). Replaces the editable set; blank clears.
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [shop_name], properties: { shop_name: { type: string }, owner_name: { type: string }, address: { type: string, maxLength: 250 }, mobile_no: { type: string }, email: { type: string }, region_id: { type: integer }, gstin: { type: string }, pincode: { type: string }, credit_limit: { type: number }, opening_balance: { type: number }, opening_balance_date: { type: string, format: date } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [shop_name], properties: { shop_name: { type: string }, owner_name: { type: string }, address: { type: string, maxLength: 250 }, mobile_no: { type: string }, email: { type: string }, region_id: { type: integer }, price_list_id: { type: integer, nullable: true }, distributor_id: { type: integer, nullable: true }, gstin: { type: string }, pincode: { type: string }, credit_limit: { type: number }, opening_balance: { type: number }, opening_balance_date: { type: string, format: date } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
     delete: { summary: Deactivate a shop, responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } } }
 
@@ -385,7 +578,7 @@ paths:
     get: { summary: Company profile and switches (everyone in the company), responses: { '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } } } }
     put:
       summary: Change settings (company owner)
-      description: 'Error codes: GST_NEEDS_GSTIN, GSTIN_INVALID, VAN_NEEDS_INVOICING, BATCHES_NEED_INVENTORY.'
+      description: 'Error codes: GST_NEEDS_GSTIN, GSTIN_INVALID, VAN_NEEDS_INVOICING, BATCHES_NEED_INVENTORY; 403 PLAN_NO_VAN_SALES when the plan has no van sales.'
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
       responses: { '200': { description: The saved settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' } }
   /api/settings/logo:
@@ -395,7 +588,20 @@ paths:
 
   /api/products:
     get: { responses: { '200': { description: Active products with units, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Product' } } } } } } }
-    post: { summary: Create or update (admin; units are added, never removed here), responses: { '201': { description: Created }, '200': { description: Updated } } }
+    post:
+      summary: Create or update (admin). Units with sub_item_id are updated, others added; removal is DELETE /api/products/subtypes.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+      responses: { '201': { description: Created }, '200': { description: Updated }, '400': { $ref: '#/components/responses/Error' } }
+  /api/price-lists:
+    get: { summary: Active price lists with their fixed prices (everyone; the app caches them), responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/PriceList' } } } } } } }
+    post:
+      summary: Add (admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PriceList' } } } }
+      responses: { '201': { description: '{ success, price_list_id }' }, '409': { description: PRICE_LIST_NAME_TAKEN } }
+  /api/price-lists/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    put: { summary: 'Replace name, % and fixed prices (admin)', responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } } }
+    delete: { summary: 'Delete (admin); its shops go back to unit prices', responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } } }
   /api/products/report:
     get: { summary: Delivered order lines by region / employee / product (admin), responses: { '200': { description: List } } }
   /api/products/{id}:
@@ -412,20 +618,630 @@ paths:
     post:
       summary: Place an order (idempotent on localOrderId)
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderInput' } } } }
-      responses: { '201': { description: Created }, '200': { description: Already placed }, '404': { $ref: '#/components/responses/Error' } }
+      responses: { '201': { description: "{ success, order_id, warnings }; warnings ['CREDIT_LIMIT'] when the shop's balance plus this order is over its credit limit (never blocks)" }, '200': { description: Already placed }, '404': { $ref: '#/components/responses/Error' } }
   /api/orders/mine:
     get: { summary: This month's orders (employee), responses: { '200': { description: List } } }
+  /api/orders/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: Cancel (admin any; employee own). Only before delivery or invoicing.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' }, '409': { description: ORDER_NOT_CANCELLABLE } }
   /api/orders/deliver:
     post:
       summary: Mark delivered (admin any; employee own orders). All or nothing.
       requestBody: { required: true, content: { application/json: { schema: { type: array, items: { type: object, properties: { order_id: { type: integer }, delivered_on: { type: string } } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' }, '409': { description: 'INVOICE_REQUIRED (invoicing on, order not invoiced)' } }
+
+  /api/orders/{id}/approve:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: Approve a waiting order (admin); the SO is told
+      requestBody: { content: { application/json: { schema: { type: object, properties: { note: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { description: NOT_PENDING } }
+  /api/orders/{id}/reject:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: Reject a waiting order (admin); it is cancelled and the SO is told
+      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string, maxLength: 190 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { description: NOT_PENDING } }
+
+  /api/schemes:
+    get: { summary: 'Every trade scheme (admin), with product, unit and region names', responses: { '200': { description: List } } }
+    post:
+      summary: 'Create or update a trade scheme (admin). Applied by the server on orders, quotations, online orders and van sales.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind, starts_on]
+              properties:
+                scheme_id: { type: integer, description: Update this one }
+                name: { type: string, maxLength: 80 }
+                kind: { type: string, enum: [free, qty_pct, per_box, value_pct], description: 'free: buy_qty of sub_item_id earns free_qty of free_sub_item_id (default the same); qty_pct / value_pct: slabs; per_box: amount off each full box' }
+                product_id: { type: integer, description: 'Any unit of this product (qty_pct, per_box)' }
+                sub_item_id: { type: integer }
+                buy_qty: { type: integer, minimum: 1, description: Boxes (pieces for a unit without a box size) }
+                free_sub_item_id: { type: integer }
+                free_qty: { type: integer, minimum: 1 }
+                slabs: { type: array, maxItems: 10, items: { type: object, properties: { min: { type: number, description: 'Boxes (qty_pct) or rupees of order value (value_pct)' }, pct: { type: number, maximum: 100 } } } }
+                amount: { type: number }
+                region_id: { type: integer, nullable: true }
+                outlet_type: { type: integer, enum: [1, 2], nullable: true }
+                starts_on: { type: string, format: date }
+                ends_on: { type: string, format: date, nullable: true }
+                is_active: { type: boolean }
+      responses: { '201': { description: '{ success, scheme_id }' }, '200': { description: Updated }, '400': { $ref: '#/components/responses/Error' } }
+  /api/schemes/active:
+    get: { summary: 'The live schemes and the free units'' product and box size (everyone; the app previews them)', responses: { '200': { description: '{ schemes, units: [{ sub_item_id, product_id, qty_per_box }] }' } } }
+  /api/schemes/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    delete: { summary: 'Switch a scheme off (admin); old orders keep their scheme_id', responses: { '200': { $ref: '#/components/responses/Ok' } } }
+
+  /api/beats:
+    get: { summary: 'Every beat with its shops in visiting order (admin)', responses: { '200': { description: 'List of { beat_id, name, employee_id, emp_name, weekdays, is_active, shops }' } } }
+    post:
+      summary: Create or update a beat (admin)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, weekdays, shop_ids], properties: { beat_id: { type: integer }, name: { type: string, maxLength: 60 }, employee_id: { type: integer, nullable: true }, weekdays: { type: integer, minimum: 0, maximum: 127, description: 'Bit 0 Monday ... bit 6 Sunday' }, shop_ids: { type: array, maxItems: 300, items: { type: integer }, description: In visiting order }, is_active: { type: boolean } } } } } }
+      responses: { '201': { description: '{ success, beat_id }' }, '403': { description: 'A shop of the wrong outlet type for the SO/ASM' } }
+  /api/beats/today:
+    get: { summary: 'The field user''s beats today, each shop marked visited / ordered', responses: { '200': { description: 'List of { beat_id, name, date, shops: [{ shop_id, shop_name, visited, ordered, ... }] }' } } }
+  /api/beats/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    delete: { summary: Delete a beat (admin), responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /api/reports/beats:
+    get:
+      summary: 'Planned vs visited vs productive per person and day (admin)'
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date }, description: At most 62 days after from }
+        - { name: employee_id, in: query, schema: { type: integer } }
+      responses: { '200': { description: '{ from, to, rows: [{ date, employee_id, emp_name, beats, planned, visited, productive, off_plan_visits }] }' } }
+  /api/reports/distributors:
+    get:
+      summary: 'Shop sales grouped by the distributor that supplies each shop (admin; ASMs see their region)'
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses: { '200': { description: '{ from, to, source, rows: [{ distributor_id (null = none set), distributor_name, shops, docs, total }] }' } }
+
+  /api/targets:
+    get:
+      summary: 'Every SO and ASM with the month''s target and achievement (admin)'
+      parameters: [{ name: month, in: query, schema: { type: string, pattern: '^\d{4}-\d{2}$' } }]
+      responses: { '200': { description: '{ month, source (invoices | orders), rows: [{ employee_id, emp_name, target_id, value_target, new_outlets_target, value, new_outlets, products: [{ product_id, product_name, pieces_target, pieces }] }] }' } }
+    put:
+      summary: 'Set a person''s target for a month (admin)'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [employee_id, month], properties: { employee_id: { type: integer }, month: { type: string }, value_target: { type: number, nullable: true }, new_outlets_target: { type: integer, nullable: true }, products: { type: array, items: { type: object, properties: { product_id: { type: integer }, pieces_target: { type: integer } } } } } } } } }
+      responses: { '200': { description: '{ success, target_id }' } }
+  /api/targets/mine:
+    get:
+      summary: 'The field user''s own target and achievement'
+      parameters: [{ name: month, in: query, schema: { type: string } }]
+      responses: { '200': { description: 'One row as in GET /api/targets, plus month and source' } }
+  /api/targets/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    delete: { summary: Remove a target (admin), responses: { '200': { $ref: '#/components/responses/Ok' } } }
+
+  /api/dispatches:
+    get:
+      summary: 'Dispatches (admin all; field users the ones they deliver)'
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: 'Default 7 days ago' }
+        - { name: to, in: query, schema: { type: string, format: date }, description: 'Default in 7 days' }
+      responses: { '200': { description: 'List of { dispatch_id, dispatch_date, vehicle_no, employee_id, emp_name, status, invoices, delivered, partial, refused, value }' } }
+    post:
+      summary: Load invoices on a vehicle (admin; invoicing on)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [dispatch_date, invoice_ids], properties: { dispatch_date: { type: string, format: date }, vehicle_no: { type: string, maxLength: 20 }, employee_id: { type: integer, description: Who delivers }, notes: { type: string, maxLength: 300 }, invoice_ids: { type: array, minItems: 1, maxItems: 300, items: { type: integer } } } } } } }
+      responses: { '201': { description: '{ success, dispatch_id }' }, '409': { description: 'INVOICING_OFF, INVOICE_CANCELLED, ALREADY_DELIVERED, ON_DISPATCH' } }
+  /api/dispatches/ready:
+    get: { summary: 'Invoices that can be loaded: active, not delivered, not on an open dispatch (admin)', responses: { '200': { description: List } } }
+  /api/dispatches/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: 'A dispatch, its invoices (with lines) in drop order and the load sheet (boxes and pieces per unit)', responses: { '200': { description: Dispatch } } }
+  /api/dispatches/{id}/invoices:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: Add invoices to an open dispatch (admin)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [invoice_ids], properties: { invoice_ids: { type: array, items: { type: integer } } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' } }
+  /api/dispatches/{id}/invoices/{invoiceId}:
+    parameters: [{ $ref: '#/components/parameters/Id' }, { name: invoiceId, in: path, required: true, schema: { type: integer } }]
+    delete: { summary: Take an unmarked invoice off (admin), responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { description: NOT_REMOVABLE } } }
+  /api/dispatches/{id}/invoices/{invoiceId}/deliver:
+    parameters: [{ $ref: '#/components/parameters/Id' }, { name: invoiceId, in: path, required: true, schema: { type: integer } }]
+    post:
+      summary: 'Mark a drop (admin or the person delivering): delivered marks the order delivered; partial makes a credit note (office series, restocked) for the returns; refused cancels the invoice'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [delivered, partial, refused] }, returns: { type: array, description: 'partial only', items: { type: object, properties: { invoice_item_id: { type: integer }, quantity: { type: integer }, loose_qty: { type: integer } } } }, note: { type: string, maxLength: 200 }, latitude: { type: number }, longitude: { type: number } } } } } }
+      responses: { '200': { description: '{ success, status, cn_id }' }, '409': { description: 'ALREADY_MARKED, DISPATCH_CLOSED, INVOICE_HAS_RETURNS' } }
+  /api/dispatches/{id}/invoices/{invoiceId}/pod:
+    parameters: [{ $ref: '#/components/parameters/Id' }, { name: invoiceId, in: path, required: true, schema: { type: integer } }]
+    post:
+      summary: Proof-of-delivery photo (JPG or PNG, 5 MB)
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, required: [image], properties: { image: { type: string, format: binary } } } } } }
+      responses: { '200': { description: '{ success, pod_url }' } }
+  /api/dispatches/{id}/close:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post: { summary: 'Close (admin); unmarked invoices can go in a later dispatch', responses: { '200': { $ref: '#/components/responses/Ok' } } }
+
+  /api/quotations:
+    get:
+      summary: Quotations, newest 500 (employees see the ones in their name)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, converted, cancelled] } }
+        - { name: shop_id, in: query, schema: { type: integer } }
+      responses: { '200': { description: 'List of { quotation_id, quotation_no, quotation_date, valid_until, shop_id, shop_name, employee_id, emp_name, subtotal, discount_amount, tax_amount, total, status, order_id, notes, lines, url }' } }
+    post:
+      summary: 'Save an order as a quotation, QT/yy/nnnn (priced like an order: an SO who may not edit prices gets list prices)'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 'The POST /api/orders body (shop_id, employee_id for admins, items, discounts, notes) plus valid_until'
+              required: [shop_id, items]
+              properties: { valid_until: { type: string, format: date, description: 'Not in the past; none = no end date' } }
+      responses: { '201': { description: '{ success, quotation_id, quotation_no, total, url }' }, '400': { $ref: '#/components/responses/Error' } }
+  /api/quotations/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: One quotation, responses: { '200': { description: Quotation }, '404': { $ref: '#/components/responses/Error' } } }
+  /api/quotations/{id}/convert:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: 'Place the order (source quotation), priced under today''s rules. Again: the same order.'
+      responses: { '201': { description: '{ success, order_id, warnings }' }, '200': { description: Already placed }, '409': { description: 'NOT_OPEN (cancelled), QUOTATION_EXPIRED' } }
+  /api/quotations/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post: { summary: Cancel an open quotation, responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { description: NOT_OPEN } } }
+
+  /api/shops/{id}/portal-link:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: 'The shop''s ordering link (admin)', responses: { '200': { description: '{ url (null when off), has_mobile }' } } }
+    post: { summary: 'A new link (admin); the old link and its sessions stop working', responses: { '200': { description: '{ url, has_mobile }' }, '403': { description: 'PORTAL_OFF (Retailer ordering is off)' } } }
+    delete: { summary: Turn the link off (admin), responses: { '200': { description: '{ url: null, has_mobile }' } } }
+  /api/portal-orders:
+    get:
+      summary: 'Orders shops placed from their link (admin), with the field staff who can take each'
+      parameters: [{ name: status, in: query, schema: { type: string, enum: [pending, accepted, rejected, cancelled, all], default: pending } }]
+      responses: { '200': { description: 'List of { portal_order_id, shop_id, shop_name, region_name, type, items, notes, total, status, order_id, order_status, reject_reason, created_at, staff: [{ emp_id, emp_name }] }' } }
+  /api/portal-orders/{id}/accept:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: 'Accept (admin): places a normal order (source portal) at today''s list prices, in an SO''s name'
+      requestBody: { content: { application/json: { schema: { type: object, properties: { employee_id: { type: integer, description: 'Default: the region''s only SO (shops) or ASM (distributors)' } } } } } }
+      responses: { '200': { description: '{ success, order_id, employee_id, warnings }' }, '409': { description: 'NOT_PENDING, CHOOSE_EMPLOYEE, PRICE_MISSING' } }
+  /api/portal-orders/{id}/reject:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: Reject (admin); the shop sees the reason
+      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { description: NOT_PENDING } }
+
+  /api/portal/otp/send:
+    post:
+      security: []
+      summary: 'Send a sign-in code to the shop''s own mobile on record (never a typed number)'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string, pattern: '^[A-Za-z0-9]{16}$', description: 'The key in /s/<token>' } } } } } }
+      responses: { '200': { description: '{ sent, mobile (masked) }' }, '404': { description: Link not active }, '409': { description: SHOP_NO_MOBILE }, '429': { $ref: '#/components/responses/Error' } }
+  /api/portal/otp/verify:
+    post:
+      security: []
+      summary: Check the code; opens a shop session
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [token, otp], properties: { token: { type: string }, otp: { type: string, minLength: 6, maxLength: 6 } } } } } }
+      responses: { '200': { description: '{ access_token, expires_in }' }, '400': { description: OTP_INVALID }, '423': { $ref: '#/components/responses/Error' } }
+  /api/portal/me:
+    get: { security: [{ portalBearer: [] }], summary: 'The shop and its supplier', responses: { '200': { description: '{ shop_name, owner_name, address, company_name, company_phone, gst }' }, '401': { description: 'PORTAL_SESSION (ended: new link, link off, or expired)' } } }
+  /api/portal/catalogue:
+    get: { security: [{ portalBearer: [] }], summary: 'Units the shop can order, at its price list (hand-priced units left out)', responses: { '200': { description: 'List of { product_id, product_name, tax_rate, units: [{ sub_item_id, measuring_unit, available_unit, qty_per_box, price, mrp }] }' } } }
+  /api/portal/orders:
+    get: { security: [{ portalBearer: [] }], summary: 'The shop''s online orders, newest 50', responses: { '200': { description: 'List of { portal_order_id, items, notes, total, status, order_id, order_status, reject_reason, created_at }' } } }
+    post:
+      security: [{ portalBearer: [] }]
+      summary: 'Place an order; it waits for the supplier to accept it. Prices come from the server.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items: { type: array, minItems: 1, maxItems: 100, items: { type: object, required: [sub_item_id, quantity], properties: { sub_item_id: { type: integer }, quantity: { type: integer, minimum: 0, description: Boxes }, loose_qty: { type: integer, minimum: 0, description: Pieces } } } }
+                notes: { type: string, maxLength: 500 }
+      responses: { '201': { description: '{ portal_order_id, total }' }, '409': { description: 'TOO_MANY_PENDING (5 waiting), PRICE_MISSING' } }
+  /api/portal/orders/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post: { security: [{ portalBearer: [] }], summary: Cancel a waiting order, responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { description: NOT_PENDING } } }
+  /api/portal/account:
+    get: { security: [{ portalBearer: [] }], summary: 'Balance, the last 90 days'' statement and recent invoices with their links', responses: { '200': { description: '{ balance, credit_limit, from, opening, rows, invoices: [{ invoice_no, invoice_date, total, url }] }' } } }
+
+  /api/invoices:
+    get:
+      summary: Newest 1000 (admin all; employee own)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: shop_id, in: query, schema: { type: integer } }
+        - { name: employee_id, in: query, schema: { type: integer } }
+        - { name: region_id, in: query, schema: { type: integer } }
+        - { name: status, in: query, schema: { type: string, enum: [active, cancelled] } }
+      responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Invoice' } } } } } }
+    post:
+      summary: 'Invoice a booked order (admin, invoicing on). Lines may only go down or be left out (short supply); re-priced with the order''s discounts.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id]
+              properties:
+                order_id: { type: integer }
+                supply_type: { type: string, enum: [B2B, B2C], description: 'Default: B2B when the shop has a GSTIN' }
+                lines: { type: array, minItems: 1, maxItems: 200, description: 'Omit to invoice the whole order', items: { type: object, required: [order_item_id, quantity], properties: { order_item_id: { type: integer }, quantity: { type: integer, minimum: 0 }, loose_qty: { type: integer, minimum: 0 }, price: { type: number, description: 'Only when staff may edit prices' } } } }
+                charges: { type: array, maxItems: 10, items: { type: object, required: [name, amount], properties: { name: { type: string, maxLength: 40 }, amount: { type: number }, tax_rate: { type: number, nullable: true, description: 'A GST slab; none = untaxed' } } } }
+      responses: { '201': { description: '{ success, invoice_id }' }, '400': { description: 'A line above the order' }, '409': { description: 'INVOICING_OFF, ORDER_CANCELLED, ORDER_INVOICED, or STOCK_SHORT with details [{ sub_item_id, name, available, needed }] (stock on)' } }
+  /api/invoices/van:
+    post:
+      summary: 'Van sale at the shop (SO, or admin in Field work). Idempotent on client_invoice_id; creates a delivered order. The server recomputes totals with the rates and HSN sent.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_invoice_id, invoice_no, invoice_date, shop_id, items]
+              properties:
+                client_invoice_id: { type: string, pattern: '^[\w-]{1,64}$' }
+                invoice_no: { type: string, maxLength: 16, description: 'Next number from this phone''s series' }
+                invoice_date: { type: string, format: date, description: 'IST; within the last 30 days' }
+                sold_at: { type: string }
+                device_id: { type: string, maxLength: 64 }
+                shop_id: { type: integer }
+                discount_pct: { type: number }
+                discount_amount: { type: number }
+                notes: { type: string, maxLength: 500 }
+                client_total: { type: number, description: 'What the phone printed' }
+                items: { type: array, minItems: 1, maxItems: 200, description: 'As OrderInput items, plus tax_rate and hsn_code as printed', items: { type: object } }
+      responses:
+        '201': { description: '{ success, invoice_id, total, total_mismatch }' }
+        '200': { description: Already saved }
+        '400': { description: 'INVOICE_NO_INVALID (wrong prefix or FY)' }
+        '403': { description: 'VAN_SALES_OFF' }
+        '409': { description: INVOICE_NO_TAKEN }
+  /api/invoices/series:
+    get:
+      summary: 'This phone''s series (SO, or admin in Field work): van-sale invoices, receipts and credit notes. The first call binds them to the device.'
+      parameters: [{ name: device_id, in: query, required: true, schema: { type: string, maxLength: 64 } }]
+      responses: { '200': { description: '{ series, fy, last_seq, receipts: { series, fy, last_seq }, credit_notes: { series, fy, last_seq } }; the phone numbers from last_seq + 1' }, '403': { description: SERIES_OTHER_DEVICE } }
+  /api/invoices/series/release:
+    post:
+      summary: Free an SO's van series for another phone (admin)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [employee_id], properties: { employee_id: { type: integer } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } }
+  /api/invoices/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: One invoice with lines (admin any; employee own), responses: { '200': { description: Invoice, content: { application/json: { schema: { $ref: '#/components/schemas/Invoice' } } } }, '404': { $ref: '#/components/responses/Error' } } }
+  /api/invoices/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: 'Cancel (admin). Keeps the number; an office order can be invoiced again, a van sale''s order is cancelled too. The stock it took comes back.'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' }, '409': { description: 'INVOICE_HAS_RETURNS: cancel its credit notes first' } }
+  /api/invoices/{id}/printed:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post: { summary: Record the first print, responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } } }
+
+  /api/receipts:
+    get:
+      summary: Newest 1000 receipts with tenders (admin all; employee own)
+      parameters:
+        - { name: shop_id, in: query, schema: { type: integer } }
+        - { name: employee_id, in: query, schema: { type: integer } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: status, in: query, schema: { type: string, enum: [active, cancelled] } }
+      responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Receipt' } } } } } }
+    post:
+      summary: 'Record money from a shop. Admin: numbered RCPT/yy/nnnn by the server. SO or admin in Field work: receipt_no from the phone''s R<emp> series, idempotent on client_receipt_id.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shop_id, tenders]
+              properties:
+                client_receipt_id: { type: string, pattern: '^[\w-]{1,64}$', description: 'Required for field staff' }
+                receipt_no: { type: string, maxLength: 16, description: 'Required for field staff' }
+                receipt_date: { type: string, format: date, description: 'IST; within the last 30 days; default today' }
+                shop_id: { type: integer }
+                notes: { type: string, maxLength: 500 }
+                device_id: { type: string, maxLength: 64 }
+                tenders: { type: array, minItems: 1, maxItems: 5, description: 'A split payment is several tenders', items: { type: object, required: [mode, amount], properties: { mode: { type: string, enum: [cash, upi, cheque, bank, other] }, amount: { type: number, exclusiveMinimum: true, minimum: 0 }, reference: { type: string, maxLength: 40, description: UTR or cheque number }, cheque_date: { type: string, format: date } } } }
+      responses:
+        '201': { description: '{ success, receipt_id }' }
+        '200': { description: Already recorded }
+        '400': { description: 'RECEIPT_NO_INVALID (wrong series or FY)' }
+        '409': { description: RECEIPT_NO_TAKEN }
+  /api/receipts/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: One receipt (admin any; employee own), responses: { '200': { description: Receipt, content: { application/json: { schema: { $ref: '#/components/schemas/Receipt' } } } }, '404': { $ref: '#/components/responses/Error' } } }
+  /api/receipts/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: 'Cancel (admin), e.g. reason bounced for a cheque. The number stays used; the balance comes back.'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } }
+  /api/credit-notes:
+    get:
+      summary: Newest 1000 credit notes (admin all; employee own)
+      parameters:
+        - { name: shop_id, in: query, schema: { type: integer } }
+        - { name: invoice_id, in: query, schema: { type: integer } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: status, in: query, schema: { type: string, enum: [active, cancelled] } }
+      responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/CreditNote' } } } } } }
+    post:
+      summary: 'Goods returned against an invoice, at its own rates and discount. Admin: CN/yy/nnnn. SO or admin in Field work, only with van sales on: cn_no from the phone''s C<emp> series, idempotent on client_cn_id.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoice_id, reason, settle_mode, lines]
+              properties:
+                client_cn_id: { type: string, pattern: '^[\w-]{1,64}$' }
+                cn_no: { type: string, maxLength: 16 }
+                cn_date: { type: string, format: date }
+                invoice_id: { type: integer }
+                reason: { type: string, enum: [damaged, expired, unsold, rate_diff, other] }
+                settle_mode: { type: string, enum: [adjust, refund], description: 'adjust lowers the balance; refund gave the money back' }
+                refund_mode: { type: string, enum: [cash, upi, cheque, bank, other], description: 'Only and always with refund' }
+                notes: { type: string, maxLength: 500 }
+                device_id: { type: string, maxLength: 64 }
+                lines: { type: array, minItems: 1, maxItems: 200, items: { type: object, required: [invoice_item_id, quantity], properties: { invoice_item_id: { type: integer }, quantity: { type: integer, minimum: 0 }, loose_qty: { type: integer, minimum: 0 }, restock: { type: boolean, description: 'Back into stock (Phase 5); not for damaged or expired goods' } } } }
+      responses:
+        '201': { description: '{ success, cn_id }' }
+        '200': { description: Already saved }
+        '400': { description: 'RETURN_TOO_MANY (more than invoiced minus returned), CN_NO_INVALID' }
+        '403': { description: VAN_SALES_OFF }
+        '409': { description: 'INVOICE_CANCELLED, CN_NO_TAKEN' }
+  /api/credit-notes/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: One credit note with lines (admin any; employee own), responses: { '200': { description: CreditNote, content: { application/json: { schema: { $ref: '#/components/schemas/CreditNote' } } } }, '404': { $ref: '#/components/responses/Error' } } }
+  /api/credit-notes/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: Cancel (admin). The goods count as not returned again.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } }
+  /api/shops/{id}/ledger:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      summary: 'A shop''s statement: opening balance + active invoices - active receipts - adjusted credit notes, with a running balance (admins any shop; field staff the shops their role works with)'
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses: { '200': { description: Statement, content: { application/json: { schema: { $ref: '#/components/schemas/Statement' } } } }, '404': { $ref: '#/components/responses/Error' } }
+  /api/outstanding:
+    get:
+      summary: 'Shops with a balance and its ageing (0-30, 31-60, 61-90, 90+ days; credits pay the oldest invoices first), oldest due first (admin)'
+      parameters:
+        - { name: region_id, in: query, schema: { type: integer } }
+        - { name: employee_id, in: query, schema: { type: integer }, description: "That SO's region" }
+      responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Outstanding' } } } } } }
+
+  /api/stock:
+    get:
+      summary: 'Every unit with its stock in pieces (null = not tracked), average purchase cost, value and next expiry (admin)'
+      responses: { '200': { description: '{ units: [{ sub_item_id, product_name, measuring_unit, available_unit, qty_per_box, stock_qty, low_stock_threshold, avg_cost, value, next_expiry }], value }' } }
+  /api/stock/low:
+    get: { summary: 'Tracked units at or under their low-stock threshold, negative stock (offline sales) first (admin)', responses: { '200': { description: List } } }
+  /api/stock/movements:
+    get:
+      summary: 'Day book: per unit opening, in, out and closing between from and to (default this month); with sub_item_id, its rows too (admin)'
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: sub_item_id, in: query, schema: { type: integer } }
+      responses: { '200': { description: '{ from, to, units: [{ sub_item_id, opening, qty_in, qty_out, closing }], rows? }' } }
+  /api/stock/batches:
+    get:
+      summary: 'Open batches, first expiry first (admin). days: only those expiring within that many days, expired included.'
+      parameters:
+        - { name: sub_item_id, in: query, schema: { type: integer } }
+        - { name: days, in: query, schema: { type: integer, minimum: 0 } }
+      responses: { '200': { description: 'List of { batch_id, sub_item_id, product_name, batch_no, mfg_date, expiry_date, unit_cost, qty_received, qty_remaining }' } }
+  /api/stock/adjust:
+    post:
+      summary: 'Opening stock (starts tracking a unit), a count (sets the figure, of a batch or the unit) or damage (writes pieces off) (admin)'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [sub_item_id, mode, qty], properties: { sub_item_id: { type: integer }, mode: { type: string, enum: [opening, count, damage] }, qty: { type: integer, minimum: 0, description: Pieces }, batch_id: { type: integer }, note: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { description: STOCK_TRACKED (opening on a tracked unit) }, '409': { description: INVENTORY_OFF } }
+  /api/purchases:
+    get:
+      summary: Newest 1000 purchase bills (admin)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: supplier, in: query, schema: { type: string } }
+      responses: { '200': { description: List } }
+    post:
+      summary: 'Enter a supplier''s bill (admin). Lines are priced by the sales money engine; free pieces come in at no cost. With stock on, the goods come in (and open batches when batch tracking is on).'
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseInput' } } } }
+      responses: { '201': { description: '{ success, purchase_id }' }, '409': { description: PURCHASE_DUPLICATE (same supplier and bill no.) } }
+  /api/purchases/suppliers:
+    get: { summary: 'Suppliers: the distinct names on the bills, with totals and what is unpaid (admin)', responses: { '200': { description: List } } }
+  /api/purchases/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get: { summary: One bill with its lines (admin), responses: { '200': { description: Bill }, '404': { $ref: '#/components/responses/Error' } } }
+    put:
+      summary: 'Replace a bill (admin): its stock is reversed, then the new lines come in. Refused once goods of its batches were sold.'
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseInput' } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { description: 'PURCHASE_SOLD, PURCHASE_DUPLICATE' } }
+    delete: { summary: 'Delete a bill (admin); its stock is reversed. Refused once goods of its batches were sold.', responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { description: PURCHASE_SOLD } } }
+
+  /api/reports/dashboard:
+    get: { summary: "Today at a glance (admin): orders, invoices, collections, total outstanding, low and negative stock", responses: { '200': { description: '{ orders, orders_value, invoices, invoices_value, collected, outstanding, low_stock, negative_stock }' } } }
+  /api/reports/sales:
+    get:
+      summary: 'Sales by day, month, region, SO, shop or product (admin). From invoices while invoicing is on, else from orders. Product rows count pieces.'
+      parameters:
+        - { name: by, in: query, required: true, schema: { type: string, enum: [day, month, region, employee, shop, product] } }
+        - { name: from, in: query, schema: { type: string, format: date }, description: Default the 1st of this month }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Default today }
+      responses: { '200': { description: '{ from, to, by, source: invoices | orders, rows: [{ key, label, docs, taxable, tax, total }], totals }' } }
+  /api/reports/collections:
+    get:
+      summary: Receipts by SO and mode (admin)
+      parameters: [{ name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } }]
+      responses: { '200': { description: '{ from, to, rows: [{ employee_id, emp_name, mode, receipts, amount }] }' } }
+  /api/reports/profit:
+    get:
+      summary: 'Profit per product (admin): invoiced sales ex-GST against the cost frozen on each invoice line; lines without a cost are in cost_missing'
+      parameters: [{ name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } }]
+      responses: { '200': { description: '{ from, to, rows: [{ product_id, product_name, pieces, sales, cost, profit, margin_pct, cost_missing }] }' } }
+  /api/gst/pack:
+    get:
+      summary: 'One month''s GST returns (admin): GSTR-1 (b2b, b2cl, b2cs, cdnr, exemp, hsn_b2b, hsn_b2c, docs), the GSTR-3B working, cross-checks, data issues and the GSTR-1 portal JSON'
+      parameters: [{ name: month, in: query, required: true, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }]
+      responses: { '200': { description: '{ business, period, gstr1, gstr3b, reconciliation, issues, portal_json }' }, '409': { description: GST_OFF } }
+  /api/gst/gstr2b:
+    post:
+      summary: 'The month''s purchase bills against the GSTR-2B JSON downloaded from the portal (admin; up to 5 MB), matched on supplier GSTIN + bill no.'
+      parameters: [{ name: month, in: query, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, description: The portal file as downloaded } } } }
+      responses: { '200': { description: '{ matched, mismatched, missing_in_books, missing_in_2b }' }, '409': { description: GST_OFF } }
+  /api/audit:
+    get:
+      summary: 'The audit trail, newest 500 (admin)'
+      parameters:
+        - { name: entity, in: query, schema: { type: string }, description: 'An event prefix: invoice, stock, expense...' }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses: { '200': { description: 'List of { id, event_type, entity_id, label, actor_kind, actor_name, old_values, new_values, created_at }' } }
+  /api/expenses:
+    get:
+      summary: 'Expense claims (admin all; employees their own)'
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected] } }
+        - { name: employee_id, in: query, schema: { type: integer } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses: { '200': { description: List } }
+    post:
+      summary: 'Claim an expense (SO, or admin in Field work). A travel claim is paid on the day''s check-in distance x company.ta_rate_per_km; the typed amount is ignored.'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [claim_date, type]
+              properties:
+                claim_date: { type: string, format: date, description: Within the last 60 days }
+                type: { type: string, enum: [travel, food, stay, other] }
+                amount: { type: number, description: Not for travel }
+                description: { type: string, maxLength: 200 }
+                client_claim_id: { type: string }
+                image: { type: string, format: binary, description: 'Bill photo (JPG, PNG or PDF, 5 MB)' }
+      responses: { '201': { description: '{ success, claim_id }' }, '400': { description: 'TA_RATE_NOT_SET, NO_DISTANCE' }, '409': { description: 'CLAIM_EXISTS (one travel claim a day)' } }
+  /api/expenses/travel:
+    get:
+      summary: What a travel claim for that day would pay (SO, or admin in Field work)
+      parameters: [{ name: date, in: query, required: true, schema: { type: string, format: date } }]
+      responses: { '200': { description: '{ distance_km, rate_per_km, amount }' } }
+  /api/expenses/{id}/decide:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: Approve or reject a pending claim (admin)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [approved, rejected] }, note: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { description: Not found or already decided } }
+
+  /api/notifications:
+    get:
+      summary: 'My inbox, newest 100 (admins also see rows for all admins)'
+      parameters: [{ name: unread, in: query, schema: { type: string, enum: ['1'] } }]
+      responses: { '200': { description: 'List of { notification_id, type, title, body, ref_type, ref_id, read_at, created_at }. type: order.new, order.delivered, invoice.van, receipt.new, stock.low, attendance.missing' } }
+  /api/notifications/read:
+    post:
+      summary: Mark notifications read
+      requestBody: { content: { application/json: { schema: { type: object, properties: { ids: { type: array, maxItems: 200, items: { type: integer }, description: 'None = all of mine' } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' } }
+  /api/events:
+    get:
+      summary: 'Live feed (Server-Sent Events). data lines carry { type: notification | invoice, kind?, ref_type?, ref_id? }; a comment every 25 s keeps it open'
+      responses: { '200': { description: text/event-stream } }
+  /api/account/deletion:
+    get:
+      summary: The latest deletion request (owner)
+      responses: { '200': { description: '{ request_id, status, reason, scheduled_for, created_at } or null' }, '403': { $ref: '#/components/responses/Error' } }
+    post:
+      summary: 'Ask for the company account to be deleted in 30 days (owner)'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [confirm], properties: { confirm: { type: string, enum: [DELETE] }, reason: { type: string, maxLength: 500 } } } } } }
+      responses: { '201': { description: '{ success, scheduled_for, message }' }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '409': { description: DELETION_PENDING } }
+  /api/account/deletion/cancel:
+    post:
+      summary: Cancel the pending deletion (owner)
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } }
+  /api/account/terms:
+    get:
+      summary: Whether I accepted the current terms version
+      responses: { '200': { description: '{ version, accepted, url }' } }
+  /api/account/terms/accept:
+    post:
+      summary: Accept the current terms version
+      responses: { '200': { $ref: '#/components/responses/Ok' } }
+
+  /r/{token}:
+    get:
+      security: []
+      summary: Public receipt page from a shared link
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9]{16}$' } }
+        - { name: p, in: query, schema: { type: string, enum: [a4, a5] } }
+      responses: { '200': { description: HTML page }, '404': { description: Not found page } }
+  /cn/{token}:
+    get:
+      security: []
+      summary: Public credit note page from a shared link
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9]{16}$' } }
+        - { name: p, in: query, schema: { type: string, enum: [a4, a5] } }
+      responses: { '200': { description: HTML page }, '404': { description: Not found page } }
+  /q/{token}:
+    get:
+      security: []
+      summary: Public quotation page from a shared link
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9]{16}$' } }
+        - { name: p, in: query, schema: { type: string, enum: [a4, a5] } }
+      responses: { '200': { description: HTML page }, '404': { description: Not found page } }
+  /s/{token}:
+    get:
+      security: []
+      summary: 'A shop''s ordering page (public/portal.html); 404 when the link is off or unknown'
+      parameters: [{ name: token, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9]{16}$' } }]
+      responses: { '200': { description: HTML page }, '404': { description: Not found page } }
+  /i/{token}:
+    get:
+      security: []
+      summary: 'Public invoice page from a shared link (HTML, print CSS). The random receipt_token is the only key; the page shows that invoice only.'
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9]{16}$' } }
+        - { name: p, in: query, schema: { type: string, enum: [a4, a5] }, description: 'Paper; default the company''s' }
+      responses: { '200': { description: HTML page }, '404': { description: Not found page }, '429': { $ref: '#/components/responses/Error' } }
 
   /api/files/{folder}/{companyId}/{name}:
     get:
       summary: Download an uploaded file of the caller's company
       parameters:
-        - { name: folder, in: path, required: true, schema: { type: string, enum: [shop_images, id_proofs, logos] } }
+        - { name: folder, in: path, required: true, schema: { type: string, enum: [shop_images, id_proofs, logos, expense_bills, pod] } }
         - { $ref: '#/components/parameters/CompanyId' }
         - { name: name, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f-]{36}\.(jpg|png|pdf)$' } }
       responses: { '200': { description: File }, '400': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
@@ -452,6 +1268,15 @@ paths:
       security: [{ superadminCookie: [] }]
       requestBody: { content: { application/json: { schema: { type: object, properties: { is_paid: { type: integer, enum: [0, 1] } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ok' } }
+  /api/superadmin/companies/{companyId}/plan:
+    parameters: [{ $ref: '#/components/parameters/CompanyId' }]
+    post:
+      security: [{ superadminCookie: [] }]
+      summary: Set the company's plan and limits
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [plan], properties: { plan: { type: string, maxLength: 20 }, max_field_staff: { type: integer, nullable: true, description: 'Blank = no limit' }, trial_ends_at: { type: string, format: date, nullable: true }, allow_van_sales: { type: boolean }, allow_ai_scan: { type: boolean } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' } }
+  /api/superadmin/deletion-requests:
+    get: { security: [{ superadminCookie: [] }], summary: 'Pending account deletion requests, due first', responses: { '200': { description: 'List of { request_id, company_id, company_name, phone, reason, scheduled_for, created_at, due }' } } }
   /api/superadmin/companies/{companyId}/payments:
     parameters: [{ $ref: '#/components/parameters/CompanyId' }]
     post:

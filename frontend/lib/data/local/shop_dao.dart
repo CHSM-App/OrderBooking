@@ -23,6 +23,8 @@ class ShopDao {
             'type': shop.type,
       'gstin': shop.gstin,
       'pincode': shop.pincode,
+      'price_list_id': shop.priceListId,
+      'distributor_id': shop.distributorId,
       'is_synced': shop.isSynced ? 1 : 0,
       'is_deleted': shop.isDeleted ?? false ? 1 : 0,
 
@@ -79,6 +81,28 @@ class ShopDao {
     await db.delete('shops', where: 'local_id = ?', whereArgs: [localId]);
   }
 
+  /// Refreshes what the admin may have changed on the server (details, GSTIN,
+  /// price list) on an already-synced shop. A shop with a pending local
+  /// change is left alone.
+  Future<void> refreshFromServer(ShopDetails shop) async {
+    final db = await AppDatabase.database;
+    await db.update(
+      'shops',
+      {
+        'shop_name': shop.shopName,
+        'owner_name': shop.ownerName,
+        'address': shop.address,
+        'mobile_no': shop.mobileNo,
+        'gstin': shop.gstin,
+        'pincode': shop.pincode,
+        'price_list_id': shop.priceListId,
+        'distributor_id': shop.distributorId,
+      },
+      where: 'server_id = ? AND is_synced = 1',
+      whereArgs: [shop.shopId],
+    );
+  }
+
   Future<bool> existsByServerId(int serverId) async {
     final db = await AppDatabase.database;
 
@@ -109,6 +133,8 @@ class ShopDao {
           type: row['type'],
       gstin: row['gstin'],
       pincode: row['pincode'],
+      priceListId: row['price_list_id'],
+      distributorId: row['distributor_id'] as int?,
       isSynced: row['is_synced'] == 1,
       isDeleted: row['is_deleted'] == 1,
   

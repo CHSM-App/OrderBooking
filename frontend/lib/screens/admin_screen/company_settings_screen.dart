@@ -24,10 +24,10 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
   final _form = GlobalKey<FormState>();
   final _c = {
     for (final k in const ['name', 'address', 'phone', 'email', 'fssai', 'gstin', 'prefix', 'upi', 'terms',
-      'acName', 'acNo', 'bank', 'branch', 'ifsc'])
+      'acName', 'acNo', 'bank', 'branch', 'ifsc', 'approval'])
       k: TextEditingController(),
   };
-  late bool _gst, _invoicing, _van, _inventory, _batches, _roundOff, _staffPrice;
+  late bool _gst, _invoicing, _van, _inventory, _batches, _roundOff, _staffPrice, _portal;
   late String _paper;
   late bool _showLogo, _showBank, _showUpiQr, _showHsn, _showMrp, _showSignature, _showTerms;
   bool _saving = false;
@@ -50,6 +50,7 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
       'gstin': s.gstinNo, 'prefix': s.invoicePrefix, 'upi': s.upiId, 'terms': p.termsText,
       'acName': p.bank.accountName, 'acNo': p.bank.accountNo, 'bank': p.bank.bankName,
       'branch': p.bank.branch, 'ifsc': p.bank.ifsc,
+      'approval': s.approvalOverAmount?.toStringAsFixed(0),
     };
     values.forEach((k, v) => _c[k]!.text = v ?? '');
     _gst = s.gstEnabled;
@@ -59,6 +60,7 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
     _batches = s.batchTrackingEnabled;
     _roundOff = s.roundOffEnabled;
     _staffPrice = s.staffCanEditPrice;
+    _portal = s.portalEnabled;
     _paper = p.defaultPaper;
     _showLogo = p.showLogo;
     _showBank = p.showBank;
@@ -93,6 +95,7 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
       upiId: _t('upi'),
       invoicePrefix: _t('prefix').toUpperCase(),
       taRatePerKm: current.taRatePerKm,
+      approvalOverAmount: double.tryParse(_t('approval')),
       gstEnabled: _gst,
       invoicingEnabled: _invoicing,
       vanSalesEnabled: _invoicing && _van,
@@ -100,6 +103,7 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
       batchTrackingEnabled: _inventory && _batches,
       roundOffEnabled: _roundOff,
       staffCanEditPrice: _staffPrice,
+      portalEnabled: _portal,
       printSettings: PrintSettings(
         defaultPaper: _paper,
         showLogo: _showLogo,
@@ -174,6 +178,19 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
               if (!owner)
                 const _Note('Only the company owner can change these settings.'),
 
+              // Set by RetailPulse support (superadmin); read-only here.
+              _Section('Plan', [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${(s.plan ?? 'standard')[0].toUpperCase()}${(s.plan ?? 'standard').substring(1)} plan'),
+                  subtitle: Text([
+                    s.maxFieldStaff == null ? 'Any number of field staff' : 'Up to ${s.maxFieldStaff} field staff',
+                    if (s.trialEndsAt != null) 'Trial ends ${s.trialEndsAt!.substring(0, 10)}',
+                    if (!s.allowVanSales) 'Van sales not included',
+                  ].join(' · ')),
+                ),
+              ]),
+
               _Section('Business', [
                 _logoRow(s),
                 _field('name', 'Company name', max: 100, required: true),
@@ -204,8 +221,9 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
                     (v) => setState(() { _invoicing = v; if (!v) _van = false; })),
                 _field('prefix', 'Invoice number prefix', max: 6, caps: true,
                     validator: (v) => RegExp(r'^[A-Za-z0-9]{1,6}$').hasMatch(v!) ? null : '1–6 letters or digits'),
-                _switch('Van sales', 'SOs and ASMs invoice at the shop, offline too.', _van,
-                    _invoicing ? (v) => setState(() => _van = v) : null),
+                _switch('Van sales',
+                    s.allowVanSales ? 'SOs and ASMs invoice at the shop, offline too.' : 'Not part of your plan. Contact support to add it.',
+                    _van, _invoicing && (s.allowVanSales || _van) ? (v) => setState(() => _van = v) : null),
                 _switch('Round off totals', 'Round each invoice to the nearest rupee.', _roundOff, (v) => setState(() => _roundOff = v)),
               ]),
 
@@ -219,6 +237,21 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
               _Section('Pricing', [
                 _switch('Staff can change prices', 'Off: orders always use the list price.', _staffPrice,
                     (v) => setState(() => _staffPrice = v)),
+              ]),
+
+              _Section('Order approval', [
+                _field('approval', 'Approve staff orders over (₹)', keyboard: TextInputType.number,
+                    validator: (v) => v!.isEmpty || (double.tryParse(v) ?? 0) >= 1 ? null : 'A whole amount, or blank for no approval'),
+                const Padding(
+                  padding: EdgeInsets.only(left: 4, bottom: 8),
+                  child: Text('Blank: no approval. Set: orders over it, or over a shop\'s credit limit, wait for an admin.',
+                      style: TextStyle(color: Colors.black54, fontSize: 12)),
+                ),
+              ]),
+
+              _Section('Retailers', [
+                _switch('Retailer ordering', 'Shops order from their own link, at their price list. You accept each order.',
+                    _portal, (v) => setState(() => _portal = v)),
               ]),
 
               _Section('Printing', [

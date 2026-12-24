@@ -24,6 +24,8 @@ EmployeeLogin _$EmployeeLoginFromJson(Map<String, dynamic> json) =>
       regionName: json['region_name'] as String?,
       companyName: json['company_name'] as String?,
       checkinStatus: (json['checkin_status'] as num?)?.toInt(),
+      lastActiveAt: json['last_active_at'] as String?,
+      appVersion: json['app_version'] as String?,
     );
 
 Map<String, dynamic> _$EmployeeLoginToJson(EmployeeLogin instance) =>
