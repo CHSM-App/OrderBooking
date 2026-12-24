@@ -69,16 +69,11 @@ class ShopViewModel extends StateNotifier<ShopState> {
     }
   }
 
-  // Future<void> updateShop(ShopDetails shop) async {
-  //   state = state.copyWith(isLoading: true, error: null);
-
-  //   try {
-  //     await usecase.updateShop(shop);
-  //     state = state.copyWith(isLoading: false);
-  //   } catch (e) {
-  //     state = state.copyWith(isLoading: false, error: e.toString());
-  //   }
-  // }
+  /// Admin edit, then a fresh list. Throws so the screen can show why.
+  Future<void> updateShop(ShopDetails shop, String companyId) async {
+    await usecase.updateShop(shop);
+    await getShopList(companyId);
+  }
 
   Future<void> deleteShop(ShopDetails shop) async {
     state = state.copyWith(isLoading: true, error: null);

@@ -1,0 +1,167 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/network/api_exception.dart';
+import 'package:order_booking_app/domain/models/company_settings.dart';
+import 'package:order_booking_app/domain/models/shop_details.dart';
+import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
+
+const _kOrange = Color(0xFFE8720C);
+
+/// Admin edit of a shop's details and billing fields (PUT api/shops/:id).
+/// Type, location and photo are not edited here. Pops true when saved.
+class AdminShopEditScreen extends ConsumerStatefulWidget {
+  final ShopDetails shop;
+  const AdminShopEditScreen({super.key, required this.shop});
+
+  @override
+  ConsumerState<AdminShopEditScreen> createState() => _AdminShopEditScreenState();
+}
+
+class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
+  final _form = GlobalKey<FormState>();
+  late final _name = TextEditingController(text: widget.shop.shopName);
+  late final _owner = TextEditingController(text: widget.shop.ownerName);
+  late final _address = TextEditingController(text: widget.shop.address);
+  late final _mobile = TextEditingController(text: widget.shop.mobileNo);
+  late final _email = TextEditingController(text: widget.shop.email);
+  late final _pincode = TextEditingController(text: widget.shop.pincode);
+  late final _gstin = TextEditingController(text: widget.shop.gstin);
+  late final _limit = TextEditingController(text: _num(widget.shop.creditLimit));
+  late final _opening = TextEditingController(text: _num(widget.shop.openingBalance));
+  late String? _openingDate = widget.shop.openingBalanceDate?.substring(0, 10);
+  bool _saving = false;
+
+  static String _num(double? v) => v == null || v == 0 ? '' : v.toStringAsFixed(v % 1 == 0 ? 0 : 2);
+  static String? _blankToNull(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
+
+  @override
+  void dispose() {
+    for (final c in [_name, _owner, _address, _mobile, _email, _pincode, _gstin, _limit, _opening]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime.tryParse(_openingDate ?? '') ?? now,
+      firstDate: DateTime(2000),
+      lastDate: now,
+    );
+    if (picked != null) {
+      setState(() => _openingDate =
+          '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}');
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
+    final s = widget.shop;
+    final updated = ShopDetails(
+      shopId: s.shopId,
+      companyId: s.companyId,
+      regionId: s.regionId,
+      type: s.type,
+      shopName: _name.text.trim(),
+      ownerName: _blankToNull(_owner),
+      address: _blankToNull(_address),
+      mobileNo: _blankToNull(_mobile),
+      email: _blankToNull(_email),
+      pincode: _blankToNull(_pincode),
+      gstin: _blankToNull(_gstin)?.toUpperCase(),
+      creditLimit: double.tryParse(_limit.text.trim()),
+      openingBalance: double.tryParse(_opening.text.trim()) ?? 0,
+      openingBalanceDate: _openingDate,
+    );
+    setState(() => _saving = true);
+    try {
+      await ref.read(shopViewModelProvider.notifier)
+          .updateShop(updated, ref.read(adminloginViewModelProvider).companyId ?? '');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Shop updated'), backgroundColor: Colors.green));
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorMessage(e)), backgroundColor: Colors.red));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final gst = ref.watch(settingsProvider).gstEnabled;
+    final money = [FilteringTextInputFormatter.allow(RegExp(r'^-?\d*\.?\d{0,2}'))];
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Edit shop'), backgroundColor: _kOrange, foregroundColor: Colors.white),
+      body: Form(
+        key: _form,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _field(_name, 'Shop name', max: 50, check: (v) => v.isEmpty ? 'Shop name is required' : null),
+            _field(_owner, 'Owner name', max: 50),
+            _field(_address, 'Address', max: 250, lines: 2),
+            _field(_mobile, 'Mobile number', keyboard: TextInputType.phone,
+                check: (v) => v.isEmpty || RegExp(r'^[6-9]\d{9}$').hasMatch(v) ? null : '10-digit mobile number'),
+            _field(_email, 'Email', keyboard: TextInputType.emailAddress),
+            _field(_pincode, 'Pincode', max: 6, keyboard: TextInputType.number,
+                check: (v) => v.isEmpty || RegExp(r'^\d{6}$').hasMatch(v) ? null : '6 digits'),
+            // Kept as it is (not cleared) when GST is off and the field is hidden.
+            if (gst)
+              _field(_gstin, 'GSTIN', max: 15, caps: true,
+                  check: (v) => v.isEmpty || gstinValid(v.toUpperCase()) ? null : 'Invalid GSTIN. Check the 15 characters.'),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
+              child: Text('Credit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
+            _field(_limit, 'Credit limit (₹, empty = no limit)', keyboard: const TextInputType.numberWithOptions(decimal: true),
+                formatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))]),
+            _field(_opening, 'Opening balance (₹ the shop already owed)',
+                keyboard: const TextInputType.numberWithOptions(decimal: true, signed: true), formatters: money),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              title: const Text('Opening balance as of'),
+              subtitle: Text(_openingDate ?? 'Not set'),
+              trailing: const Icon(Icons.calendar_today_outlined),
+              onTap: _pickDate,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: _saving ? null : _save,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _kOrange,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: Text(_saving ? 'Saving…' : 'Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _field(TextEditingController c, String label,
+      {int? max, int lines = 1, bool caps = false, TextInputType? keyboard,
+      List<TextInputFormatter>? formatters, String? Function(String)? check}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextFormField(
+        controller: c,
+        maxLength: max,
+        maxLines: lines,
+        keyboardType: keyboard,
+        inputFormatters: formatters,
+        textCapitalization: caps ? TextCapitalization.characters : TextCapitalization.sentences,
+        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), counterText: ''),
+        validator: (v) => check?.call(v?.trim() ?? ''),
+      ),
+    );
+  }
+}

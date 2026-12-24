@@ -60,7 +60,33 @@ class ShopDetails {
   @JsonKey(name: 'type')
   final int? type;
 
+  // Billing fields (backend migration 016). state_code comes from the GSTIN
+  // on the server; credit limit and opening balance are set by the admin.
+  @JsonKey(name: 'gstin')
+  final String? gstin;
+
+  @JsonKey(name: 'state_code', includeToJson: false)
+  final String? stateCode;
+
+  @JsonKey(name: 'pincode')
+  final String? pincode;
+
+  @JsonKey(name: 'credit_limit')
+  final double? creditLimit;
+
+  @JsonKey(name: 'opening_balance')
+  final double? openingBalance;
+
+  @JsonKey(name: 'opening_balance_date')
+  final String? openingBalanceDate;
+
   ShopDetails({
+    this.gstin,
+    this.stateCode,
+    this.pincode,
+    this.creditLimit,
+    this.openingBalance,
+    this.openingBalanceDate,
     this.isDeleted,
     this.syncAction,
     this.localId,
@@ -130,6 +156,12 @@ class ShopDetails {
       isSynced: isSynced ?? this.isSynced,
       updatedAt: updatedAt ?? this.updatedAt,
       companyId: companyId,
+      gstin: gstin,
+      stateCode: stateCode,
+      pincode: pincode,
+      creditLimit: creditLimit,
+      openingBalance: openingBalance,
+      openingBalanceDate: openingBalanceDate,
     );
   }
 }

@@ -5,7 +5,8 @@ const { audit } = require('../lib/audit');
 const { assertOwned, assertShopFor } = require('./scope');
 
 const COLUMNS = `s.shop_id, s.shop_name, s.owner_name, s.address, s.mobile_no, s.email, s.region_id, s.created_by,
-  s.latitude, s.longitude, s.type, s.company_id, s.active_status, s.shop_image`;
+  s.latitude, s.longitude, s.type, s.company_id, s.active_status, s.shop_image,
+  s.gstin, s.state_code, s.pincode, s.price_list_id, s.credit_limit, s.opening_balance, s.opening_balance_date`;
 
 async function list(companyId) {
   const pool = await getPool();
@@ -56,19 +57,44 @@ async function create(user, b) {
   return { shopId, created: true, shopImage: b.shop_image };
 }
 
+// The billing columns (migration 016), as parameters on a request.
+const billingInputs = (req, b) => req
+  .input('gstin', sql.NVarChar(15), b.gstin ?? null).input('state', sql.Char(2), b.state_code ?? null)
+  .input('pin', sql.NVarChar(6), b.pincode ?? null).input('limit', sql.Decimal(12, 2), b.credit_limit ?? null)
+  .input('ob', sql.Decimal(12, 2), b.opening_balance ?? 0).input('obd', sql.Date, b.opening_balance_date ?? null);
+
 function insert(pool, user, b) {
-  return pool.request()
+  return billingInputs(pool.request(), b)
     .input('name', sql.NVarChar(50), b.shop_name).input('owner', sql.NVarChar(50), b.owner_name)
-    .input('addr', sql.NVarChar(50), b.address).input('m', sql.NVarChar(50), b.mobile_no)
+    .input('addr', sql.NVarChar(250), b.address).input('m', sql.NVarChar(50), b.mobile_no)
     .input('email', sql.NVarChar(50), b.email).input('region', sql.Int, b.region_id)
     .input('by', sql.Int, user.id).input('cid', sql.NVarChar(30), user.company_id)
     .input('img', sql.NVarChar(500), b.shop_image).input('lat', sql.Decimal(10, 6), b.latitude)
     .input('lng', sql.Decimal(10, 6), b.longitude).input('type', sql.Int, b.type)
     .input('cs', sql.NVarChar(64), b.client_shop_id)
     .query(`INSERT INTO dbo.shop_details (shop_name, owner_name, address, mobile_no, email, region_id, created_by,
-              company_id, shop_image, latitude, longitude, type, active_status, client_shop_id)
+              company_id, shop_image, latitude, longitude, type, active_status, client_shop_id,
+              gstin, state_code, pincode, credit_limit, opening_balance, opening_balance_date)
             OUTPUT inserted.shop_id
-            VALUES (@name, @owner, @addr, @m, @email, @region, @by, @cid, @img, @lat, @lng, @type, 0, @cs)`);
+            VALUES (@name, @owner, @addr, @m, @email, @region, @by, @cid, @img, @lat, @lng, @type, 0, @cs,
+              @gstin, @state, @pin, @limit, @ob, @obd)`);
+}
+
+// Admin edit (PUT /api/shops/:id): replaces the editable fields.
+async function update(user, shopId, b) {
+  const pool = await getPool();
+  if (b.region_id) await assertOwned(pool, 'region', b.region_id, user.company_id, 'region');
+  const r = await billingInputs(pool.request(), b)
+    .input('id', sql.Int, shopId).input('cid', sql.NVarChar(30), user.company_id)
+    .input('name', sql.NVarChar(50), b.shop_name).input('owner', sql.NVarChar(50), b.owner_name)
+    .input('addr', sql.NVarChar(250), b.address).input('m', sql.NVarChar(50), b.mobile_no)
+    .input('email', sql.NVarChar(50), b.email).input('region', sql.Int, b.region_id)
+    .query(`UPDATE dbo.shop_details SET shop_name = @name, owner_name = @owner, address = @addr, mobile_no = @m,
+              email = @email, region_id = @region, gstin = @gstin, state_code = @state, pincode = @pin,
+              credit_limit = @limit, opening_balance = @ob, opening_balance_date = @obd
+            WHERE shop_id = @id AND company_id = @cid AND active_status = 0`);
+  if (r.rowsAffected[0] !== 1) throw notFound('Shop not found');
+  await audit(user, 'shop.update', { entityId: shopId, label: b.shop_name, newValues: b });
 }
 
 async function setImage(user, shopId, url) {
@@ -92,4 +118,4 @@ async function remove(user, shopId) {
   await audit(user, 'shop.delete', { entityId: shopId, label: r.recordset[0].shop_name });
 }
 
-module.exports = { list, inRegion, create, setImage, remove };
+module.exports = { list, inRegion, create, update, setImage, remove };

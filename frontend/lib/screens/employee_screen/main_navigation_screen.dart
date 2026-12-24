@@ -81,6 +81,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
 
     Future.microtask(() async {
       await ref.read(adminloginViewModelProvider.notifier).loadFromStorage();
+      ref.read(settingsProvider.notifier).load(ref.read(adminloginViewModelProvider).companyId ?? '');
       final userId = ref.read(adminloginViewModelProvider).userId;
       if (userId != 0) {
         await ref

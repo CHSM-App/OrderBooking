@@ -25,16 +25,23 @@ class ShopImpl implements ShopRepository {
     await local.insertOrUpdate(newShop);
   }
 
-  // 🔹 UPDATE
-  // Future<void> updateShop(ShopDetails shop) async {
-
-  //   final updated = shop.copyWith(
-  //     isSynced: false,
-  //     syncAction: 'update',
-  //   );
-
-  //   await local.insertOrUpdate(updated);
-  // }
+  // 🔹 UPDATE (admin, online; the admin has no offline shop queue)
+  @override
+  Future<void> updateShop(ShopDetails shop) async {
+    await apiService.updateShop(shop.shopId!, {
+      'shop_name': shop.shopName,
+      'owner_name': shop.ownerName,
+      'address': shop.address,
+      'mobile_no': shop.mobileNo,
+      'email': shop.email,
+      'region_id': shop.regionId,
+      'gstin': shop.gstin,
+      'pincode': shop.pincode,
+      'credit_limit': shop.creditLimit,
+      'opening_balance': shop.openingBalance,
+      'opening_balance_date': shop.openingBalanceDate,
+    });
+  }
 
   // 🔹 DELETE (Soft delete)
   Future<void> deleteShop(ShopDetails shop) async {
@@ -65,6 +72,8 @@ class ShopImpl implements ShopRepository {
             shop.latitude,
             shop.longitude,
             shop.type,
+            shop.gstin,
+            shop.pincode,
             _fileFromPath(shop.shopSelfie),
           );
 

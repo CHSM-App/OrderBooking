@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
+import 'package:order_booking_app/domain/models/company_settings.dart';
 import 'package:order_booking_app/domain/models/shop_details.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:path_provider/path_provider.dart';
@@ -56,6 +57,8 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
   final _ownerNameController = TextEditingController();
   final _phoneController = TextEditingController();
   final _otpController = TextEditingController();
+  final _pincodeController = TextEditingController();
+  final _gstinController = TextEditingController();
 
   // ✅ Only store the selected regionId, not the Region object
   bool _isSaving = false;
@@ -153,8 +156,10 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
       latitude: latitude,
       longitude: longitude,
       shopSelfie: selfiePath,
-      type:_isGodownMode?2:1
-
+      type:_isGodownMode?2:1,
+      // The server checks the GSTIN's checksum and takes the state from it.
+      pincode: _pincodeController.text.trim().isEmpty ? null : _pincodeController.text.trim(),
+      gstin: _gstinController.text.trim().isEmpty ? null : _gstinController.text.trim().toUpperCase(),
     );
 
     try {
@@ -580,6 +585,24 @@ Future<void> _pickSelfieFromCamera() async {
                             label: "Address",
                             maxLines: 3),
                         const SizedBox(height: 14),
+                        _buildTextField(
+                            controller: _pincodeController,
+                            label: "Pincode",
+                            keyboardType: TextInputType.number,
+                            maxLength: 6,
+                            optionalCheck: (v) => RegExp(r'^\d{6}$').hasMatch(v) ? null : 'Pincode must be 6 digits'),
+                        const SizedBox(height: 14),
+                        // Only when the company charges GST (company settings).
+                        if (ref.watch(settingsProvider).gstEnabled) ...[
+                          _buildTextField(
+                              controller: _gstinController,
+                              label: "GSTIN",
+                              maxLength: 15,
+                              optionalCheck: (v) => gstinValid(v.toUpperCase())
+                                  ? null
+                                  : 'Invalid GSTIN. Check the 15 characters.'),
+                          const SizedBox(height: 14),
+                        ],
 
                         /// ✅ FIXED REGION DROPDOWN
                         /* regionState.when(
@@ -930,12 +953,15 @@ Future<void> _pickSelfieFromCamera() async {
     int maxLines = 1,
     TextInputType keyboardType = TextInputType.text,
     int? maxLength,
+    // Set for an optional field: empty is fine, anything else must pass it.
+    String? Function(String value)? optionalCheck,
   }) {
     return TextFormField(
       controller: controller,
       maxLines: maxLines,
       keyboardType: keyboardType,
       maxLength: maxLength,
+      textCapitalization: label == "GSTIN" ? TextCapitalization.characters : TextCapitalization.none,
       inputFormatters: label == "Phone Number"
           ? [
               FilteringTextInputFormatter.digitsOnly,
@@ -943,6 +969,10 @@ Future<void> _pickSelfieFromCamera() async {
             ]
           : null,
       validator: (value) {
+        if (optionalCheck != null) {
+          final v = value?.trim() ?? '';
+          return v.isEmpty ? null : optionalCheck(v);
+        }
         if (value == null || value.isEmpty) {
           return "$label is required";
         }
@@ -974,6 +1004,8 @@ Future<void> _pickSelfieFromCamera() async {
   void dispose() {
     _shopNameController.dispose();
     _addressController.dispose();
+    _pincodeController.dispose();
+    _gstinController.dispose();
     _ownerNameController.dispose();
     _phoneController.dispose();
     _otpController.dispose();

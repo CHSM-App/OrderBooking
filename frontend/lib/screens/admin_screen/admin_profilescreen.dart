@@ -8,6 +8,7 @@ import 'package:order_booking_app/presentation/viewModels/login_viewmodel.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_help_center.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_list.dart';
 import 'package:order_booking_app/screens/admin_screen/attendance_report.dart';
+import 'package:order_booking_app/screens/admin_screen/company_settings_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/employeelist_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
 import 'package:order_booking_app/screens/field_mode.dart';
@@ -281,6 +282,19 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
           _buildDeletedEmployeesCard(),
 
           const SizedBox(height: 16,),
+
+          // Company profile, GST / invoicing / stock switches, printing
+          _buildSupportCard(
+            icon: Icons.tune_rounded,
+            title: 'Company settings',
+            subtitle: 'GST, invoicing, stock, pricing and printing',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const CompanySettingsScreen()),
+            ),
+          ),
+
+          const SizedBox(height: 16),
 
           // Field work: the SO/ASM screens, under the admin's own name
           _buildSupportCard(

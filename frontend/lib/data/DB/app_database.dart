@@ -15,7 +15,7 @@ class AppDatabase {
 
     return openDatabase(
       path,
-      version: 10, // incremented version
+      version: 11, // 11: shop GSTIN + pincode (FEATURE_PLAN Phase 0)
       onCreate: (db, _) async {
         await _createOfflineVisitsTable(db);
         await _createShopsTable(db);
@@ -38,6 +38,10 @@ class AppDatabase {
           } catch (_) {
             // Column may already exist; ignore.
           }
+        }
+        if (oldVersion < 11) {
+          await db.execute('ALTER TABLE shops ADD COLUMN gstin TEXT');
+          await db.execute('ALTER TABLE shops ADD COLUMN pincode TEXT');
         }
       },
     );
@@ -79,6 +83,8 @@ class AppDatabase {
       shop_selfie TEXT,
       company_id TEXT,
         type INTEGER,
+      gstin TEXT,
+      pincode TEXT,
       is_synced INTEGER DEFAULT 0,
       is_deleted INTEGER DEFAULT 0,
       sync_action TEXT, -- create | update | delete

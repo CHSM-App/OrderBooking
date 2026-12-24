@@ -4,7 +4,7 @@
 const { sql, getPool } = require('../db');
 const { logger } = require('../logger');
 
-// Keep in sync with CK_audit_logs_event_type in db/migrations/004_audit_logs.sql.
+// Keep in sync with CK_audit_logs_event_type (latest: db/migrations/015_company_settings.sql).
 const EVENTS = new Set([
   'auth.login', 'auth.locked', 'auth.register', 'auth.token_reuse',
   'admin.create', 'admin.update', 'admin.delete',
@@ -14,6 +14,7 @@ const EVENTS = new Set([
   'product.save', 'product.subtype_delete',
   'order.create', 'order.deliver',
   'company.verify', 'company.set_paid', 'payment.record',
+  'settings.update', 'settings.logo',
 ]);
 
 // actor: req.user ({ kind, id, company_id }) or { kind: 'superadmin' | 'system' }

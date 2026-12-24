@@ -20,6 +20,7 @@ import 'package:order_booking_app/data/repositories/shop_impl.dart';
 import 'package:order_booking_app/data/repositories/login_impl.dart';
 import 'package:order_booking_app/data/repositories/auth_impl.dart';
 import 'package:order_booking_app/data/repositories/employee_impl.dart';
+import 'package:order_booking_app/data/repositories/settings_impl.dart';
 import 'package:order_booking_app/data/repositories/shop_visit.dart';
 import 'package:order_booking_app/domain/repository/checkin_repo.dart';
 import 'package:order_booking_app/domain/repository/orders_repo.dart';
@@ -31,6 +32,7 @@ import 'package:order_booking_app/domain/repository/shop_repo.dart';
 import 'package:order_booking_app/domain/repository/login_repo.dart';
 import 'package:order_booking_app/domain/repository/auth_repo.dart';
 import 'package:order_booking_app/domain/repository/employee_repo.dart';
+import 'package:order_booking_app/domain/repository/settings_repo.dart';
 import 'package:order_booking_app/domain/repository/shop_visit.dart';
 
 
@@ -105,4 +107,10 @@ final ordersRepositoryProvider = Provider<OrdersRepository>((ref) {
   final api = ApiService(dio);
   final local = OfflineOrderDao();
   return OrdersRepositoryImpl(api, local);
+});
+
+// Company settings (FEATURE_PLAN Phase 0)
+final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
+  final dio = ref.watch(dioProvider).value!;
+  return SettingsImpl(ApiService(dio));
 });

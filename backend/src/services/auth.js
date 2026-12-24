@@ -332,9 +332,9 @@ async function register(signupToken, body) {
   const v = require('../lib/validate');
   v.assert(
     v.str(body.admin_name, 'admin_name', { required: true, max: 50 }),
-    v.str(body.company_name, 'company_name', { required: true, max: 50 }),
+    v.str(body.company_name, 'company_name', { required: true, max: 100 }),
     v.email(body.email, 'email'),
-    v.str(body.address, 'address', { max: 50 }),
+    v.str(body.address, 'address', { max: 250 }),
     v.str(body.gstin_no, 'gstin_no', { max: 20, pattern: /^[0-9A-Z]{15}$/i, patternMsg: 'gstin_no must be a 15-character GSTIN' }),
   );
   let result;
@@ -348,9 +348,9 @@ async function register(signupToken, body) {
       const companyId = `C${String(next.recordset[0].n).padStart(5, '0')}`;
       await tx.request()
         .input('cid', sql.NVarChar(30), companyId)
-        .input('name', sql.NVarChar(50), body.company_name.trim())
+        .input('name', sql.NVarChar(100), body.company_name.trim())
         .input('gst', sql.NVarChar(20), v.blankToNull(body.gstin_no)?.toUpperCase() ?? null)
-        .input('addr', sql.NVarChar(50), v.blankToNull(body.address))
+        .input('addr', sql.NVarChar(250), v.blankToNull(body.address))
         .query(`INSERT INTO order_book.company (company_id, company_name, gstin_no, address, is_verified, active_status)
                 VALUES (@cid, @name, @gst, @addr, 1, 0)`);
       const admin = await tx.request()

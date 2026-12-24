@@ -28,9 +28,9 @@ router.put('/me', async (req, res) => {
   v.assert(
     v.str(b.admin_name, 'admin_name', { required: true, max: 50 }),
     v.email(b.email, 'email'),
-    v.str(b.company_name, 'company_name', { max: 50 }),
+    v.str(b.company_name, 'company_name', { max: 100 }),
     v.str(b.gstin_no, 'gstin_no', { max: 20, pattern: /^[0-9A-Z]{15}$/i, patternMsg: 'gstin_no must be a 15-character GSTIN' }),
-    v.str(b.address, 'address', { max: 50 }),
+    v.str(b.address, 'address', { max: 250 }),
   );
   await admins.updateMe(req.user, {
     admin_name: b.admin_name.trim(),

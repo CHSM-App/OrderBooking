@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/shop_viewmodel.dart';
 import 'package:order_booking_app/domain/models/shop_details.dart';
+import 'package:order_booking_app/screens/admin_screen/admin_shop_edit_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
 import 'package:order_booking_app/widgets/app_search_bar.dart';
 
@@ -152,7 +153,14 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _ShopDetailSheet(shop: shop),
+      builder: (sheetContext) => _ShopDetailSheet(
+        shop: shop,
+        onEdit: () {
+          Navigator.pop(sheetContext);
+          // The edit screen refreshes the list itself after saving.
+          Navigator.push(context, MaterialPageRoute(builder: (_) => AdminShopEditScreen(shop: shop)));
+        },
+      ),
     );
   }
 
@@ -777,7 +785,8 @@ class _ActiveChip extends StatelessWidget {
 // ══════════════════════════════════════════════════════════════════════════════
 class _ShopDetailSheet extends StatelessWidget {
   final ShopDetails shop;
-  const _ShopDetailSheet({required this.shop});
+  final VoidCallback onEdit;
+  const _ShopDetailSheet({required this.shop, required this.onEdit});
 
   @override
   Widget build(BuildContext context) {
@@ -944,11 +953,45 @@ class _ShopDetailSheet extends StatelessWidget {
                     label: 'Region',
                     value: shop.regionName!,
                   ),
+                if (shop.gstin != null)
+                  _DetailRow(icon: Icons.receipt_long_outlined, label: 'GSTIN', value: shop.gstin!),
+                if (shop.pincode != null)
+                  _DetailRow(icon: Icons.pin_drop_outlined, label: 'Pincode', value: shop.pincode!),
+                if (shop.creditLimit != null)
+                  _DetailRow(
+                    icon: Icons.account_balance_wallet_outlined,
+                    label: 'Credit limit',
+                    value: '₹${shop.creditLimit!.toStringAsFixed(2)}',
+                  ),
+                if ((shop.openingBalance ?? 0) != 0)
+                  _DetailRow(
+                    icon: Icons.history_outlined,
+                    label: 'Opening balance',
+                    value: '₹${shop.openingBalance!.toStringAsFixed(2)}'
+                        '${shop.openingBalanceDate != null ? ' (${shop.openingBalanceDate!.substring(0, 10)})' : ''}',
+                  ),
               ],
             ),
           ),
 
           const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: onEdit,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('Edit details'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _kPrimary,
+                  side: const BorderSide(color: _kPrimary),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: SizedBox(

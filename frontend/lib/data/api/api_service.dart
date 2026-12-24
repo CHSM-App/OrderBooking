@@ -5,6 +5,7 @@ import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/domain/models/attendance.dart';
 import 'package:order_booking_app/domain/models/auth_session.dart';
 import 'package:order_booking_app/domain/models/checkin_status.dart';
+import 'package:order_booking_app/domain/models/company_settings.dart';
 import 'package:order_booking_app/domain/models/employee.dart';
 import 'package:order_booking_app/domain/models/employeeMap.dart';
 import 'package:order_booking_app/domain/models/login_details.dart';
@@ -171,8 +172,14 @@ abstract class ApiService {
     @Part(name: "latitude") double? latitude,
     @Part(name: "longitude") double? longitude,
     @Part(name: "type") int? type,
+    @Part(name: "gstin") String? gstin,
+    @Part(name: "pincode") String? pincode,
     @Part(name: "image") File? image,
   );
+
+  /// Admin edit of a shop's details and billing fields (replaces the set; blank clears).
+  @PUT("api/shops/{id}")
+  Future<dynamic> updateShop(@Path("id") int shopId, @Body() Map<String, dynamic> body);
 
   @MultiPart()
   @POST("api/shops/{id}/image")
@@ -193,6 +200,18 @@ abstract class ApiService {
 
   @GET("api/products/report")
   Future<List<ProductData>> productReport();
+
+  // ── Company settings (FEATURE_PLAN Phase 0) ─────────────────────────────
+  @GET("api/settings")
+  Future<CompanySettings> getSettings();
+
+  /// Company owner only. Returns the saved settings.
+  @PUT("api/settings")
+  Future<CompanySettings> updateSettings(@Body() Map<String, dynamic> body);
+
+  @MultiPart()
+  @PUT("api/settings/logo")
+  Future<dynamic> uploadLogo(@Part(name: "image") File image);
 
   // ── Orders ──────────────────────────────────────────────────────────────
   @GET("api/orders")

@@ -37,10 +37,13 @@ async function updateMe(user, b) {
         .query('UPDATE dbo.admin_login SET admin_name = @name, email = @email WHERE admin_id = @id');
       if (user.is_owner) {
         await tx.request().input('cid', sql.NVarChar(30), user.company_id)
-          .input('cname', sql.NVarChar(50), b.company_name).input('gst', sql.NVarChar(20), b.gstin_no)
-          .input('addr', sql.NVarChar(50), b.address)
+          .input('cname', sql.NVarChar(100), b.company_name).input('gst', sql.NVarChar(20), b.gstin_no)
+          .input('addr', sql.NVarChar(250), b.address)
+          // With GST on, the GSTIN is owned by PUT /api/settings (it checks the
+          // checksum and sets state_code; CK_company_gst_needs_gstin forbids clearing it).
           .query(`UPDATE order_book.company
-                  SET company_name = COALESCE(@cname, company_name), gstin_no = @gst, address = @addr
+                  SET company_name = COALESCE(@cname, company_name), address = @addr,
+                      gstin_no = CASE WHEN gst_enabled = 1 THEN gstin_no ELSE @gst END
                   WHERE company_id = @cid`);
       }
     });

@@ -21,6 +21,8 @@ class ShopDao {
       'shop_selfie': shop.shopSelfie,
       'company_id': shop.companyId,
             'type': shop.type,
+      'gstin': shop.gstin,
+      'pincode': shop.pincode,
       'is_synced': shop.isSynced ? 1 : 0,
       'is_deleted': shop.isDeleted ?? false ? 1 : 0,
 
@@ -105,6 +107,8 @@ class ShopDao {
       shopSelfie: row['shop_selfie'],
       companyId: row['company_id'],
           type: row['type'],
+      gstin: row['gstin'],
+      pincode: row['pincode'],
       isSynced: row['is_synced'] == 1,
       isDeleted: row['is_deleted'] == 1,
   

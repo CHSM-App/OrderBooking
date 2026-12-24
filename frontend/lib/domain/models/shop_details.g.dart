@@ -7,6 +7,12 @@ part of 'shop_details.dart';
 // **************************************************************************
 
 ShopDetails _$ShopDetailsFromJson(Map<String, dynamic> json) => ShopDetails(
+  gstin: json['gstin'] as String?,
+  stateCode: json['state_code'] as String?,
+  pincode: json['pincode'] as String?,
+  creditLimit: (json['credit_limit'] as num?)?.toDouble(),
+  openingBalance: (json['opening_balance'] as num?)?.toDouble(),
+  openingBalanceDate: json['opening_balance_date'] as String?,
   isDeleted: json['is_deleted'] as bool?,
   syncAction: json['sync_Action'] as String?,
   localId: json['localId'] as String?,
@@ -51,4 +57,9 @@ Map<String, dynamic> _$ShopDetailsToJson(ShopDetails instance) =>
       'sync_Action': instance.syncAction,
       'is_deleted': instance.isDeleted,
       'type': instance.type,
+      'gstin': instance.gstin,
+      'pincode': instance.pincode,
+      'credit_limit': instance.creditLimit,
+      'opening_balance': instance.openingBalance,
+      'opening_balance_date': instance.openingBalanceDate,
     };

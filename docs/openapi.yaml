@@ -108,6 +108,52 @@ components:
         longitude: { type: number }
         type: { type: integer, enum: [1, 2], description: '1 shop, 2 distributor' }
         shop_image: { type: string, nullable: true }
+        gstin: { type: string, nullable: true, description: 'Valid GSTIN (checksum checked)' }
+        state_code: { type: string, nullable: true, description: 'From the GSTIN; null without one' }
+        pincode: { type: string, nullable: true, pattern: '^[0-9]{6}$' }
+        price_list_id: { type: integer, nullable: true }
+        credit_limit: { type: number, nullable: true, description: 'null = no limit' }
+        opening_balance: { type: number }
+        opening_balance_date: { type: string, format: date, nullable: true }
+    Settings:
+      type: object
+      description: 'Company profile and switches (order_book.company). PUT: keys left out keep their value; blank clears.'
+      properties:
+        company_id: { type: string, readOnly: true }
+        company_name: { type: string, maxLength: 100 }
+        address: { type: string, maxLength: 250, nullable: true }
+        gstin_no: { type: string, nullable: true, description: 'Checksum checked when set or when GST is on' }
+        state_code: { type: string, nullable: true, description: 'From the GSTIN when there is one' }
+        phone: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        fssai_no: { type: string, nullable: true, pattern: '^[0-9]{14}$' }
+        upi_id: { type: string, nullable: true }
+        logo_url: { type: string, nullable: true, readOnly: true }
+        invoice_prefix: { type: string, pattern: '^[A-Z0-9]{1,6}$' }
+        ta_rate_per_km: { type: number, nullable: true }
+        gst_enabled: { type: boolean, description: 'Needs gstin_no' }
+        invoicing_enabled: { type: boolean }
+        van_sales_enabled: { type: boolean, description: 'Needs invoicing_enabled' }
+        inventory_enabled: { type: boolean }
+        batch_tracking_enabled: { type: boolean, description: 'Needs inventory_enabled' }
+        round_off_enabled: { type: boolean }
+        staff_can_edit_price: { type: boolean }
+        print_settings:
+          type: object
+          description: Shaped by backend/src/lib/printSettings.js
+          properties:
+            default_paper: { type: string, enum: [a4, a5] }
+            show_logo: { type: boolean }
+            show_bank: { type: boolean }
+            show_upi_qr: { type: boolean, description: 'Needs upi_id' }
+            show_hsn_summary: { type: boolean }
+            show_mrp: { type: boolean }
+            show_signature: { type: boolean }
+            show_terms: { type: boolean }
+            terms_text: { type: string, maxLength: 500 }
+            bank:
+              type: object
+              properties: { account_name: { type: string }, account_no: { type: string }, bank_name: { type: string }, branch: { type: string }, ifsc: { type: string } }
     Product:
       type: object
       properties:
@@ -317,7 +363,8 @@ paths:
     get: { summary: All active shops (admin), responses: { '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Shop' } } } } } } }
     post:
       summary: Create (multipart; optional image; idempotent on localId)
-      requestBody: { content: { multipart/form-data: { schema: { type: object, required: [shop_name, type], properties: { localId: { type: string }, shop_name: { type: string }, owner_name: { type: string }, address: { type: string }, mobile_no: { type: string }, email: { type: string }, region_id: { type: integer }, latitude: { type: number }, longitude: { type: number }, type: { type: integer }, image: { type: string, format: binary } } } } } }
+      description: 'gstin and pincode from anyone; credit_limit, opening_balance and opening_balance_date are ignored unless the caller is an admin.'
+      requestBody: { content: { multipart/form-data: { schema: { type: object, required: [shop_name, type], properties: { localId: { type: string }, shop_name: { type: string }, owner_name: { type: string }, address: { type: string, maxLength: 250 }, mobile_no: { type: string }, email: { type: string }, region_id: { type: integer }, latitude: { type: number }, longitude: { type: number }, type: { type: integer }, gstin: { type: string }, pincode: { type: string }, credit_limit: { type: number }, opening_balance: { type: number }, opening_balance_date: { type: string, format: date }, image: { type: string, format: binary } } } } } }
       responses: { '201': { description: Created }, '200': { description: Already created } }
   /api/shops/by-region:
     get:
@@ -328,7 +375,23 @@ paths:
     post: { summary: Replace the shop photo (JPG/PNG, 5 MB), responses: { '201': { description: '{ image_url }' } } }
   /api/shops/{id}:
     parameters: [{ $ref: '#/components/parameters/Id' }]
+    put:
+      summary: Edit a shop's details and billing fields (admin). Replaces the editable set; blank clears.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [shop_name], properties: { shop_name: { type: string }, owner_name: { type: string }, address: { type: string, maxLength: 250 }, mobile_no: { type: string }, email: { type: string }, region_id: { type: integer }, gstin: { type: string }, pincode: { type: string }, credit_limit: { type: number }, opening_balance: { type: number }, opening_balance_date: { type: string, format: date } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
     delete: { summary: Deactivate a shop, responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } } }
+
+  /api/settings:
+    get: { summary: Company profile and switches (everyone in the company), responses: { '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } } } }
+    put:
+      summary: Change settings (company owner)
+      description: 'Error codes: GST_NEEDS_GSTIN, GSTIN_INVALID, VAN_NEEDS_INVOICING, BATCHES_NEED_INVENTORY.'
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
+      responses: { '200': { description: The saved settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' } }
+  /api/settings/logo:
+    put:
+      summary: Upload the company logo (company owner; multipart field "image", JPG/PNG, 5 MB)
+      responses: { '200': { description: '{ success, logo_url }' }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' } }
 
   /api/products:
     get: { responses: { '200': { description: Active products with units, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Product' } } } } } } }
@@ -362,7 +425,7 @@ paths:
     get:
       summary: Download an uploaded file of the caller's company
       parameters:
-        - { name: folder, in: path, required: true, schema: { type: string, enum: [shop_images, id_proofs] } }
+        - { name: folder, in: path, required: true, schema: { type: string, enum: [shop_images, id_proofs, logos] } }
         - { $ref: '#/components/parameters/CompanyId' }
         - { name: name, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f-]{36}\.(jpg|png|pdf)$' } }
       responses: { '200': { description: File }, '400': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }

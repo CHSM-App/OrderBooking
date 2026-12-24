@@ -9,6 +9,7 @@ import 'package:order_booking_app/domain/usecase/product_usecase.dart';
 import 'package:order_booking_app/domain/usecase/region.dart';
 
 import 'package:order_booking_app/domain/usecase/shop_usecase.dart';
+import 'package:order_booking_app/domain/usecase/settings_usecase.dart';
 import 'package:order_booking_app/domain/usecase/shop_visit.dart';
 import 'package:order_booking_app/presentation/providers/repository_provider.dart';
 
@@ -52,3 +53,7 @@ final regionUseCaseofflineProvider = Provider<RegionUsecaseoffline>((ref) {
 final ordersUsecaseProvider=Provider<OrderUsecase>((ref){
   final ordersRepo=ref.watch(ordersRepositoryProvider);
   return OrderUsecase(ordersRepo);});
+
+final settingsUsecaseProvider = Provider<SettingsUsecase>((ref) {
+  return SettingsUsecase(ref.watch(settingsRepositoryProvider));
+});

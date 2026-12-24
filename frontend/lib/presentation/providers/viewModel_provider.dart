@@ -15,7 +15,9 @@ import 'package:order_booking_app/presentation/viewModels/product_viewmodel.dart
 import 'package:order_booking_app/presentation/viewModels/region_viewmodel.dart';
 
 import 'package:order_booking_app/presentation/viewModels/shop_viewmodel.dart';
+import 'package:order_booking_app/presentation/viewModels/settings_viewmodel.dart';
 import 'package:order_booking_app/presentation/viewModels/shop_visit.dart';
+import 'package:order_booking_app/domain/models/company_settings.dart';
 
 final networkServiceProvider = Provider((ref) => NetworkService());
 
@@ -88,3 +90,8 @@ final ordersViewModelProvider =
 });
 
 
+
+/// Company settings and switches; [CompanySettings.defaults] until loaded.
+final settingsProvider = StateNotifierProvider<SettingsViewModel, CompanySettings>((ref) {
+  return SettingsViewModel(ref.watch(settingsUsecaseProvider));
+});

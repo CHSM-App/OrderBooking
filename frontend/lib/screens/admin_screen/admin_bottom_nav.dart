@@ -43,6 +43,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     Future.microtask(() async {
       final notifier = ref.read(adminloginViewModelProvider.notifier);
       await notifier.loadFromStorage();
+      ref.read(settingsProvider.notifier).load(ref.read(adminloginViewModelProvider).companyId ?? '');
 
       final mobileNo = ref.read(adminloginViewModelProvider).mobileNo;
       if (mobileNo != null && mobileNo.isNotEmpty) {

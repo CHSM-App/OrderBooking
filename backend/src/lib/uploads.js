@@ -21,6 +21,7 @@ const TYPES = {
 const FOLDERS = {
   shop_images: ['jpg', 'png'],
   id_proofs: ['jpg', 'png', 'pdf'],
+  logos: ['jpg', 'png'],
 };
 const NAME_RE = /^[0-9a-f-]{36}\.(jpg|png|pdf)$/;
 

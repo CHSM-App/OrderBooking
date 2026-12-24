@@ -61,6 +61,7 @@ app.use('/api/regions', require('./routes/regions'));
 app.use('/api/shops', require('./routes/shops'));
 app.use('/api/products', require('./routes/products'));
 app.use('/api/orders', require('./routes/orders'));
+app.use('/api/settings', require('./routes/settings'));
 app.use('/api/files', require('./routes/files'));
 
 app.use('/api', http.apiNotFound);
