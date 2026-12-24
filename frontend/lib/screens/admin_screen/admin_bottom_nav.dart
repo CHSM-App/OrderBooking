@@ -49,21 +49,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         await notifier.fetchAdminDetails(mobileNo);
       }
     });
-
-    ref.read(employeeloginViewModelProvider.notifier).getEmployeeList(
-          ref.read(adminloginViewModelProvider).companyId ?? '',
-        );
-
-    ref.read(ordersViewModelProvider.notifier).getOrderList(
-          ref.read(adminloginViewModelProvider).companyId ?? '',
-        );
-
-    final adminId = ref.read(adminloginViewModelProvider).userId;
-    if (adminId != 0) {
-      ref.read(productViewModelProvider.notifier).fetchProductList(
-            ref.read(adminloginViewModelProvider).companyId ?? '',
-          );
-    }
+    // Employees, orders and products: the IndexedStack below builds every tab
+    // at once and each tab loads its own list; Home reads those.
   }
 
   void navigateToTab(int index, {int ordersTab = 0}) {

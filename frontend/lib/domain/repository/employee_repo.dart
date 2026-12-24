@@ -14,7 +14,7 @@ abstract class EmployeeloginRepository {
 
   Future<List<EmployeeLogin>> fetchEmployeeInfo(String mobileNo);
 
-  Future<EmployeeLogin> deleteEmployee(int empId);
+  Future<void> deleteEmployee(int empId);
 
    Future<dynamic> checkMobileExists(String mobileNo, String companyId, int empId);
 

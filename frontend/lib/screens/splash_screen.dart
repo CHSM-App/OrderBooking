@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
+import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_bottom_nav.dart';
 import 'package:order_booking_app/screens/employee_screen/main_navigation_screen.dart';
 
@@ -17,7 +18,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
   @override
   void initState() {
     super.initState();
-    ref.read(tokenProvider.notifier).loadTokens();
     checkLogin();
   }
 
@@ -26,6 +26,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     final tokenState = ref.read(tokenProvider);
 
     if (tokenState.isLoggedIn) {
+      // The saved profile (company, user id, region) must be in place before
+      // any screen's initState loads data with it.
+      await ref.read(adminloginViewModelProvider.notifier).loadFromStorage();
+      if (!mounted) return;
       if (tokenState.roleId == 1) {
         Navigator.pushReplacement(
           context,

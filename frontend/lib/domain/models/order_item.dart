@@ -10,8 +10,10 @@ class OrderItem {
   @JsonKey(name:'product_name')
   final String? productName;
 
+  // Null: the product has no unit (units were removed from the app; the API
+  // rejects 0, so null is how "no unit" goes to and comes from the server).
   @JsonKey(name: 'sub_item_id')
-  final int subItemId;
+  final int? subItemId;
 
   @JsonKey(name: 'product_unit')
   final String productUnit;
@@ -32,7 +34,7 @@ class OrderItem {
     this.productName,
     this.measuringUnit,
     required this.productId,
-    required this.subItemId,
+    this.subItemId,
     required this.productUnit,
     required this.price,
     required this.quantity,

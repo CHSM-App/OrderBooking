@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/domain/models/attendance.dart';
-import 'package:order_booking_app/domain/models/employee.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -185,12 +184,8 @@ class _AttendanceReportPageState extends ConsumerState<AttendanceReportPage>
   @override
   Widget build(BuildContext context) {
     final attendanceState = ref.watch(employeeloginViewModelProvider);
-    final employees = attendanceState.employeeList.maybeWhen(
-      data: (list) => list,
-      orElse: () => const <EmployeeLogin>[],
-    );
     final roleFilteredReports = attendanceState.attendanceReport.maybeWhen(
-      data: (list) => _filterReportsByRole(list, employees),
+      data: _filterReportsByRole,
       orElse: () => const <AttendanceReport>[],
     );
 
@@ -217,9 +212,7 @@ class _AttendanceReportPageState extends ConsumerState<AttendanceReportPage>
                   child: attendanceState.attendanceReport.when(
                     loading: () => const _Loader(),
                     error:   (e, _) => _ErrorView(message: e.toString()),
-                    data:    (list) => _buildList(
-                      _filterReportsByRole(list, employees),
-                    ),
+                    data:    (list) => _buildList(_filterReportsByRole(list)),
                   ),
                 ),
               ],
@@ -357,20 +350,11 @@ class _AttendanceReportPageState extends ConsumerState<AttendanceReportPage>
   }
 
   // ── Employee list ────────────────────────────────────────────────────────────
-  List<AttendanceReport> _filterReportsByRole(
-    List<AttendanceReport> reports,
-    List<EmployeeLogin> employees,
-  ) {
-    if (widget.roleId == null || employees.isEmpty) return reports;
-
-    final roleEmployeeIds = employees
-        .where((e) => e.roleId == widget.roleId)
-        .map((e) => e.empId)
-        .whereType<int>()
-        .toSet();
-
-    if (roleEmployeeIds.isEmpty) return const <AttendanceReport>[];
-    return reports.where((r) => roleEmployeeIds.contains(r.empId)).toList();
+  // The report carries each person's role (1 = admin field work, 2 = SO,
+  // 3 = ASM), so no join with the staff list, which leaves admins out.
+  List<AttendanceReport> _filterReportsByRole(List<AttendanceReport> reports) {
+    if (widget.roleId == null) return reports;
+    return reports.where((r) => r.roleId == widget.roleId).toList();
   }
 
   Widget _buildList(List<AttendanceReport> list) {

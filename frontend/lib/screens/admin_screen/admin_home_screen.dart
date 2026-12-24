@@ -84,21 +84,10 @@ class _AdminHomePageState extends ConsumerState<AdminHomePage>
     return '${isNegative ? '-' : ''}\u20B9$remaining,$lastThree';
   }
 
+  // Employees, orders and products are loaded by their own tabs (the dashboard
+  // builds every tab at once); Home only reads them, and reloads on pull.
   @override
   Widget build(BuildContext context) {
-    ref.listen(adminloginViewModelProvider, (prev, next) {
-      final companyId = next.companyId;
-      if (companyId != null && companyId.isNotEmpty) {
-        ref
-            .read(employeeloginViewModelProvider.notifier)
-            .getEmployeeList(companyId);
-        ref.read(ordersViewModelProvider.notifier).getOrderList(companyId);
-        ref
-            .read(productViewModelProvider.notifier)
-            .fetchProductList(companyId);
-      }
-    });
-
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
       body: RefreshIndicator(
@@ -119,6 +108,7 @@ class _AdminHomePageState extends ConsumerState<AdminHomePage>
                   padding: const EdgeInsets.all(20),
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
+                      _buildLoadErrorBanner(),
                       _buildWelcomeSection(),
                       const SizedBox(height: 24),
                       _buildStatsOverview(),
@@ -130,6 +120,43 @@ class _AdminHomePageState extends ConsumerState<AdminHomePage>
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Load error banner ────────────────────────────────────────────────────────
+  // The stats below show 0 when a list failed to load; say so instead of
+  // looking empty.
+  Widget _buildLoadErrorBanner() {
+    final employees = ref.watch(employeeloginViewModelProvider).employeeList;
+    final products = ref.watch(productViewModelProvider).productList;
+    final orders = ref.watch(ordersViewModelProvider);
+    final failed = (employees.hasError && !employees.hasValue) ||
+        (products != null && products.hasError && !products.hasValue) ||
+        (orders.errorMessage != null && orders.orders == null);
+    if (!failed) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Material(
+        color: const Color(0xFFFFEBEE),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+          child: Row(
+            children: [
+              const Icon(Icons.error_outline_rounded, color: Color(0xFFD32F2F), size: 20),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  "Couldn't load some data.",
+                  style: TextStyle(color: Color(0xFFB71C1C), fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(onPressed: _onRefresh, child: const Text('Retry')),
+            ],
           ),
         ),
       ),

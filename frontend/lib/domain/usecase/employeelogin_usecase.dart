@@ -27,7 +27,7 @@ class EmployeeloginUsecase {
     return employeeloginRepository.fetchEmployeeInfo(mobileNo);
   }
 
-  Future<EmployeeLogin> deleteEmployee(int empId) {
+  Future<void> deleteEmployee(int empId) {
     return employeeloginRepository.deleteEmployee(empId);
   }
 

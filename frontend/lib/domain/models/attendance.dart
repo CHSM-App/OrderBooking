@@ -25,8 +25,12 @@ class AttendanceReport {
   @JsonKey(name: 'total_distance_km')
   final double? TotlaDistance;
 
+  @JsonKey(name: 'role_id')
+  final int? roleId;
+
   AttendanceReport({
     this.TotlaDistance,
+    this.roleId,
      this.empId,
      this.empName,
      this.totalWorkingDays,

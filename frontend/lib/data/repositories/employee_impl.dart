@@ -61,10 +61,10 @@ Future<List<EmployeeLogin>> fetchEmployeeInfo(String mobileNo) async {
 
 
   @override
-  Future<EmployeeLogin> deleteEmployee(int empId) async {
-    // Toggles active/inactive; the response carries success/active_status/message.
-    final res = await apiService.toggleEmployeeActive(empId);
-    return EmployeeLogin.fromJson(Map<String, dynamic>.from(res as Map));
+  Future<void> deleteEmployee(int empId) async {
+    // Toggles active/inactive. The reply is {success, active_status, message},
+    // not an employee record, so there is nothing to parse.
+    await apiService.toggleEmployeeActive(empId);
   }
 
   @override

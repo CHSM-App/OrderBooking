@@ -256,7 +256,7 @@ class OfflineOrderDao {
     return OrderItem(
       productId: row['product_id'] as int,
       productName: row['product_name'] as String?,
-      subItemId: row['sub_item_id'] as int,
+      subItemId: row['sub_item_id'] as int?,
       productUnit: row['product_unit'] as String,
       price: (row['price'] as num).toDouble(),
       quantity: row['quantity'] as int,

@@ -41,7 +41,8 @@ class OrdersRepositoryImpl implements OrdersRepository {
         final items = itemRows.map((r) {
           return OrderItem(
             productId: r['product_id'],
-            subItemId: r['sub_item_id'],
+            // Orders queued before the fix stored 0 for "no unit"; the API wants null.
+            subItemId: r['sub_item_id'] == 0 ? null : r['sub_item_id'],
             productUnit: r['product_unit'],
             price: r['price'],
             quantity: r['quantity'],
@@ -192,6 +193,16 @@ class OrdersRepositoryImpl implements OrdersRepository {
       serverIds,
       deliveredOn: deliveredOn,
     );
+  }
+
+  @override
+  Future<void> markDeliveredNow(List<int> orderIds) async {
+    // Same delivered_on as the employee path (offline_order_dao.insertDeliveredOrders): today, date only.
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day).toIso8601String();
+    await _apiService.markDelivered([
+      for (final id in orderIds) {'order_id': id, 'delivered_on': today},
+    ]);
   }
 
   Future<void> _syncDeliveredOrders() async {

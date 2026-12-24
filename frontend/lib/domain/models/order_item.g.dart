@@ -10,7 +10,7 @@ OrderItem _$OrderItemFromJson(Map<String, dynamic> json) => OrderItem(
   productName: json['product_name'] as String?,
   measuringUnit: json['measuring_unit'] as String?,
   productId: (json['product_id'] as num).toInt(),
-  subItemId: (json['sub_item_id'] as num).toInt(),
+  subItemId: (json['sub_item_id'] as num?)?.toInt(),
   productUnit: json['product_unit'] as String,
   price: (json['price'] as num).toDouble(),
   quantity: (json['quantity'] as num).toInt(),

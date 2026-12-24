@@ -19,4 +19,7 @@ abstract class OrdersRepository {
     List<int> serverIds, {
     DateTime? deliveredOn,
   });
+
+  /// Admin: marks server orders delivered today, online (no offline queue).
+  Future<void> markDeliveredNow(List<int> orderIds);
 }

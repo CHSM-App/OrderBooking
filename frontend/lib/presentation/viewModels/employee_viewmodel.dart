@@ -183,9 +183,10 @@ class EmployeeloginViewModel extends StateNotifier<EmployeeloginState> {
     try {
       await usecase.deleteEmployee(empId);
 
-      state = state.copyWith(employeeDetails: const AsyncValue.data([]));
+      state = state.copyWith(isLoading: false, employeeDetails: const AsyncValue.data([]));
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
+      rethrow; // the screen shows the real error instead of a false success
     }
   }
 

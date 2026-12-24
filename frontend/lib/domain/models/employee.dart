@@ -7,8 +7,9 @@
     @JsonKey(name: 'emp_name')
     final String? empName;
 
+    // Null for an admin's field-work account (it never signs in by OTP).
     @JsonKey(name: 'emp_mobile')
-    final String empMobile;
+    final String? empMobile;
 
     @JsonKey(name: 'emp_address')
     final String? empAddress;
@@ -60,7 +61,7 @@
  
   EmployeeLogin({
     this.empName,
-   required this.empMobile,
+    this.empMobile,
     this.empAddress,
     this.empEmail,
     this.regionId,

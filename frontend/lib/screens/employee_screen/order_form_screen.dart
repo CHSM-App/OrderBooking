@@ -27,25 +27,22 @@ class _ProductVariant {
   final Product product;
   final String displayLabel;
   final String unit;
-  final int subItemId;
   final int? quantityPerBox;
 
   _ProductVariant({
     required this.product,
     required this.displayLabel,
     required this.unit,
-    required this.subItemId,
     required this.quantityPerBox,
   });
 
-  String get uniqueKey =>
-      '${product.productId}_${subItemId}';
+  // Products have no units any more, so one line per product.
+  String get uniqueKey => '${product.productId}';
 }
 
 class _TempOrderItem {
   final int productId;
   final String productName;
-  final int subItemId;
   final String unit;
   final TextEditingController priceController;
   final TextEditingController quantityController;
@@ -53,7 +50,6 @@ class _TempOrderItem {
   _TempOrderItem({
     required this.productId,
     required this.productName,
-    required this.subItemId,
     required this.unit,
     String initialPrice = '',
     String initialQty = '',
@@ -122,7 +118,6 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
           product: p,
           displayLabel: p.productName ?? '',
           unit: p.productUnit ?? '',
-          subItemId: 0,
           quantityPerBox: p.quantityPerBox,
         ),
     ];
@@ -150,7 +145,6 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
         _orderItems[v.uniqueKey] = _TempOrderItem(
           productId: v.product.productId!,
           productName: v.displayLabel,
-          subItemId: v.subItemId,
           unit: v.unit,
         );
       }
@@ -200,7 +194,6 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
         .map((item) => OrderItem(
               productName: item.productName,
               productId: item.productId,
-              subItemId: item.subItemId,
               productUnit: item.unit,
               price: item.price,
               quantity: item.quantity,
@@ -567,8 +560,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
                       const Divider(height: 1, color: _AppColors.border),
                   itemBuilder: (_, i) => _EditableOrderRow(
                     item: items[i],
-                    onRemove: () => _removeItem(items[i].productId
-                        .toString() + '_' + items[i].subItemId.toString()),
+                    onRemove: () => _removeItem(items[i].productId.toString()),
                     onChanged: () => setState(() {}),
                   ),
                 ),

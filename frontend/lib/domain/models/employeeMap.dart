@@ -30,7 +30,7 @@ class EmployeeMap {
       empId: json['emp_id'] ?? 0,
       checkIn: json['checkIn'] ?? '',
       checkout: json['checkout'] ?? '',
-      total_distance_km: (json['total_distance_km']).toDouble(),
+      total_distance_km: (json['total_distance_km'] as num?)?.toDouble() ?? 0,
       checkInDate: DateTime.parse(json['checkInDate']),
       checkOutDate: DateTime.parse(json['checkOutDate']),
       shops: (json['shops'] as List<dynamic>? ?? [])
@@ -51,12 +51,14 @@ class EmployeeMap {
     };
   }
 
-  /// Helper: convert checkIn to LatLng
-  List<double> get checkInLatLng =>
-      checkIn.split(',').map((e) => double.parse(e)).toList();
+  /// "lat,lng" -> [lat, lng]; [] when there is no point (an automatic
+  /// check-out stores none). Callers skip anything that isn't 2 numbers.
+  List<double> get checkInLatLng => _latLng(checkIn);
 
-  List<double> get checkOutLatLng =>
-      checkout.split(',').map((e) => double.parse(e)).toList();
+  List<double> get checkOutLatLng => _latLng(checkout);
+
+  static List<double> _latLng(String pair) =>
+      pair.isEmpty ? const [] : pair.split(',').map(double.parse).toList();
 }
 
 class Shop {
@@ -88,8 +90,8 @@ class Shop {
       mobileNo: json['mobile_no'] ?? '',
       latitude: (json['latitude'] as num).toDouble(),
       longitude: (json['longitude'] as num).toDouble(),
-      punchIn: json['punchIn'],    // ADD
-      punchOut: json['punchOut'],  // ADD
+      punchIn: json['punchIn'] ?? '',
+      punchOut: json['punchOut'] ?? '',
     );
   }
 

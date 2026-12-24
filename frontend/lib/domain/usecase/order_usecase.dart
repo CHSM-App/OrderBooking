@@ -48,4 +48,7 @@ class OrderUsecase {
       deliveredOn: deliveredOn,
     );
   }
+
+  Future<void> markDeliveredNow(List<int> orderIds) =>
+      ordersRepository.markDeliveredNow(orderIds);
 }

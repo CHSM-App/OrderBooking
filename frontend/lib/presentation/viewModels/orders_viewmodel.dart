@@ -319,6 +319,13 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
     }
   }
 
+  /// Admin "Mark delivered": straight to the server, then a fresh list.
+  /// Throws so the screen can show what went wrong.
+  Future<void> markDeliveredNow(List<int> orderIds, String companyId) async {
+    await usecase.markDeliveredNow(orderIds);
+    await getOrderList(companyId, useCacheFirst: false);
+  }
+
   Future<void> markDeliveredByLocalIds(
     List<String> localIds,
     List<int> serverIds, {

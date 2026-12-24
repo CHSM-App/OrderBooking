@@ -7,6 +7,7 @@ import 'package:order_booking_app/presentation/providers/viewModel_provider.dart
 import 'package:order_booking_app/presentation/viewModels/login_viewmodel.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_help_center.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_list.dart';
+import 'package:order_booking_app/screens/admin_screen/attendance_report.dart';
 import 'package:order_booking_app/screens/admin_screen/employeelist_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
 import 'package:order_booking_app/screens/field_mode.dart';
@@ -287,6 +288,24 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
             title: 'Field work',
             subtitle: 'Take orders, deliver and check in at shops',
             onTap: () => startFieldWork(context, ref),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Admins' own field-work days (role 1 rows in the attendance report)
+          _buildSupportCard(
+            icon: Icons.event_available_outlined,
+            title: 'Admin attendance',
+            subtitle: 'Days worked in Field work',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => AttendanceReportPage(
+                  companyId: ref.read(adminloginViewModelProvider).companyId ?? '',
+                  roleId: 1,
+                ),
+              ),
+            ),
           ),
 
           const SizedBox(height: 16),

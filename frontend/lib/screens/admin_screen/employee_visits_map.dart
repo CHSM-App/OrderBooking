@@ -222,7 +222,7 @@ String _formatPunchTime(String? isoString) {
       }
     });
 
-    final initialTarget = activeRecord != null
+    final initialTarget = activeRecord != null && activeRecord!.checkInLatLng.length == 2
         ? LatLng(activeRecord!.checkInLatLng[0], activeRecord!.checkInLatLng[1])
         : const LatLng(15.9111120, 73.6958640);
 

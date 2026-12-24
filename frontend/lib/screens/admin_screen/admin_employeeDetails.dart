@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/domain/models/employee.dart';
@@ -158,7 +159,7 @@ class _EmployeeDetailsPageState extends ConsumerState<EmployeeDetailsPage> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text("Employee deleted successfully"),
+          content: Text(isInactive ? "Employee enabled" : "Employee deleted"),
           backgroundColor: MinimalTheme.successGreen,
           behavior: SnackBarBehavior.floating,
           shape:
@@ -177,7 +178,7 @@ class _EmployeeDetailsPageState extends ConsumerState<EmployeeDetailsPage> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.toString()),
+          content: Text(errorMessage(e)),
           backgroundColor: MinimalTheme.errorRed,
           behavior: SnackBarBehavior.floating,
           shape:
@@ -294,7 +295,7 @@ class _EmployeeDetailsPageState extends ConsumerState<EmployeeDetailsPage> {
                     _detailRow(
                       icon: Icons.phone_outlined,
                       label: "Mobile No",
-                      value: employee.empMobile,
+                      value: employee.empMobile ?? '',
                       color: MinimalTheme.successGreen,
                     ),
                     const Divider(height: 16, thickness: 0.5),

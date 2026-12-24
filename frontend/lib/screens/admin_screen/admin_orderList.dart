@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/orders_viewmodel.dart';
@@ -161,6 +162,36 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage> {
           ref.read(adminloginViewModelProvider).companyId ?? '',
           useCacheFirst: false,
         );
+  }
+
+  Future<void> _markDelivered(Order order) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Mark as delivered?'),
+        content: Text('${order.shopNamep ?? 'This order'} will be marked delivered today.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Mark delivered')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(ordersViewModelProvider.notifier).markDeliveredNow(
+            [order.serverOrderId!],
+            ref.read(adminloginViewModelProvider).companyId ?? '',
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Order marked delivered'), backgroundColor: Color(0xFF10B981)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(errorMessage(e)), backgroundColor: Colors.red),
+      );
+    }
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -601,6 +632,9 @@ Widget _buildGroupedList(
           order: order,
           orderNumber: numberMap[_orderKey(order)] ?? 0,
           responsive: r,
+          onDeliver: order.isDelivered != 1 && order.serverOrderId != null
+              ? () => _markDelivered(order)
+              : null,
         );
       },
     ),
@@ -1372,11 +1406,14 @@ class _OrderCard extends StatelessWidget {
   final Order order;
   final int orderNumber;
   final _Responsive responsive;
+  /// Shows a "Mark delivered" button when set (pending orders only).
+  final VoidCallback? onDeliver;
 
   const _OrderCard({
     required this.order,
     required this.orderNumber,
     required this.responsive,
+    this.onDeliver,
   });
 
   String _formatDate(String raw) {
@@ -1554,6 +1591,23 @@ class _OrderCard extends StatelessWidget {
                         size: r.isSmall ? 16 : 18, color: _kTextSecondary),
                   ],
                 ),
+
+                if (onDeliver != null) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: OutlinedButton.icon(
+                      onPressed: onDeliver,
+                      icon: const Icon(Icons.local_shipping_outlined, size: 16),
+                      label: const Text('Mark delivered'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _kPrimary,
+                        side: const BorderSide(color: _kPrimary),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
