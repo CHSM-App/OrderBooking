@@ -116,7 +116,7 @@ test('batches: first expiry first out, cost on the invoice, returns go back, sol
   assert.equal(Number(item.unit_cost), 5, 'Rs.60 a box of 12');
   const batches = (await request(app).get(`/api/stock/batches?sub_item_id=${id.subA}`).set(bearer(admin.accessToken))).body;
   assert.deepEqual(batches.map(b => [b.batch_no, b.qty_remaining]), [['LATE', 12]]);
-  const expiring = (await request(app).get('/api/stock/batches?days=36500').set(bearer(admin.accessToken))).body;
+  const expiring = (await request(app).get('/api/stock/batches?days=3650').set(bearer(admin.accessToken))).body;
   assert.ok(expiring.some(b => b.batch_no === 'LATE'));
 
   await request(app).put(`/api/purchases/${soon.body.purchase_id}`).set(bearer(admin.accessToken))

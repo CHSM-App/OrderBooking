@@ -279,7 +279,7 @@ describe('§4.2 attendance and tracking', () => {
     await track([p({ accuracy: null })]).expect(200);
     await q('DELETE FROM dbo.employee_tracking WHERE emp_id = @e', { e: id.so2 });
     const future = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
-    const res = await track([p({ recorded_at: future }), p({ recorded_at: 'garbage' }), p({ recorded_at: '2026-12-21T10:00:00-08:00' })]).expect(200);
+    const res = await track([p({ recorded_at: future }), p({ recorded_at: 'garbage' }), p({ recorded_at: '2099-12-21T10:00:00-08:00' })]).expect(200);
     assert.equal(res.body.accepted, 3);
     const rows = await q('SELECT recorded_at FROM dbo.employee_tracking WHERE emp_id = @e', { e: id.so2 });
     const nowWall = Date.now() + IST_MS;
