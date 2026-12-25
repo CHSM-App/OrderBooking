@@ -8,7 +8,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:order_booking_app/domain/models/product_data.dart';
 import 'package:order_booking_app/presentation/providers/usecase_provider.dart';
-import 'package:order_booking_app/presentation/viewmodels/product_viewmodel.dart';
+import 'package:order_booking_app/presentation/viewModels/product_viewmodel.dart';
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
 import 'package:share_plus/share_plus.dart' as share_plus;
 
