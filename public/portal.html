@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="robots" content="noindex"/>
+<title>Order from your supplier</title>
+<style>
+  :root{--brand:#e8720c;--ink:#1f2328;--muted:#6b7280;--line:#e5e7eb;--bg:#f6f7f9;--ok:#15803d;--bad:#b91c1c}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  header{background:var(--brand);color:#fff;padding:14px 16px}
+  header h1{margin:0;font-size:18px}
+  header p{margin:2px 0 0;opacity:.9;font-size:13px}
+  main{max-width:720px;margin:0 auto;padding:12px 16px 120px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;margin:10px 0}
+  .muted{color:var(--muted);font-size:13px}
+  .err{color:var(--bad);margin:8px 0 0;font-size:14px}
+  button{font-weight:600;font-size:15px;font-family:inherit;border:0;border-radius:8px;padding:11px 16px;cursor:pointer;background:var(--brand);color:#fff}
+  button.ghost{background:#fff;color:var(--brand);border:1px solid var(--brand)}
+  button:disabled{opacity:.55;cursor:default}
+  input,textarea{font:inherit;border:1px solid #cfd4dc;border-radius:8px;padding:9px 10px;width:100%}
+  input.qty{width:64px;text-align:center;padding:7px 4px}
+  nav{display:flex;gap:6px;margin:10px 0}
+  nav button{flex:1;background:#fff;color:var(--ink);border:1px solid var(--line)}
+  nav button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .prod h3{margin:0 0 6px;font-size:15px}
+  .unit{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px dashed var(--line)}
+  .unit .what{flex:1}
+  .unit label{font-size:11px;color:var(--muted);display:block;text-align:center}
+  .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:10px 16px}
+  .bar .in{max-width:720px;margin:0 auto;display:flex;align-items:center;gap:12px}
+  .bar .sum{flex:1}
+  .chip{display:inline-block;border-radius:99px;padding:1px 9px;font-size:12px;font-weight:600;background:#eef2ff;color:#3730a3}
+  .chip.accepted{background:#dcfce7;color:var(--ok)}.chip.rejected,.chip.cancelled{background:#fee2e2;color:var(--bad)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+  td.r,th.r{text-align:right}
+  .row{display:flex;justify-content:space-between;gap:8px}
+  .hide{display:none}
+  a{color:var(--brand)}
+</style>
+</head>
+<body>
+<header><h1 id="co">Order from your supplier</h1><p id="who"></p></header>
+<main>
+  <section id="signin" class="card">
+    <h2 style="margin-top:0;font-size:17px">Sign in</h2>
+    <p class="muted">We send a code on WhatsApp to your shop's mobile number on record.</p>
+    <button id="send" type="button">Send code</button>
+    <div id="codebox" class="hide" style="margin-top:12px">
+      <p id="sentto" class="muted"></p>
+      <input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"/>
+      <div style="margin-top:10px"><button id="verify" type="button">Continue</button></div>
+    </div>
+    <p id="signerr" class="err"></p>
+  </section>
+
+  <section id="app" class="hide">
+    <nav><button type="button" data-tab="order" class="on">Order</button><button type="button" data-tab="orders">My orders</button><button type="button" data-tab="account">Account</button></nav>
+    <div id="tab-order"></div>
+    <div id="tab-orders" class="hide"></div>
+    <div id="tab-account" class="hide"></div>
+  </section>
+</main>
+<div id="bar" class="bar hide"><div class="in">
+  <div class="sum"><b id="count">0 items</b><div class="muted" id="est"></div></div>
+  <button id="place" type="button" disabled>Place order</button>
+</div></div>
+<script src="/portal.js"></script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+const express = require('express');
+const orders = require('../services/orders');
+const ledger = require('../services/ledger');
+const { requireRole, requireField } = require('../middleware/auth');
+const v = require('../lib/validate');
+const orderInput = require('../lib/orderInput');
+
+const router = express.Router();
+
+router.get('/', requireRole('admin'), async (req, res) => {
+  res.json(await orders.listCompany(req.user.company_id));
+});
+
+router.get('/mine', requireField, async (req, res) => {
+  res.json(await orders.listMine(req.user));
+});
+
+// Body matches the app's Order model (lib/orderInput.js), plus order_date
+// and localOrderId (the offline id that makes a retry return the same order).
+router.post('/', async (req, res) => {
+  const b = req.body;
+  v.assert(
+    v.str(b.order_date, 'order_date', { max: 40 }),
+    v.clientId(b.localOrderId, 'localOrderId'),
+  );
+  const { orderId, created } = await orders.create(req.user, {
+    ...orderInput.parse(b),
+    order_date: v.blankToNull(b.order_date),
+    client_order_id: v.blankToNull(b.localOrderId),
+  });
+  res.status(created ? 201 : 200).json({
+    success: true, order_id: orderId, message: created ? 'Order placed successfully' : 'Order already placed',
+    warnings: await ledger.orderWarnings(req.user.company_id, orderId),
+  });
+});
+
+// Order approval (Phase 9), admin. Body: { note? } / { reason? } (the SO sees it).
+router.post('/:id/approve', requireRole('admin'), async (req, res) => {
+  v.assert(v.str(req.body.note, 'note', { max: 200 }));
+  await orders.decide(req.user, v.idParam(req.params.id), true, v.blankToNull(req.body.note));
+  res.json({ success: true, message: 'Order approved' });
+});
+
+router.post('/:id/reject', requireRole('admin'), async (req, res) => {
+  v.assert(v.str(req.body.reason, 'reason', { max: 190 }));
+  await orders.decide(req.user, v.idParam(req.params.id), false, v.blankToNull(req.body.reason));
+  res.json({ success: true, message: 'Order rejected' });
+});
+
+// Body: [{ order_id, delivered_on }] (as the app sends it). delivered_on is
+// stored as the wall time given (the admin picks a date), so no age window.
+router.post('/deliver', async (req, res) => {
+  const list = req.body;
+  v.assert(v.arr(list, 'deliveries', { min: 1, max: 500 }));
+  const deliveries = list.map((d, i) => {
+    v.assert(
+      v.id(d && d.order_id, `deliveries[${i}].order_id`, { required: true }),
+      v.str(d && d.delivered_on, `deliveries[${i}].delivered_on`, { required: true, max: 40 }),
+    );
+    const s = d.delivered_on.trim();
+    const parsed = new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(s) ? s : `${s.replace(' ', 'T')}Z`);
+    v.assert(Number.isNaN(parsed.getTime()) && `deliveries[${i}].delivered_on is not a valid date`);
+    return { order_id: Number(d.order_id), delivered_on: parsed };
+  });
+  await orders.markDelivered(req.user, deliveries);
+  res.json({ success: true, message: 'Orders marked delivered' });
+});
+
+// Body: { reason }. Admins any order; employees their own. Online only.
+router.post('/:id/cancel', async (req, res) => {
+  const orderId = v.idParam(req.params.id, 'order_id');
+  v.assert(v.str(req.body.reason, 'reason', { required: true, max: 200 }));
+  await orders.cancel(req.user, orderId, req.body.reason.trim());
+  res.json({ success: true, message: 'Order cancelled' });
+});
+
+module.exports = router;
