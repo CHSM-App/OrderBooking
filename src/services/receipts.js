@@ -21,7 +21,8 @@ async function findByClientId(requester, companyId, clientId) {
 }
 
 // b: { client_receipt_id?, receipt_no?, receipt_date?, shop_id, tenders:
-// [{ mode, amount, reference?, cheque_date? }], notes?, device_id? }.
+// [{ mode, amount, reference?, cheque_date? }], notes?, device_id?,
+// client_order_id? (the order it was taken for: with the order or at delivery) }.
 // Returns { receiptId, created }.
 async function create(user, b) {
   const pool = await getPool();
@@ -41,6 +42,13 @@ async function create(user, b) {
   try {
     receiptId = await withTransaction(async tx => {
       await assertShopFor(tx, user, b.shop_id);
+      // Taken for an order: once that order is on the server it must be this
+      // shop's (an order still queued offline is linked when it arrives).
+      if (b.client_order_id) {
+        const o = (await tx.request().input('cid', sql.NVarChar(30), user.company_id).input('co', sql.NVarChar(64), b.client_order_id)
+          .query('SELECT shop_id FROM order_book.orders WHERE company_id = @cid AND client_order_id = @co')).recordset[0];
+        if (o && o.shop_id !== b.shop_id) throw badRequest('That order is for another shop.', 'ORDER_OTHER_SHOP');
+      }
       let no = own;
       let receiptNo = b.receipt_no;
       if (!field) {
@@ -59,10 +67,13 @@ async function create(user, b) {
         .input('total', sql.Decimal(12, 2), toRupees(total))
         .input('client', sql.NVarChar(64), b.client_receipt_id ?? null).input('device', sql.NVarChar(64), b.device_id ?? null)
         .input('notes', sql.NVarChar(500), b.notes ?? null).input('token', sql.Char(16), receiptToken())
+        .input('order', sql.NVarChar(64), b.client_order_id ?? null)
         .query(`INSERT INTO order_book.shop_receipts (company_id, receipt_no, series, fy, seq, receipt_date, shop_id,
-                  employee_id, collected_by_kind, collected_by_id, total, client_receipt_id, device_id, notes, receipt_token)
+                  employee_id, collected_by_kind, collected_by_id, total, client_receipt_id, device_id, notes, receipt_token,
+                  client_order_id)
                 OUTPUT inserted.receipt_id
-                VALUES (@cid, @no, @series, @fy, @seq, @date, @shop, @emp, @kind, @by, @total, @client, @device, @notes, @token)`);
+                VALUES (@cid, @no, @series, @fy, @seq, @date, @shop, @emp, @kind, @by, @total, @client, @device, @notes, @token,
+                  @order)`);
       const id = r.recordset[0].receipt_id;
       for (const t of b.tenders) {
         await tx.request().input('id', sql.Int, id).input('mode', sql.NVarChar(10), t.mode)
@@ -109,7 +120,8 @@ async function list(user, q) {
               WHERE r.company_id = @cid AND (@emp IS NULL OR r.employee_id = @emp) AND (@shop IS NULL OR r.shop_id = @shop)
                 AND (@from IS NULL OR r.receipt_date >= @from) AND (@to IS NULL OR r.receipt_date <= @to)
                 AND (@status IS NULL OR r.status = @status)) x
-            ORDER BY receipt_date DESC, receipt_id DESC`);
+            ORDER BY receipt_date DESC, receipt_id DESC
+            OPTION (RECOMPILE)`); // a plan per filter set (see invoices.list)
   return r.recordset.map(shape);
 }
 

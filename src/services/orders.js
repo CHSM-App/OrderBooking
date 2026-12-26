@@ -1,7 +1,7 @@
 // Orders. Replaces sp_orders (INSERT_ORDER / INSERT_ORDER_ITEM / getOrders /
 // getOrderList / markDelivered). The old route inserted the order and each
 // line as separate, untransacted calls and trusted client totals.
-const { sql, getPool, withTransaction } = require('../db');
+const { sql, getPool, withTransaction, contains, insertRows } = require('../db');
 const { badRequest, notFound, conflict } = require('../lib/errors');
 const { audit } = require('../lib/audit');
 const { clientTimeIst, nowIst } = require('../lib/dates');
@@ -25,18 +25,35 @@ async function findByClientId(requester, companyId, clientOrderId) {
 
 // Catalogue rows for every line, scoped to the company: validation, the
 // name/unit snapshot, box size and tax. Throws 404/400 for a bad line.
+// One round trip for all the lines (was one per line).
 async function catalogueFor(tx, companyId, items) {
+  if (!items.length) return [];
+  const id = v => (v == null ? null : Number(v));
+  const pids = [...new Set(items.map(it => id(it.product_id)))];
+  const sids = [...new Set(items.map(it => id(it.sub_item_id)).filter(Boolean))];
+  const req = tx.request().input('cid', sql.NVarChar(30), companyId);
+  pids.forEach((p, i) => req.input(`p${i}`, sql.Int, p));
+  sids.forEach((s, i) => req.input(`s${i}`, sql.Int, s));
+  const r = await req.query(`
+    SELECT product_id, product_name, quantity_per_box AS product_qpb, hsn_code, tax_rate, price_inclusive_tax
+    FROM dbo.products WHERE company_id = @cid AND product_id IN (${pids.map((_, i) => `@p${i}`).join(', ')});
+    SELECT product_id, measuring_unit, available_unit, sub_item_id, quantity_per_box AS unit_qpb, mrp
+    FROM dbo.product_subitems WHERE sub_item_id IN (${sids.length ? sids.map((_, i) => `@s${i}`).join(', ') : 'NULL'});`);
+  const products = new Map(r.recordsets[0].map(p => [p.product_id, p]));
+  const unitsById = new Map(r.recordsets[1].map(u => [u.sub_item_id, u]));
   const cats = [];
   for (const [i, item] of items.entries()) {
-    const r = await tx.request().input('pid', sql.Int, item.product_id).input('sid', sql.Int, item.sub_item_id)
-      .input('cid', sql.NVarChar(30), companyId).query(`
-        SELECT p.product_name, p.quantity_per_box AS product_qpb, p.hsn_code, p.tax_rate, p.price_inclusive_tax,
-               ps.measuring_unit, ps.available_unit, ps.sub_item_id, ps.quantity_per_box AS unit_qpb, ps.mrp
-        FROM dbo.products p
-        LEFT JOIN dbo.product_subitems ps ON ps.sub_item_id = @sid AND ps.product_id = p.product_id
-        WHERE p.product_id = @pid AND p.company_id = @cid`);
-    const cat = r.recordset[0];
-    if (!cat) throw notFound(`Product ${item.product_id} not found`);
+    const p = products.get(id(item.product_id));
+    if (!p) throw notFound(`Product ${item.product_id} not found`);
+    // The unit only counts when it belongs to this product.
+    const found = item.sub_item_id ? unitsById.get(id(item.sub_item_id)) : null;
+    const u = found && found.product_id === p.product_id ? found : null;
+    const cat = {
+      product_name: p.product_name, product_qpb: p.product_qpb, hsn_code: p.hsn_code, tax_rate: p.tax_rate,
+      price_inclusive_tax: p.price_inclusive_tax, measuring_unit: u ? u.measuring_unit : null,
+      available_unit: u ? u.available_unit : null, sub_item_id: u ? u.sub_item_id : null,
+      unit_qpb: u ? u.unit_qpb : null, mrp: u ? u.mrp : null,
+    };
     if (item.sub_item_id && !cat.sub_item_id) throw notFound(`Product unit ${item.sub_item_id} not found`);
     cat.qpb = cat.unit_qpb || cat.product_qpb || null;
     if (item.loose_qty && !cat.qpb) throw badRequest(`items[${i}]: loose pieces need a product with a box size`);
@@ -117,29 +134,26 @@ async function insertOrder(tx, user, o) {
             VALUES (@emp, @shop, @date, @total, @cid, @delivered, CASE WHEN @delivered = 1 THEN @now END,
               @co, @now, @subtotal, @disc, @tax, @notes, @odpct, @odamt, @source)`);
   const id = r.recordset[0].order_id;
-  for (const [i, l] of o.lines.entries()) {
+  await insertRows(tx, 'order_book.order_items', ORDER_ITEM_COLUMNS, o.lines.map((l, i) => {
     const p = o.priced.lines[i];
     const cat = o.cats[i];
-    await tx.request().input('oid', sql.Int, id).input('pid', sql.Int, l.product_id).input('sid', sql.Int, l.sub_item_id)
-      .input('qty', sql.Int, l.quantity).input('price', sql.Decimal(10, 2), l.price)
-      .input('total', sql.Decimal(10, 2), toRupees(p.total))
-      .input('pname', sql.NVarChar(100), cat.product_name).input('mu', sql.NVarChar(50), cat.measuring_unit)
-      .input('au', sql.Decimal(10, 2), cat.available_unit)
-      .input('loose', sql.Int, l.loose_qty || 0).input('qpb', sql.Int, l.qty_per_box)
-      .input('list', sql.Decimal(10, 2), l.list_price).input('dpct', sql.Decimal(5, 2), l.discount_pct || 0)
-      .input('ldamt', sql.Decimal(12, 2), l.discount_amount || 0)
-      .input('damt', sql.Decimal(12, 2), toRupees(p.line_discount + p.order_discount))
-      .input('rate', sql.Decimal(5, 2), l.tax_rate).input('hsn', sql.NVarChar(8), l.hsn_code)
-      .input('taxable', sql.Decimal(12, 2), toRupees(p.taxable)).input('tax', sql.Decimal(12, 2), toRupees(p.tax))
-      .input('scheme', sql.Int, l.scheme_id ?? null)
-      .query(`INSERT INTO order_book.order_items (order_id, product_id, sub_item_id, quantity, price, total_price,
-                product_name, measuring_unit, available_unit, loose_qty, qty_per_box, list_price, discount_pct,
-                line_discount_amount, discount_amount, tax_rate, hsn_code, taxable_amount, tax_amount, scheme_id)
-              VALUES (@oid, @pid, @sid, @qty, @price, @total, @pname, @mu, @au, @loose, @qpb, @list, @dpct,
-                @ldamt, @damt, @rate, @hsn, @taxable, @tax, @scheme)`);
-  }
+    return [id, l.product_id, l.sub_item_id, l.quantity, l.price, toRupees(p.total), cat.product_name, cat.measuring_unit,
+      cat.available_unit, l.loose_qty || 0, l.qty_per_box, l.list_price, l.discount_pct || 0, l.discount_amount || 0,
+      toRupees(p.line_discount + p.order_discount), l.tax_rate, l.hsn_code, toRupees(p.taxable), toRupees(p.tax),
+      l.scheme_id ?? null];
+  }));
   return id;
 }
+
+const ORDER_ITEM_COLUMNS = [
+  ['order_id', sql.Int], ['product_id', sql.Int], ['sub_item_id', sql.Int], ['quantity', sql.Int],
+  ['price', sql.Decimal(10, 2)], ['total_price', sql.Decimal(10, 2)], ['product_name', sql.NVarChar(100)],
+  ['measuring_unit', sql.NVarChar(50)], ['available_unit', sql.Decimal(10, 2)], ['loose_qty', sql.Int],
+  ['qty_per_box', sql.Int], ['list_price', sql.Decimal(10, 2)], ['discount_pct', sql.Decimal(5, 2)],
+  ['line_discount_amount', sql.Decimal(12, 2)], ['discount_amount', sql.Decimal(12, 2)], ['tax_rate', sql.Decimal(5, 2)],
+  ['hsn_code', sql.NVarChar(8)], ['taxable_amount', sql.Decimal(12, 2)], ['tax_amount', sql.Decimal(12, 2)],
+  ['scheme_id', sql.Int],
+];
 
 // Order approval (Phase 9, migration 034): why an order placed by staff must
 // wait for an admin, or null. On only once the company sets an approval
@@ -220,9 +234,12 @@ const LINES_SQL = `
          oi.sub_item_id, oi.quantity, oi.price AS product_price, oi.total_price AS item_total_price,
          COALESCE(oi.measuring_unit, ps.measuring_unit) AS measuring_unit, COALESCE(oi.available_unit, ps.available_unit) AS available_unit,
          oi.loose_qty, oi.qty_per_box, oi.list_price, oi.discount_pct, oi.discount_amount, oi.tax_rate, oi.hsn_code,
-         oi.taxable_amount, oi.tax_amount, oi.scheme_id
+         oi.taxable_amount, oi.tax_amount, oi.scheme_id, ISNULL(pay.paid, 0) AS paid_amount
   FROM order_book.orders o
   JOIN order_book.order_items oi ON oi.order_id = o.order_id
+  -- Paid with the order or at delivery (receipts naming it; migration 035).
+  OUTER APPLY (SELECT SUM(r.total) AS paid FROM order_book.shop_receipts r
+               WHERE r.company_id = o.company_id AND r.client_order_id = o.client_order_id AND r.status = 'active') pay
   LEFT JOIN dbo.shop_details s ON s.shop_id = o.shop_id
   LEFT JOIN dbo.region rg ON rg.region_id = s.region_id
   LEFT JOIN dbo.employee_login e ON e.emp_id = o.employee_id
@@ -245,7 +262,8 @@ function group(rows) {
         is_delivered: r.is_delivered, delivered_on: r.delivered_on, localOrderId: r.client_order_id,
         status: statusOf(r), subtotal: r.subtotal, discount_total: r.order_discount_amount, tax_amount: r.order_tax_amount,
         notes: r.notes, cancelled_at: r.cancelled_at, cancel_reason: r.cancel_reason, invoice_id: r.invoice_id,
-        source: r.source, approval_status: r.approval_status, approval_reason: r.approval_reason, items: [],
+        source: r.source, approval_status: r.approval_status, approval_reason: r.approval_reason,
+        paid_amount: Number(r.paid_amount), items: [],
       });
     }
     orders.get(r.order_id).items.push({
@@ -260,21 +278,56 @@ function group(rows) {
   return [...orders.values()];
 }
 
-async function listCompany(companyId) {
+// The admin's list, newest first. q: { delivered (0|1), from, to (YYYY-MM-DD),
+// region (name), type (shop type), status ('pending_approval'), search,
+// limit, offset }. A page is `limit` orders with all their lines; no limit:
+// every order (apps from before paging). RECOMPILE: see invoices.list.
+// ponytail: offset paging, the app dedupes by id; keyset paging if rows shifting a page bites.
+async function listCompany(companyId, q = {}) {
   const pool = await getPool();
+  const search = q.search ?? null;
   const r = await pool.request().input('cid', sql.NVarChar(30), companyId)
-    .query(`${LINES_SQL} WHERE o.company_id = @cid ORDER BY o.order_date DESC, o.order_id DESC, oi.order_item_id`);
+    .input('delivered', sql.Bit, q.delivered ?? null)
+    .input('from', sql.Date, q.from ?? null).input('to', sql.Date, q.to ?? null)
+    .input('region', sql.NVarChar(100), q.region ?? null).input('type', sql.Int, q.type ?? null)
+    .input('pending', sql.Bit, q.status === 'pending_approval' ? 1 : null)
+    .input('q', sql.NVarChar(210), contains(search))
+    .input('qid', sql.Int, /^\d{1,9}$/.test(search ?? '') ? Number(search) : null)
+    .input('off', sql.Int, q.offset ?? 0).input('lim', sql.Int, q.limit ?? 2147483647)
+    .query(`WITH page AS (
+              SELECT o.order_id FROM order_book.orders o
+              LEFT JOIN dbo.shop_details s ON s.shop_id = o.shop_id
+              LEFT JOIN dbo.region rg ON rg.region_id = s.region_id
+              LEFT JOIN dbo.employee_login e ON e.emp_id = o.employee_id
+              WHERE o.company_id = @cid
+                AND EXISTS (SELECT 1 FROM order_book.order_items x WHERE x.order_id = o.order_id)
+                AND (@delivered IS NULL OR ISNULL(o.is_delivered, 0) = @delivered)
+                AND (@from IS NULL OR o.order_date >= @from) AND (@to IS NULL OR o.order_date < DATEADD(day, 1, @to))
+                AND (@region IS NULL OR rg.region_name = @region) AND (@type IS NULL OR s.type = @type)
+                AND (@pending IS NULL OR (o.approval_status = 'pending' AND o.cancelled_at IS NULL
+                     AND ISNULL(o.is_delivered, 0) = 0 AND o.invoice_id IS NULL))
+                AND (@q IS NULL OR o.order_id = @qid OR s.shop_name LIKE @q OR e.emp_name LIKE @q
+                     OR rg.region_name LIKE @q OR s.address LIKE @q
+                     OR EXISTS (SELECT 1 FROM order_book.order_items x LEFT JOIN dbo.products p ON p.product_id = x.product_id
+                                WHERE x.order_id = o.order_id AND COALESCE(x.product_name, p.product_name) LIKE @q))
+              ORDER BY o.order_date DESC, o.order_id DESC
+              OFFSET @off ROWS FETCH NEXT @lim ROWS ONLY)
+            ${LINES_SQL} WHERE o.order_id IN (SELECT order_id FROM page)
+            ORDER BY o.order_date DESC, o.order_id DESC, oi.order_item_id
+            OPTION (RECOMPILE)`);
   return group(r.recordset);
 }
 
-// The employee's orders in the current (India) calendar month.
+// The employee's orders in the current (India) calendar month, plus older
+// ones still open (booked, e.g. items held for the next visit).
 async function listMine(user) {
   const now = nowIst();
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const pool = await getPool();
   const r = await pool.request().input('emp', sql.Int, user.id).input('cid', sql.NVarChar(30), user.company_id)
     .input('from', sql.DateTime, monthStart)
-    .query(`${LINES_SQL} WHERE o.employee_id = @emp AND o.company_id = @cid AND o.order_date >= @from
+    .query(`${LINES_SQL} WHERE o.employee_id = @emp AND o.company_id = @cid
+              AND (o.order_date >= @from OR (o.cancelled_at IS NULL AND ISNULL(o.is_delivered, 0) = 0 AND o.invoice_id IS NULL))
             ORDER BY o.order_date DESC, o.order_id DESC, oi.order_item_id`);
   return group(r.recordset);
 }

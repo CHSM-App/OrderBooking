@@ -15,6 +15,7 @@ async function reset() {
   if (!/test/i.test(db)) throw new Error(`Refusing to reset database "${db}": its name must contain "test"`);
   await pool.request().batch(`
     UPDATE dbo.admin_login SET field_emp_id = NULL;
+    DELETE FROM order_book.staff_attendance; DELETE FROM order_book.staff;
     -- Orders and invoices point at each other; shops at price lists.
     UPDATE order_book.orders SET invoice_id = NULL; UPDATE dbo.shop_details SET price_list_id = NULL, distributor_id = NULL;
     DELETE FROM order_book.dispatch_invoices; DELETE FROM order_book.dispatches; DELETE FROM order_book.schemes;

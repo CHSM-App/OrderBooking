@@ -59,16 +59,64 @@ async function move(tx, user, m) {
             IF @batch IS NOT NULL UPDATE order_book.stock_batches SET qty_remaining = qty_remaining + @qty WHERE batch_id = @batch;`);
 }
 
-// The weighted-average purchase cost of a unit, per piece: free goods lower
-// it; GST counts only when it can't be claimed back. Null when never bought.
-async function averageCost(tx, companyId, subItemId) {
-  const r = await tx.request().input('cid', sql.NVarChar(30), companyId).input('sid', sql.Int, subItemId).query(`
-    SELECT SUM(pi.taxable_amount + CASE WHEN pb.itc_eligible = 1 THEN 0 ELSE pi.tax_amount END)
+// Sale movements in one statement per 400 (was three per movement).
+// base: { type, ref_type, ref_id, date }; moves: [{ sub_item_id, batch_id, qty, ref_line_id }].
+async function moveMany(tx, user, base, moves) {
+  for (let at = 0; at < moves.length; at += 400) {
+    const req = tx.request().input('cid', sql.NVarChar(30), user.company_id)
+      .input('type', sql.NVarChar(10), base.type).input('rt', sql.NVarChar(15), base.ref_type ?? null)
+      .input('rid', sql.Int, base.ref_id ?? null).input('date', sql.Date, base.date ?? todayIst())
+      .input('kind', sql.NVarChar(10), user.kind ?? null).input('by', sql.Int, user.id ?? null);
+    const values = moves.slice(at, at + 400).map((m, k) => {
+      req.input(`s${k}`, sql.Int, m.sub_item_id).input(`b${k}`, sql.Int, m.batch_id ?? null)
+        .input(`q${k}`, sql.Decimal(12, 3), m.qty).input(`l${k}`, sql.Int, m.ref_line_id ?? null);
+      return `(${k}, @s${k}, @b${k}, @q${k}, @l${k})`;
+    });
+    await req.query(`
+      DECLARE @m TABLE (n INT, sid INT, batch INT, qty DECIMAL(12, 3), rl INT);
+      INSERT INTO @m VALUES ${values.join(', ')};
+      INSERT INTO order_book.stock_movements (company_id, sub_item_id, batch_id, qty, type, ref_type, ref_id,
+        ref_line_id, movement_date, created_by_kind, created_by_id, note)
+        SELECT @cid, sid, batch, qty, @type, @rt, @rid, rl, @date, @kind, @by, NULL FROM @m ORDER BY n;
+      UPDATE ps SET stock_qty = ISNULL(ps.stock_qty, 0) + m.qty
+        FROM dbo.product_subitems ps JOIN (SELECT sid, SUM(qty) AS qty FROM @m GROUP BY sid) m ON m.sid = ps.sub_item_id;
+      UPDATE b SET qty_remaining = b.qty_remaining + m.qty
+        FROM order_book.stock_batches b
+        JOIN (SELECT batch, SUM(qty) AS qty FROM @m WHERE batch IS NOT NULL GROUP BY batch) m ON m.batch = b.batch_id;`);
+  }
+}
+
+// The weighted-average purchase cost of each unit, per piece: free goods
+// lower it; GST counts only when it can't be claimed back. Map sub_item_id ->
+// cost; a unit never bought is missing.
+async function averageCosts(tx, companyId, subItemIds) {
+  const req = tx.request().input('cid', sql.NVarChar(30), companyId);
+  subItemIds.forEach((id, i) => req.input(`s${i}`, sql.Int, id));
+  const r = await req.query(`
+    SELECT pi.sub_item_id,
+           SUM(pi.taxable_amount + CASE WHEN pb.itc_eligible = 1 THEN 0 ELSE pi.tax_amount END)
            / NULLIF(SUM(CASE WHEN pi.qty_per_box > 0 THEN pi.quantity * pi.qty_per_box + pi.loose_qty ELSE pi.quantity END
                         + pi.free_qty), 0) AS cost
     FROM order_book.purchase_bill_items pi JOIN order_book.purchase_bills pb ON pb.purchase_id = pi.purchase_id
-    WHERE pb.company_id = @cid AND pb.deleted_at IS NULL AND pi.sub_item_id = @sid`);
-  return r.recordset[0].cost == null ? null : Number(r.recordset[0].cost);
+    WHERE pb.company_id = @cid AND pb.deleted_at IS NULL
+      AND pi.sub_item_id IN (${subItemIds.map((_, i) => `@s${i}`).join(', ')})
+    GROUP BY pi.sub_item_id`);
+  return new Map(r.recordset.filter(x => x.cost != null).map(x => [x.sub_item_id, Number(x.cost)]));
+}
+
+// Open batches of each unit, locked, FEFO: Map sub_item_id -> [batch].
+async function openBatches(tx, subItemIds) {
+  const req = tx.request();
+  subItemIds.forEach((id, i) => req.input(`s${i}`, sql.Int, id));
+  const r = await req.query(`
+    SELECT sub_item_id, batch_id, batch_no, expiry_date, unit_cost, qty_remaining FROM order_book.stock_batches WITH (UPDLOCK)
+    WHERE sub_item_id IN (${subItemIds.map((_, i) => `@s${i}`).join(', ')}) AND qty_remaining > 0 ${FEFO}`);
+  const of = new Map();
+  for (const b of r.recordset) {
+    if (!of.has(b.sub_item_id)) of.set(b.sub_item_id, []);
+    of.get(b.sub_item_id).push({ ...b, qty_remaining: Number(b.qty_remaining) });
+  }
+  return of;
 }
 
 // The tracked units among [ids], locked for this transaction.
@@ -109,24 +157,27 @@ async function out(tx, user, refType, refId, lines, { allowNegative = false, dat
     }
   }
 
+  if (!tracked.length) return result;
+
+  // Batches and average costs read once for every line (were two queries a
+  // line); a unit on two lines: the second takes what the first left.
+  const sids = [...new Set(tracked.map(l => l.sub_item_id))];
+  const batchesOf = sw.batch_tracking_enabled ? await openBatches(tx, sids) : new Map();
+  const avgOf = await averageCosts(tx, user.company_id, sids);
+  const moves = [];
   for (const l of tracked) {
-    let batches = [];
-    let unbatched = stock.get(l.sub_item_id);
-    if (sw.batch_tracking_enabled) {
-      batches = (await tx.request().input('sid', sql.Int, l.sub_item_id).query(`
-        SELECT batch_id, batch_no, expiry_date, unit_cost, qty_remaining FROM order_book.stock_batches WITH (UPDLOCK)
-        WHERE sub_item_id = @sid AND qty_remaining > 0 ${FEFO}`)).recordset;
-      unbatched -= batches.reduce((s, b) => s + Number(b.qty_remaining), 0);
-    }
+    const batches = (batchesOf.get(l.sub_item_id) ?? []).filter(b => b.qty_remaining > 0);
+    const unbatched = stock.get(l.sub_item_id) - batches.reduce((s, b) => s + b.qty_remaining, 0);
     const plan = fefoPlan(l.units, unbatched, batches);
-    const base = { sub_item_id: l.sub_item_id, type: 'sale', ref_type: refType, ref_id: refId, ref_line_id: l.ref_line_id, date };
-    if (plan.unbatched + plan.short > 0) await move(tx, user, { ...base, qty: -(plan.unbatched + plan.short) });
-    for (const t of plan.takes) await move(tx, user, { ...base, batch_id: t.batch_id, qty: -t.take });
+    const base = { sub_item_id: l.sub_item_id, ref_line_id: l.ref_line_id };
+    if (plan.unbatched + plan.short > 0) moves.push({ ...base, qty: -(plan.unbatched + plan.short) });
+    for (const t of plan.takes) moves.push({ ...base, batch_id: t.batch_id, qty: -t.take });
     stock.set(l.sub_item_id, stock.get(l.sub_item_id) - l.units);
 
     // What it cost: the batches' own cost, the rest at the purchase average.
     const byId = new Map(batches.map(b => [b.batch_id, b]));
-    const avg = await averageCost(tx, user.company_id, l.sub_item_id);
+    for (const t of plan.takes) byId.get(t.batch_id).qty_remaining -= t.take;
+    const avg = avgOf.get(l.sub_item_id) ?? null;
     let cost = 0;
     let known = true;
     for (const t of plan.takes) {
@@ -143,6 +194,7 @@ async function out(tx, user, refType, refId, lines, { allowNegative = false, dat
     }).join(', ').slice(0, 100);
     result.set(l.ref_line_id, { unit_cost: known ? Math.round((cost / l.units) * 10000) / 10000 : null, batch_label: label || null });
   }
+  await moveMany(tx, user, { type: 'sale', ref_type: refType, ref_id: refId, date }, moves);
   return result;
 }
 

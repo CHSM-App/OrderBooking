@@ -1,5 +1,5 @@
 // Express app. Middleware order is deliberate:
-// security headers -> request context/logging -> static files -> CORS ->
+// security headers -> request context/logging -> compression -> static files -> CORS ->
 // body parsers (small default limit) -> health (own limiter) -> global
 // limiter -> /api routes -> JSON 404 / error handler -> page 404.
 const path = require('path');
@@ -19,6 +19,9 @@ app.set('trust proxy', config.trustProxy);
 app.use(http.securityHeaders);
 app.use(http.requestContext);
 app.use(http.requestLogger);
+// gzip responses (the invoice and order lists run to hundreds of KB). The live
+// feed (GET /api/events) sends Cache-Control: no-transform, which this skips.
+app.use(require('compression')());
 
 // Landing page build + superadmin panel (public/), and the legal pages that
 // Play Store listings link to at their historic URLs.
@@ -66,6 +69,7 @@ app.use('/api/account', require('./routes/account'));
 app.use('/api', require('./routes/notifications')); // /api/notifications, /api/events
 app.use('/api/employees', require('./routes/employees'));
 app.use('/api/attendance', require('./routes/attendance'));
+app.use('/api/staff', requireRole('admin'), require('./routes/staff')); // staff without the app (migration 036)
 app.use('/api/visits', require('./routes/visits'));
 app.use('/api/regions', require('./routes/regions'));
 app.use('/api', require('./routes/ledger')); // /api/shops/:id/ledger, /api/outstanding

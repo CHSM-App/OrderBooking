@@ -126,4 +126,77 @@ describe('van sales', () => {
     assert.equal(r.body.total_mismatch, true);
     assert.equal(r.body.total, 250);
   });
+
+  test('held items: the sale that delivers them closes their booked order, and nothing else', async () => {
+    const held = await placeOrder(4);
+    // The office invoiced this one while the phone was offline.
+    const invoiced = await placeOrder(1);
+    await request(app).post('/api/invoices').set(bearer(admin.accessToken)).send({ order_id: invoiced }).expect(201);
+    const shop2 = (await getPool().then(p => p.request().query(`INSERT INTO dbo.shop_details (shop_name, region_id, company_id, active_status, type)
+      OUTPUT inserted.shop_id SELECT N'Shop A3', region_id, company_id, 0, 1 FROM dbo.shop_details WHERE shop_id = ${id.shopA}`))).recordset[0].shop_id;
+    const otherShop = (await request(app).post('/api/orders').set(bearer(emp.accessToken))
+      .send({ shop_id: shop2, items: [{ product_id: id.productA, sub_item_id: id.subA, quantity: 1, price: 100 }] }).expect(201)).body.order_id;
+
+    await sale(`V${id.empA}/${yy()}/0003`, 'van-held', { close_order_ids: ['x'] }).expect(400);
+    const r = await sale(`V${id.empA}/${yy()}/0003`, 'van-held', { close_order_ids: [held, invoiced, otherShop] }).expect(201);
+    const mine = (await request(app).get('/api/orders/mine').set(bearer(emp.accessToken))).body;
+    const of = orderId => mine.find(o => o.order_id === orderId);
+    assert.equal(of(held).status, 'cancelled');
+    assert.equal(of(held).cancel_reason, `Delivered on invoice V${id.empA}/${yy()}/0003`);
+    assert.equal(of(invoiced).status, 'invoiced', 'no longer open: left alone, and the sale still stands');
+    assert.equal(of(otherShop).status, 'booked', 'another shop');
+
+    const note = (await request(app).get('/api/notifications').set(bearer(admin.accessToken))).body
+      .find(n => n.type === 'invoice.van' && n.ref_id === r.body.invoice_id);
+    assert.match(note.body, new RegExp(`#${invoiced}.*double delivery`));
+    assert.doesNotMatch(note.body, new RegExp(`#${held}\\b`));
+  });
+
+  test('an open order from an earlier month still reaches the phone', async () => {
+    const open = await placeOrder();
+    const closed = await placeOrder();
+    await getPool().then(p => p.request().query(`
+      UPDATE order_book.orders SET order_date = DATEADD(MONTH, -2, order_date) WHERE order_id IN (${open}, ${closed});
+      UPDATE order_book.orders SET cancelled_at = SYSUTCDATETIME() WHERE order_id = ${closed};`));
+    const mine = (await request(app).get('/api/orders/mine').set(bearer(emp.accessToken))).body;
+    assert.ok(mine.some(o => o.order_id === open), 'still booked: held for the next visit');
+    assert.ok(!mine.some(o => o.order_id === closed), 'closed and older than this month');
+  });
+});
+
+describe('paged lists', () => {
+  const get = (path, qs) => request(app).get(`${path}?${qs}`).set(bearer(admin.accessToken)).expect(200).then(r => r.body);
+
+  test('invoices: pages follow the full list without overlap; q finds by number or shop', async () => {
+    const all = await get('/api/invoices', '');
+    assert.ok(all.length >= 3, 'earlier tests made invoices');
+    const pages = [...await get('/api/invoices', 'limit=2'), ...await get('/api/invoices', 'limit=2&offset=2')];
+    assert.deepEqual(pages.map(i => i.invoice_id), all.slice(0, 4).map(i => i.invoice_id));
+    const byNo = await get('/api/invoices', `q=${encodeURIComponent(all[0].invoice_no)}&limit=50`);
+    assert.ok(byNo.some(i => i.invoice_id === all[0].invoice_id));
+    assert.equal((await get('/api/invoices', 'q=Shop%20A')).length, all.length);
+    assert.equal((await get('/api/invoices', 'q=100%25')).length, 0, 'a % in q is literal');
+    await request(app).get('/api/invoices?limit=101').set(bearer(admin.accessToken)).expect(400);
+  });
+
+  test('orders: a page is whole orders with all their lines; filters', async () => {
+    const all = await get('/api/orders', '');
+    const [p1] = await get('/api/orders', 'limit=1');
+    const [p2] = await get('/api/orders', 'limit=1&offset=1');
+    assert.deepEqual([p1.order_id, p2.order_id], all.slice(0, 2).map(o => o.order_id));
+    assert.deepEqual(p1.items, all[0].items);
+    const delivered = await get('/api/orders', 'delivered=1');
+    assert.ok(delivered.length && delivered.every(o => o.is_delivered === 1));
+    assert.ok((await get('/api/orders', `q=${all[0].order_id}`)).some(o => o.order_id === all[0].order_id));
+    assert.equal((await get('/api/orders', 'q=Tea')).length, all.length, 'by product name');
+    assert.equal((await get('/api/orders', 'type=2')).length, 0, 'Shop A is a shop, not a distributor');
+  });
+
+  test("dashboard: today's orders by outlet type", async () => {
+    const d = await get('/api/reports/dashboard', '');
+    assert.equal(d.so_taken, d.orders, 'every outlet here is a shop (type 1)');
+    assert.equal(d.so_taken_value, d.orders_value);
+    assert.equal(d.asm_taken, 0);
+    assert.ok(d.month_delivered_value >= d.so_delivered_value);
+  });
 });

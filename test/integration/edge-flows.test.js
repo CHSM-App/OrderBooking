@@ -160,17 +160,17 @@ describe('§4.1 orders', () => {
     }
   });
 
-  test('/orders/mine is the India calendar month: 1 minute before the 1st is out, 1 minute after is in', async () => {
+  test('/orders/mine is the India calendar month (1 minute before the 1st is out, 1 minute after is in), plus older open orders', async () => {
     const nowWall = new Date(Date.now() + IST_MS);
     const monthStart = Date.UTC(nowWall.getUTCFullYear(), nowWall.getUTCMonth(), 1);
-    for (const [ms, tag] of [[monthStart - 60000, 'before'], [monthStart + 60000, 'after']]) {
+    for (const [ms, tag, delivered] of [[monthStart - 60000, 'before', 1], [monthStart + 60000, 'after', 1], [monthStart - 60000, 'open', 0]]) {
       await q(`INSERT INTO order_book.orders (employee_id, shop_id, order_date, total_price, company_id, is_delivered, client_order_id)
-               VALUES (@e, @s, @d, 1, 'C00001', 0, @c);
+               VALUES (@e, @s, @d, 1, 'C00001', @del, @c);
                INSERT INTO order_book.order_items (order_id, product_id, quantity, price, total_price) VALUES (SCOPE_IDENTITY(), @p, 1, 1, 1);`,
-      { e: id.so2, s: id.shopA, d: new Date(ms), c: `month-${tag}`, p: id.productA });
+      { e: id.so2, s: id.shopA, d: new Date(ms), del: delivered, c: `month-${tag}`, p: id.productA });
     }
     const mine = await request(app).get('/api/orders/mine').set(so2).expect(200);
-    assert.deepEqual(mine.body.map(o => o.localOrderId).filter(x => x && x.startsWith('month-')), ['month-after']);
+    assert.deepEqual(mine.body.map(o => o.localOrderId).filter(x => x && x.startsWith('month-')).sort(), ['month-after', 'month-open']);
   });
 
   test('delivery: bad lists and dates -> 400; someone else\'s order -> 404; a bad last entry rolls back the batch', async () => {

@@ -7,8 +7,24 @@ const orderInput = require('../lib/orderInput');
 
 const router = express.Router();
 
+const DATE = { pattern: /^\d{4}-\d{2}-\d{2}$/, patternMsg: 'must be YYYY-MM-DD' };
+
+// Query (all optional): delivered (0|1), from, to (YYYY-MM-DD), region (name),
+// type (1 shop, 2 distributor), status (pending_approval), q (order no., shop,
+// employee, region, address, product), limit + offset (a page; without limit, every order).
 router.get('/', requireRole('admin'), async (req, res) => {
-  res.json(await orders.listCompany(req.user.company_id));
+  const q = req.query;
+  v.assert(
+    v.oneOf(q.delivered, 'delivered', [0, 1]), v.str(q.from, 'from', DATE), v.str(q.to, 'to', DATE),
+    v.str(q.region, 'region', { max: 100 }), v.oneOf(q.type, 'type', [1, 2]),
+    v.oneOf(q.status, 'status', ['pending_approval']), v.str(q.q, 'q', { max: 100 }),
+    v.int(q.limit, 'limit', { min: 1, max: 100 }), v.int(q.offset, 'offset', { min: 0, max: 1000000 }),
+  );
+  const n = val => (v.isBlank(val) ? null : Number(val));
+  res.json(await orders.listCompany(req.user.company_id, {
+    delivered: n(q.delivered), from: v.blankToNull(q.from), to: v.blankToNull(q.to), region: v.blankToNull(q.region),
+    type: n(q.type), status: v.blankToNull(q.status), search: v.blankToNull(q.q), limit: n(q.limit), offset: n(q.offset),
+  }));
 });
 
 router.get('/mine', requireField, async (req, res) => {

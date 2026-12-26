@@ -6,7 +6,7 @@ const v = require('../lib/validate');
 const router = express.Router();
 
 const DATE = { pattern: /^\d{4}-\d{2}-\d{2}$/, patternMsg: 'must be YYYY-MM-DD' };
-const MODES = ['cash', 'upi', 'cheque', 'bank', 'other'];
+const MODES = ['cash', 'upi', 'card', 'cheque', 'bank', 'other'];
 
 // Query: shop_id, from, to, employee_id, status. Employees see their own.
 router.get('/', async (req, res) => {
@@ -39,6 +39,7 @@ router.post('/', async (req, res) => {
     v.id(b.shop_id, 'shop_id', { required: true }),
     v.str(b.notes, 'notes', { max: 500 }),
     v.str(b.device_id, 'device_id', { max: 64 }),
+    v.clientId(b.client_order_id, 'client_order_id'),
     v.arr(tenders, 'tenders', { min: 1, max: 5 }),
     ...(Array.isArray(tenders) ? tenders.flatMap((t, i) => [
       v.oneOf(t && t.mode, `tenders[${i}].mode`, MODES, { required: true }),
@@ -56,7 +57,7 @@ router.post('/', async (req, res) => {
   const r = await receipts.create(req.user, {
     client_receipt_id: v.blankToNull(b.client_receipt_id), receipt_no: v.blankToNull(b.receipt_no),
     receipt_date: v.blankToNull(b.receipt_date), shop_id: Number(b.shop_id), notes: v.blankToNull(b.notes),
-    device_id: v.blankToNull(b.device_id),
+    device_id: v.blankToNull(b.device_id), client_order_id: v.blankToNull(b.client_order_id),
     tenders: tenders.map(t => ({
       mode: t.mode, amount: Number(t.amount), reference: v.blankToNull(t.reference), cheque_date: v.blankToNull(t.cheque_date),
     })),

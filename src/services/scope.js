@@ -14,6 +14,7 @@ const TABLES = {
   order: ['order_book.orders', 'order_id'],
   price_list: ['order_book.price_lists', 'price_list_id'],
   invoice: ['order_book.invoices', 'invoice_id'],
+  staff: ['order_book.staff', 'staff_id'],
 };
 
 // requester: a pool or a transaction (anything with .request()).
