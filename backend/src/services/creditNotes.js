@@ -175,7 +175,8 @@ async function list(user, q) {
               WHERE c.company_id = @cid AND (@emp IS NULL OR c.employee_id = @emp) AND (@shop IS NULL OR c.shop_id = @shop)
                 AND (@inv IS NULL OR c.invoice_id = @inv) AND (@from IS NULL OR c.cn_date >= @from)
                 AND (@to IS NULL OR c.cn_date <= @to) AND (@status IS NULL OR c.status = @status)) x
-            ORDER BY cn_date DESC, cn_id DESC`);
+            ORDER BY cn_date DESC, cn_id DESC
+            OPTION (RECOMPILE)`); // a plan per filter set (see invoices.list)
   return r.recordset;
 }
 

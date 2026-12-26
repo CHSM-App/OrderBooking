@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/orders_viewmodel.dart';
@@ -47,16 +48,10 @@ class _HomePageState extends ConsumerState<HomePage>
 
     Future.microtask(() {
       final userId    = ref.read(adminloginViewModelProvider).userId;
-      final companyId = ref.read(adminloginViewModelProvider).companyId ?? '';
 
-      // ── Load this employee's orders so today's stat counts are populated ──
-      ref
-          .read(ordersViewModelProvider.notifier)
-          .getEmployeeOrders(userId);
-
-      ref
-          .read(regionofflineViewModelProvider.notifier)
-          .fetchRegionList(companyId);
+      // Orders (today's stat counts) and regions load in the Orders and Shops
+      // tabs, which the navigation builds with this one: loading them here
+      // too downloaded both twice, and the two order lists raced.
       ref.read(visitViewModelProvider.notifier).purgeOldSyncedVisits();
       ref
           .read(visitViewModelProvider.notifier)
@@ -78,10 +73,11 @@ class _HomePageState extends ConsumerState<HomePage>
     try {
       final userId = ref.read(adminloginViewModelProvider).userId;
 
-      // Refresh orders as well so counts stay current
+      // Refresh orders as well so counts stay current (the same list the
+      // Orders tab shows: synced plus still queued on this phone).
       await ref
           .read(ordersViewModelProvider.notifier)
-          .getEmployeeOrders(userId);
+          .getAllOrders(userId);
 
       await ref
           .read(visitViewModelProvider.notifier)
@@ -119,8 +115,11 @@ class _HomePageState extends ConsumerState<HomePage>
                       const SizedBox(height: 16),
                       CollectedTodayCard(key: ValueKey(_refreshes)),
                       // Today's beat and this month's target (Phase 9); hidden when none.
-                      TodayBeatCard(key: ValueKey('beat$_refreshes')),
-                      MyTargetCard(key: ValueKey('target$_refreshes')),
+                      // Beats and targets can't be set up yet, so don't ask the server.
+                      if (showUnfinishedFeatures) ...[
+                        TodayBeatCard(key: ValueKey('beat$_refreshes')),
+                        MyTargetCard(key: ValueKey('target$_refreshes')),
+                      ],
                       const SizedBox(height: 24),
                       _buildQuickActions(context),
                       const SizedBox(height: 24),

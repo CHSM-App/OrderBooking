@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/constant.dart';
@@ -8,6 +10,7 @@ import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/data/local/offline_invoice_dao.dart';
 import 'package:order_booking_app/domain/models/invoice.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
+import 'package:order_booking_app/screens/payment_sheet.dart';
 
 const _kOrange = Color(0xFFE8720C);
 const _kRed = Color(0xFFDC2626);
@@ -46,6 +49,7 @@ class InvoicesScreen extends ConsumerStatefulWidget {
 class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
   bool _showCancelled = false;
   final _search = TextEditingController();
+  Timer? _debounce;
 
   @override
   void initState() {
@@ -55,16 +59,26 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _load() => ref.read(invoiceProvider.notifier).load({'status': _showCancelled ? 'cancelled' : 'active'});
+  // Search runs on the server (the list is paged); typing waits for a pause.
+  Future<void> _load() {
+    final q = _search.text.trim();
+    return ref.read(invoiceProvider.notifier).load({'status': _showCancelled ? 'cancelled' : 'active', if (q.isNotEmpty) 'q': q});
+  }
+
+  void _onSearch(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), _load);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final list = ref.watch(invoiceProvider).list;
-    final q = _search.text.trim().toLowerCase();
+    final list = ref.watch(invoiceProvider.select((s) => s.list));
+    final hasMore = ref.watch(invoiceProvider.select((s) => s.hasMore));
     return Scaffold(
       appBar: AppBar(title: const Text('Invoices'), backgroundColor: _kOrange, foregroundColor: Colors.white),
       body: Column(children: [
@@ -74,7 +88,7 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
             Expanded(
               child: TextField(
                 controller: _search,
-                onChanged: (_) => setState(() {}),
+                onChanged: _onSearch,
                 decoration: const InputDecoration(
                   isDense: true,
                   prefixIcon: Icon(Icons.search),
@@ -102,44 +116,53 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
               error: (e, _) => ListView(children: [
                 Padding(padding: const EdgeInsets.all(32), child: Text(errorMessage(e), textAlign: TextAlign.center)),
               ]),
-              data: (all) {
-                final rows = all.where((i) =>
-                    q.isEmpty || i.invoiceNo.toLowerCase().contains(q) || (i.shopName ?? '').toLowerCase().contains(q)).toList();
+              data: (rows) {
                 if (rows.isEmpty) {
                   return ListView(children: const [
                     Padding(padding: EdgeInsets.all(32), child: Text('No invoices', textAlign: TextAlign.center)),
                   ]);
                 }
-                return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  itemCount: rows.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) {
-                    final inv = rows[i];
-                    return Card(
-                      margin: EdgeInsets.zero,
-                      child: ListTile(
-                        title: Text(inv.invoiceNo, style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text('${inv.shopName ?? ''} · ${_date(inv.invoiceDate)}'
-                            '${inv.empName != null ? ' · ${inv.empName}' : ''}'),
-                        trailing: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(_money(inv.total), style: const TextStyle(fontWeight: FontWeight.w700)),
-                            if (inv.clientTotal != null)
-                              const Text('Total differs', style: TextStyle(fontSize: 11, color: _kRed)),
-                          ],
-                        ),
-                        onTap: () => Navigator.push<bool>(
-                          context,
-                          MaterialPageRoute(builder: (_) => InvoiceDetailScreen(invoiceId: inv.invoiceId)),
-                        ).then((changed) {
-                          if (changed == true) _load();
-                        }),
-                      ),
-                    );
+                return NotificationListener<ScrollNotification>(
+                  // The next page loads before the end is reached.
+                  onNotification: (n) {
+                    if (n.metrics.extentAfter < 600) ref.read(invoiceProvider.notifier).loadMore();
+                    return false;
                   },
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    itemCount: rows.length + (hasMore ? 1 : 0),
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, i) {
+                      if (i == rows.length) {
+                        return const Padding(
+                            padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+                      }
+                      final inv = rows[i];
+                      return Card(
+                        margin: EdgeInsets.zero,
+                        child: ListTile(
+                          title: Text(inv.invoiceNo, style: const TextStyle(fontWeight: FontWeight.w700)),
+                          subtitle: Text('${inv.shopName ?? ''} · ${_date(inv.invoiceDate)}'
+                              '${inv.empName != null ? ' · ${inv.empName}' : ''}'),
+                          trailing: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(_money(inv.total), style: const TextStyle(fontWeight: FontWeight.w700)),
+                              if (inv.clientTotal != null)
+                                const Text('Total differs', style: TextStyle(fontSize: 11, color: _kRed)),
+                            ],
+                          ),
+                          onTap: () => Navigator.push<bool>(
+                            context,
+                            MaterialPageRoute(builder: (_) => InvoiceDetailScreen(invoiceId: inv.invoiceId)),
+                          ).then((changed) {
+                            if (changed == true) _load();
+                          }),
+                        ),
+                      );
+                    },
+                  ),
                 );
               },
             ),
@@ -161,6 +184,8 @@ class InvoiceDetailScreen extends ConsumerStatefulWidget {
 
 class _InvoiceDetailScreenState extends ConsumerState<InvoiceDetailScreen> {
   late Future<Invoice> _invoice = ref.read(invoiceProvider.notifier).get(widget.invoiceId);
+  // Opened before: shown at once while the fresh copy loads.
+  late final Invoice? _seen = ref.read(invoiceProvider.notifier).cached(widget.invoiceId);
 
   bool get _isAdmin {
     final t = ref.read(tokenProvider);
@@ -205,10 +230,35 @@ class _InvoiceDetailScreenState extends ConsumerState<InvoiceDetailScreen> {
     }
   }
 
+  /// Takes payment of what is still due, as a receipt naming its order.
+  Future<void> _takePayment(Invoice inv) async {
+    final tenders = await showPaymentSheet(
+      context,
+      title: 'Payment for ${inv.invoiceNo}',
+      summary: 'Invoice ${_money(inv.total)}${inv.paid > 0 ? ' · paid ${_money(inv.paid)}' : ''} · due ${_money(inv.due)}',
+      due: inv.due,
+      action: 'Save payment',
+      startPaid: true,
+    );
+    if (tenders == null || tenders.isEmpty || !mounted) return;
+    try {
+      await recordPayment(ref, shopId: inv.shopId, shopName: inv.shopName, tenders: tenders, clientOrderId: inv.clientOrderId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Payment recorded'), backgroundColor: Colors.green));
+      setState(() { _invoice = ref.read(invoiceProvider.notifier).get(widget.invoiceId); });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e is StateError ? e.message : errorMessage(e)), backgroundColor: _kRed));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<Invoice>(
       future: _invoice,
+      initialData: _seen,
       builder: (context, snap) {
         final inv = snap.data;
         return Scaffold(
@@ -228,7 +278,7 @@ class _InvoiceDetailScreenState extends ConsumerState<InvoiceDetailScreen> {
               : inv == null
                   ? const Center(child: CircularProgressIndicator())
                   : RefreshIndicator(
-                      onRefresh: () async => setState(() => _invoice = ref.read(invoiceProvider.notifier).get(widget.invoiceId)),
+                      onRefresh: () async => setState(() { _invoice = ref.read(invoiceProvider.notifier).get(widget.invoiceId); }),
                       child: _body(inv),
                     ),
         );
@@ -306,6 +356,22 @@ class _InvoiceDetailScreenState extends ConsumerState<InvoiceDetailScreen> {
       if (inv.igst > 0) _row('IGST', _money(inv.igst)),
       if ((inv.roundOff ?? 0) != 0) _row('Round off', _money(inv.roundOff!)),
       _row('Total', _money(inv.total), bold: true, color: _kOrange),
+      if (!inv.isCancelled) ...[
+        const Divider(),
+        for (final p in inv.payments) _row('${p.receiptNo} · ${p.modes}', _money(p.total)),
+        if (inv.payments.isEmpty) _row('Paid', 'Credit · ${_money(0)}'),
+        _row('Balance due', _money(inv.due), bold: true, color: inv.due > 0 ? _kRed : Colors.green),
+      ],
+      // An older order saved without a client id can't be linked: collect on the shop's account.
+      if (!inv.isCancelled && inv.due > 0 && inv.clientOrderId != null) ...[
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: _kOrange, padding: const EdgeInsets.symmetric(vertical: 14)),
+          onPressed: () => _takePayment(inv),
+          icon: const Icon(Icons.payments_outlined),
+          label: Text('Take payment · ${_money(inv.due)}'),
+        ),
+      ],
     ]);
   }
 }
@@ -338,7 +404,7 @@ class _VanSalesAttentionScreenState extends ConsumerState<VanSalesAttentionScree
       if (ok != true) return;
     }
     await ref.read(invoiceProvider.notifier).resolveVanSale(q.localId, retry: retry);
-    if (mounted) setState(() => _rows = ref.read(invoiceProvider.notifier).vanSales('attention'));
+    if (mounted) setState(() { _rows = ref.read(invoiceProvider.notifier).vanSales('attention'); });
   }
 
   @override

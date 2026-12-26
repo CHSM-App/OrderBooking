@@ -17,6 +17,7 @@ Order _$OrderFromJson(Map<String, dynamic> json) => Order(
   invoiceId: (json['invoice_id'] as num?)?.toInt(),
   source: json['source'] as String?,
   approvalReason: json['approval_reason'] as String?,
+  paidAmount: (json['paid_amount'] as num?)?.toDouble(),
   deliveredOn: json['delivered_on'] as String?,
   type: (json['type'] as num?)?.toInt(),
   isDelivered: (json['is_delivered'] as num?)?.toInt(),

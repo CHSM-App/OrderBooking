@@ -10,6 +10,9 @@ class ordersState {
   final AsyncValue<List<Order>>? orders;
   final String? companyId;
   final int? empId;
+  // Admin list paging: more pages on the server, one loading now.
+  final bool hasMore;
+  final bool loadingMore;
 
   // ── SO (type == 1) today stats ──
   final int?    soTakenCount;
@@ -52,6 +55,8 @@ class ordersState {
     this.orders,
     this.companyId,
     this.empId,
+    this.hasMore = false,
+    this.loadingMore = false,
   });
 
   ordersState copyWith({
@@ -73,6 +78,8 @@ class ordersState {
     String? errorMessage,
     bool?   isSuccess,
     final AsyncValue<List<Order>>? orders,
+    bool?   hasMore,
+    bool?   loadingMore,
   }) {
     return ordersState(
       soTakenCount:     soTakenCount     ?? this.soTakenCount,
@@ -93,6 +100,8 @@ class ordersState {
       isLoading:        isLoading        ?? this.isLoading,
       errorMessage:     errorMessage,
       isSuccess:        isSuccess        ?? this.isSuccess,
+      hasMore:          hasMore          ?? this.hasMore,
+      loadingMore:      loadingMore      ?? this.loadingMore,
     );
   }
 }
@@ -100,8 +109,18 @@ class ordersState {
 
 class ordersStateNotifier extends StateNotifier<ordersState> {
   final OrderUsecase usecase;
+  /// GET /api/reports/dashboard: the admin home's today numbers.
+  final Future<Map<String, dynamic>> Function()? dashboard;
 
-  ordersStateNotifier(this.usecase) : super(ordersState());
+  ordersStateNotifier(this.usecase, {this.dashboard}) : super(ordersState());
+
+  // ── Admin list: paged (GET /api/orders?limit=) ──────────────────────────────
+  static const pageSize = 50;
+  static const Map<String, dynamic> _firstScreen = {'delivered': 0}; // Pending, no filters: the page cached on the phone
+  Map<String, dynamic> _query = _firstScreen;
+  // A newer load wins: an answer for older filters is dropped.
+  int _request = 0;
+  bool _admin = false;
 
   Future<void> addOrderLineItem(Order order) async {
     state = state.copyWith(
@@ -146,16 +165,25 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
     }
   }
 
+  /// The admin list's first page. [query] (GET /api/orders filters) replaces
+  /// the current filters; without it they stay (a refresh). The list on
+  /// screen stays there during a refresh; new filters show the loader.
   Future<void> getOrderList(
     String companyId, {
     bool useCacheFirst = true,
+    Map<String, dynamic>? query,
   }) async {
+    _admin = true;
+    if (query != null) _query = query;
+    final request = ++_request;
+    final firstScreen = _isFirstScreen(_query);
+    countTodayOrders(); // in parallel; catches its own errors
     var hasCached = false;
 
-    if (useCacheFirst) {
+    if (useCacheFirst && firstScreen) {
       try {
         final cached = await usecase.getCachedOrderList(companyId);
-        if (cached.isNotEmpty) {
+        if (cached.isNotEmpty && request == _request) {
           final hasDetailFields = cached.any((o) {
             final empOk  = (o.empName   ?? '').trim().isNotEmpty;
             final shopOk = (o.shopNamep ?? '').trim().isNotEmpty;
@@ -170,28 +198,32 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
               isSuccess: true,
               orders: AsyncValue.data(cached),
             );
-            await countTodayOrders();
           }
         }
       } catch (_) {}
     }
 
+    if (request != _request) return;
     state = state.copyWith(
-      isLoading: !hasCached,
+      isLoading: !hasCached && (query != null || state.orders?.valueOrNull == null),
       errorMessage: null,
       isSuccess: false,
+      hasMore: false,
+      loadingMore: false,
     );
 
     try {
-      final result = await usecase.getOrderList(companyId);
-      await usecase.cacheOrderList(companyId, result);
+      final page = await usecase.getOrderList(companyId, {..._query, 'limit': pageSize});
+      if (request != _request) return;
       state = state.copyWith(
         isLoading: false,
         isSuccess: true,
-        orders: AsyncValue.data(result),
+        orders: AsyncValue.data(page),
+        hasMore: page.length == pageSize,
       );
-      await countTodayOrders();
+      if (firstScreen) usecase.cacheOrderList(companyId, page).ignore(); // best effort
     } catch (e) {
+      if (request != _request) return;
       state = state.copyWith(
         isLoading: false,
         errorMessage: hasCached ? null : e.toString(),
@@ -199,6 +231,33 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
       );
     }
   }
+
+  static bool _isFirstScreen(Map<String, dynamic> q) => q.length == 1 && q['delivered'] == 0;
+
+  /// The admin list's next page, when there is one and nothing is loading.
+  Future<void> loadMoreOrders(String companyId) async {
+    final have = state.orders?.valueOrNull;
+    if (!_admin || have == null || !state.hasMore || state.loadingMore || state.isLoading) return;
+    final request = _request;
+    state = state.copyWith(loadingMore: true);
+    try {
+      final page = await usecase.getOrderList(companyId, {..._query, 'limit': pageSize, 'offset': have.length});
+      if (request != _request) return;
+      // Orders placed meanwhile shift the pages: skip one already shown.
+      final seen = {for (final o in have) o.serverOrderId};
+      state = state.copyWith(
+        orders: AsyncValue.data([...have, ...page.where((o) => seen.add(o.serverOrderId))]),
+        hasMore: page.length == pageSize,
+        loadingMore: false,
+      );
+    } catch (_) {
+      if (request == _request) state = state.copyWith(loadingMore: false); // scrolling again retries
+    }
+  }
+
+  /// Every order waiting for approval (its own list: the admin list is paged).
+  Future<List<Order>> pendingApprovals(String companyId) =>
+      usecase.getOrderList(companyId, {'status': 'pending_approval'});
 
   Future<void> getEmployeeOrders(int empId) async {
     state = state.copyWith(
@@ -228,46 +287,27 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
     }
   }
 
-  // ── Admin: counts split by type (SO = 1, ASM = 2) ──────────────────────────
+  // ── Admin: today's counts split by type (SO = 1, ASM = 2) ──────────────────
+  // From the server: the list on the phone is only its first page. Offline,
+  // the last numbers stay. Cancelled orders are neither taken nor delivered.
   Future<void> countTodayOrders() async {
-    // Cancelled orders are neither taken nor delivered.
-    final list = (state.orders?.maybeWhen(data: (v) => v, orElse: () => <Order>[]) ?? <Order>[])
-        .where((o) => !o.isCancelled)
-        .toList();
-
-    // SO (type == 1)
-    final soToday     = list.where((o) => o.type == 1 && _isToday(o.orderDate)).toList();
-    final soDelivered = soToday.where((o) => o.isDelivered == 1).toList();
-
-    final soTakenCount     = soToday.length;
-    final soTakenTotal     = soToday.fold<double>(0.0, (s, o) => s + o.totalPrice.toDouble());
-    final soDeliveredCount = soDelivered.length;
-    final soDeliveredRev   = soDelivered.fold<double>(0.0, (s, o) => s + o.totalPrice.toDouble());
-
-    // ASM (type == 2)
-    final asmToday     = list.where((o) => o.type == 2 && _isToday(o.orderDate)).toList();
-    final asmDelivered = asmToday.where((o) => o.isDelivered == 1).toList();
-
-    final asmTakenCount     = asmToday.length;
-    final asmTakenTotal     = asmToday.fold<double>(0.0, (s, o) => s + o.totalPrice.toDouble());
-    final asmDeliveredCount = asmDelivered.length;
-    final asmDeliveredRev   = asmDelivered.fold<double>(0.0, (s, o) => s + o.totalPrice.toDouble());
-
-    final monthlyRevenue = list
-        .where((o) => _isThisMonth(o.orderDate) && o.isDelivered == 1)
-        .fold<double>(0.0, (s, o) => s + o.totalPrice.toDouble());
-
-    state = state.copyWith(
-      soTakenCount:        soTakenCount,
-      soTakenTotal:        soTakenTotal,
-      soDeliveredCount:    soDeliveredCount,
-      soDeliveredRevenue:  soDeliveredRev,
-      asmTakenCount:       asmTakenCount,
-      asmTakenTotal:       asmTakenTotal,
-      asmDeliveredCount:   asmDeliveredCount,
-      asmDeliveredRevenue: asmDeliveredRev,
-      monthlyRevenue:      monthlyRevenue,
-    );
+    if (!_admin || dashboard == null) return;
+    try {
+      final d = await dashboard!();
+      int n(String k) => (d[k] as num?)?.toInt() ?? 0;
+      double v(String k) => (d[k] as num?)?.toDouble() ?? 0.0;
+      state = state.copyWith(
+        soTakenCount:        n('so_taken'),
+        soTakenTotal:        v('so_taken_value'),
+        soDeliveredCount:    n('so_delivered'),
+        soDeliveredRevenue:  v('so_delivered_value'),
+        asmTakenCount:       n('asm_taken'),
+        asmTakenTotal:       v('asm_taken_value'),
+        asmDeliveredCount:   n('asm_delivered'),
+        asmDeliveredRevenue: v('asm_delivered_value'),
+        monthlyRevenue:      v('month_delivered_value'),
+      );
+    } catch (_) {}
   }
 
   // ── Employee: no type filter, just today's orders + delivered check ─────────
@@ -324,6 +364,33 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
   /// Cancel an order (online). Throws so the screen can show why (e.g. already
   /// delivered). The caller refreshes its own list.
   Future<void> cancelOrder(int orderId, String reason) => usecase.cancelOrder(orderId, reason);
+
+  /// The shop's orders still to deliver (items held for the next visit), from
+  /// the device: no network, so the order form can show them offline.
+  Future<List<Order>> openOrdersForShop(int shopId) => usecase.openOrdersForShop(shopId);
+
+  /// Held orders a van sale delivers, sorted for closing: [serverIds] go in
+  /// the sale's close_order_ids (the server closes them); [queued] are still
+  /// waiting to sync here and are dropped with [deleteQueued] once the sale
+  /// is saved. Waits for an upload already running, so one half-sent counts
+  /// as on the server.
+  Future<({List<int> serverIds, List<String> queued})> heldToClose(List<Order> held) async {
+    if (held.isEmpty) return (serverIds: <int>[], queued: <String>[]);
+    await usecase.syncDone();
+    final now = {for (final o in await usecase.openOrdersForShop(held.first.shopId)) o.localOrderId: o};
+    final serverIds = <int>[], queued = <String>[];
+    for (final h in held) {
+      final o = now[h.localOrderId] ?? h;
+      if (o.serverOrderId != null) {
+        serverIds.add(o.serverOrderId!);
+      } else {
+        queued.add(o.localOrderId!);
+      }
+    }
+    return (serverIds: serverIds, queued: queued);
+  }
+
+  Future<void> deleteQueued(String localOrderId) => usecase.deleteQueued(localOrderId);
 
   /// Admin "Mark delivered": straight to the server, then a fresh list.
   /// Throws so the screen can show what went wrong.

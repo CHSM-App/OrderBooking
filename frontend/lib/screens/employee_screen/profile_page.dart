@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/domain/models/employee.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
@@ -403,24 +404,26 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                           //   onTap: () {},
                           // ),
                           _buildDivider(),
-                          _ModernSettingTile(
-                            icon: Icons.receipt_outlined,
-                            title: 'My expenses',
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const MyExpensesScreen()),
+                          if (showUnfinishedFeatures) ...[
+                            _ModernSettingTile(
+                              icon: Icons.receipt_outlined,
+                              title: 'My expenses',
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => const MyExpensesScreen()),
+                              ),
                             ),
-                          ),
-                          _buildDivider(),
-                          _ModernSettingTile(
-                            icon: Icons.local_shipping_outlined,
-                            title: 'My deliveries',
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const DispatchesScreen()),
+                            _buildDivider(),
+                            _ModernSettingTile(
+                              icon: Icons.local_shipping_outlined,
+                              title: 'My deliveries',
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => const DispatchesScreen()),
+                              ),
                             ),
-                          ),
-                          _buildDivider(),
+                            _buildDivider(),
+                          ],
                           // ASMs: sales of the shops their distributors supply (Phase 9).
                           if ((ref.read(tokenProvider).roleId ?? 0) == 3) ...[
                             _ModernSettingTile(
@@ -433,15 +436,17 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                             ),
                             _buildDivider(),
                           ],
-                          _ModernSettingTile(
-                            icon: Icons.request_quote_outlined,
-                            title: 'Quotations',
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const QuotationsScreen()),
+                          if (showUnfinishedFeatures) ...[
+                            _ModernSettingTile(
+                              icon: Icons.request_quote_outlined,
+                              title: 'Quotations',
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => const QuotationsScreen()),
+                              ),
                             ),
-                          ),
-                          _buildDivider(),
+                            _buildDivider(),
+                          ],
                           _ModernSettingTile(
                             icon: Icons.help_outline_rounded,
                             title: 'Help Center',
@@ -544,6 +549,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                                   imageUrl,
                                   headers: fileHeaders(imageUrl),
                                   width: 64,
+                                  cacheWidth: 192, // decode at shown size (64 px, up to 3x), not the full photo
                                   height: 64,
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, __, ___) =>

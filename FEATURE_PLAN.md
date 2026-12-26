@@ -243,6 +243,10 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
   - Refused van sales show as a banner on the SO's orders page, opening "Needs attention" with Retry (after the admin fixes the cause) or Discard.
   - With invoicing on, only invoiced orders can be delivered: the SO's mark-delivered skips the others with a message, and the admin's button is hidden. The phone now stores `invoice_id` on orders and `order_item_id` on lines (DB v13). The review sheet invoices a cached order without line ids in full.
   - Printing waits for Phase 3. The detail screen and the success dialog show the number and totals for now.
+- Later: a one-screen van sale, with items held for the next visit.
+  - The order form is one screen. Every product row has its count box ("Colgate 5": type 5 in its row); "This sale" has pieces, price, discount and **Give now**. Deliver opens the payment sheet (Cash / UPI / Credit in one tap), which replaces the confirmation, then prints and goes back to the shops. The success dialog is a snackbar.
+  - What is not given now is booked as an ordinary order, noted "Held for next visit · <invoice no>". The next visit's sale adds it from a banner, and `POST /api/invoices/van` `close_order_ids` closes it (cancelled, "Delivered on invoice …"). One no longer open never refuses the sale; the admin's notification flags a possible double delivery. `GET /api/orders/mine` also returns open orders from earlier months.
+  - The phone no longer waits for the upload before printing (`queueVanSale` sends in the background).
 
 **Tests**
 - Unit: the numbering format and the financial-year rollover (31 March → 1 April IST); intra vs interstate splitting.
@@ -371,6 +375,11 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
   - "Collected today" on the SO home: the server's receipts plus the ones still queued.
 - Public pages `/r/:token` and `/cn/:token` share the letterhead with `/i`. The PDFs are `InvoicePdf.receipt`, `creditNote` and `statement`.
 - Fixed along the way: `forbidden()` dropped its error code, so `SERIES_OTHER_DEVICE` and `VAN_SALES_OFF` never reached the app.
+- Later: payment with the order and at delivery (migration `035_order_payments`, after Billing Software's per-bill payment mode and credit part).
+  - The order form and the one-tap Deliver sheet (SO, ASM, admin) ask Credit / Paid in full / Part, over cash, UPI, card, cheque, bank or other, split allowed.
+  - A payment is a normal receipt, with `client_order_id` naming the order (the app's localOrderId, so it works offline before the order syncs). Orders return `paid_amount`; credit is what is left, on the shop's account.
+  - With invoicing off, a delivered order is now a debit in the ledger, so credit, outstanding and the statement work without invoices. With invoicing on, invoices stay the only debit.
+  - The phone's receipt series now loads even without van sales, and Collect payment / Statement show with invoicing off.
 
 ---
 

@@ -56,8 +56,11 @@ class ProductViewModel extends StateNotifier<ProductState> {
   }
 
   /// Fetch Product List
+  /// Products already on screen stay there while this refreshes them (the
+  /// order form calls it on every open), and stay if the refresh fails.
   Future<void> fetchProductList(String companyId) async {
-    state = state.copyWith(isLoading: true, error: null);
+    final have = state.productList?.valueOrNull;
+    state = state.copyWith(isLoading: have == null, error: null);
     try {
       final products = await usecase.getAllProducts(companyId);
       state = state.copyWith(
@@ -67,8 +70,8 @@ class ProductViewModel extends StateNotifier<ProductState> {
     } catch (e, st) {
       state = state.copyWith(
         isLoading: false,
-        error: e.toString(),
-        productList: AsyncValue.error(e, st),
+        error: have == null ? e.toString() : null,
+        productList: have == null ? AsyncValue.error(e, st) : AsyncValue.data(have),
       );
     }
   }

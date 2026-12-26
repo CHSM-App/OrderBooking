@@ -84,10 +84,11 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
       if (!mounted) return;
       ensureTermsAccepted(context, ref);
       refreshUnread(ref);
-      await ref.read(adminloginViewModelProvider.notifier).loadFromStorage();
+      // The profile is already loaded: every way in (splash, sign-in, field mode) loads it first.
       ref.read(settingsProvider.notifier).load(ref.read(adminloginViewModelProvider).companyId ?? '').then((_) {
-        // Van sales: the next number from the server, then send any queued ones.
-        if (!mounted || !ref.read(settingsProvider).vanSalesEnabled) return;
+        // This phone's number series (van sales, and payments taken with
+        // orders), then send anything queued.
+        if (!mounted) return;
         final invoices = ref.read(invoiceProvider.notifier);
         invoices.refreshSeries().then((_) {}, onError: (_) {}).whenComplete(invoices.syncVanSales);
       });

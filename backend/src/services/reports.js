@@ -136,8 +136,24 @@ async function dashboard(user) {
         + (SELECT ISNULL(SUM(total), 0) FROM order_book.invoices WHERE company_id = @cid AND status = 'active')
         - (SELECT ISNULL(SUM(total), 0) FROM order_book.shop_receipts WHERE company_id = @cid AND status = 'active')
         - (SELECT ISNULL(SUM(total), 0) FROM order_book.credit_notes WHERE company_id = @cid AND status = 'active' AND settle_mode = 'adjust')
-        AS outstanding`);
-  const d = r.recordset[0];
+        AS outstanding;
+    -- The app's home cards (it pages the orders list, so it cannot add them up):
+    -- today's orders by outlet type (1 SO's shops, 2 ASM's distributors), taken
+    -- and delivered, and this month's delivered value.
+    SELECT
+      COUNT(CASE WHEN s.type = 1 THEN 1 END) AS so_taken,
+      ISNULL(SUM(CASE WHEN s.type = 1 THEN o.total_price END), 0) AS so_taken_value,
+      COUNT(CASE WHEN s.type = 1 AND o.is_delivered = 1 THEN 1 END) AS so_delivered,
+      ISNULL(SUM(CASE WHEN s.type = 1 AND o.is_delivered = 1 THEN o.total_price END), 0) AS so_delivered_value,
+      COUNT(CASE WHEN s.type = 2 THEN 1 END) AS asm_taken,
+      ISNULL(SUM(CASE WHEN s.type = 2 THEN o.total_price END), 0) AS asm_taken_value,
+      COUNT(CASE WHEN s.type = 2 AND o.is_delivered = 1 THEN 1 END) AS asm_delivered,
+      ISNULL(SUM(CASE WHEN s.type = 2 AND o.is_delivered = 1 THEN o.total_price END), 0) AS asm_delivered_value,
+      (SELECT ISNULL(SUM(total_price), 0) FROM order_book.orders WHERE company_id = @cid AND cancelled_at IS NULL
+        AND is_delivered = 1 AND order_date >= DATEFROMPARTS(YEAR(@from), MONTH(@from), 1)) AS month_delivered_value
+    FROM order_book.orders o LEFT JOIN dbo.shop_details s ON s.shop_id = o.shop_id
+    WHERE o.company_id = @cid AND o.cancelled_at IS NULL AND CAST(o.order_date AS DATE) = @from`);
+  const d = { ...r.recordsets[0][0], ...r.recordsets[1][0] };
   return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, Number(v)]));
 }
 

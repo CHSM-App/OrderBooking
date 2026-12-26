@@ -13,6 +13,7 @@ import 'package:order_booking_app/domain/models/shop_details.dart';
 import 'package:order_booking_app/presentation/providers/usecase_provider.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
+import 'package:order_booking_app/screens/payment_sheet.dart';
 import 'package:order_booking_app/screens/print_preview_screen.dart';
 import 'package:order_booking_app/services/print/invoice_pdf.dart';
 import 'package:pdf/pdf.dart';
@@ -118,7 +119,7 @@ class _ShopAccountCardState extends ConsumerState<ShopAccountCard> {
   void _load() {
     final id = widget.shop.shopId;
     if (id == null || id == 0) return;
-    setState(() => _statement = ref.read(invoiceProvider.notifier).statement(id));
+    setState(() { _statement = ref.read(invoiceProvider.notifier).statement(id); });
   }
 
   Future<void> _open(Widget screen) async {
@@ -129,8 +130,10 @@ class _ShopAccountCardState extends ConsumerState<ShopAccountCard> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
-    if (!settings.invoicingEnabled || (widget.shop.shopId ?? 0) == 0) return const SizedBox.shrink();
-    final canReturn = _office(ref) || settings.vanSalesEnabled;
+    // Payments and the balance work with invoicing off too (delivered orders
+    // are owed); returns need an invoice.
+    if ((widget.shop.shopId ?? 0) == 0) return const SizedBox.shrink();
+    final canReturn = settings.invoicingEnabled && (_office(ref) || settings.vanSalesEnabled);
     return Card(
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -184,15 +187,8 @@ class _ShopAccountCardState extends ConsumerState<ShopAccountCard> {
 
 // ── Collect payment ──────────────────────────────────────────────────────────
 
-class _TenderDraft {
-  String mode = 'cash';
-  final amount = TextEditingController();
-  final reference = TextEditingController();
-  String? chequeDate;
-}
-
-/// A payment from a shop, split over cash / UPI / cheque... Field staff can
-/// collect offline: the number comes from the phone and it syncs later.
+/// A payment from a shop, split over cash / UPI / card / cheque... Field
+/// staff can collect offline: the number comes from the phone and it syncs later.
 class CollectPaymentScreen extends ConsumerStatefulWidget {
   final ShopDetails shop;
   const CollectPaymentScreen({super.key, required this.shop});
@@ -202,66 +198,17 @@ class CollectPaymentScreen extends ConsumerStatefulWidget {
 }
 
 class _CollectPaymentScreenState extends ConsumerState<CollectPaymentScreen> {
-  final _tenders = [_TenderDraft()];
+  final _tenders = [TenderDraft()];
   final _notes = TextEditingController();
   bool _saving = false;
 
-  double get _total => _tenders.fold(0, (s, t) => s + (double.tryParse(t.amount.text.trim()) ?? 0));
-
   Future<void> _save() async {
-    final tenders = [
-      for (final t in _tenders)
-        if ((double.tryParse(t.amount.text.trim()) ?? 0) > 0)
-          {
-            'mode': t.mode,
-            'amount': double.parse(t.amount.text.trim()),
-            if (t.reference.text.trim().isNotEmpty) 'reference': t.reference.text.trim(),
-            if (t.mode == 'cheque' && t.chequeDate != null) 'cheque_date': t.chequeDate,
-          },
-    ];
+    final tenders = [for (final t in _tenders) if (t.value > 0) t.toJson()];
     if (tenders.isEmpty) return _snack(context, 'Enter an amount.', error: true);
-    final notes = _notes.text.trim();
-    final shopId = widget.shop.shopId!;
     setState(() => _saving = true);
     try {
-      final invoices = ref.read(invoiceProvider.notifier);
-      final Receipt receipt;
-      if (_office(ref)) {
-        final id = await invoices.createReceipt({'shop_id': shopId, 'tenders': tenders, if (notes.isNotEmpty) 'notes': notes});
-        receipt = await invoices.receipt(id);
-      } else {
-        final no = await invoices.takeNextNumber('receipt');
-        final date = _today();
-        final payload = {
-          'client_receipt_id': const Uuid().v4(),
-          'receipt_no': no,
-          'receipt_date': date,
-          'shop_id': shopId,
-          'tenders': tenders,
-          if (notes.isNotEmpty) 'notes': notes,
-        };
-        await invoices.queueVanSale(QueuedInvoice(
-          kind: 'receipt',
-          localId: payload['client_receipt_id'] as String,
-          invoiceNo: no,
-          shopName: widget.shop.shopName,
-          invoiceDate: date,
-          total: _total,
-          payload: payload,
-          status: 'pending',
-        ));
-        receipt = Receipt(
-          receiptId: 0,
-          receiptNo: no,
-          receiptDate: date,
-          shopId: shopId,
-          shopName: widget.shop.shopName,
-          empName: ref.read(adminloginViewModelProvider).name,
-          total: _total,
-          notes: notes.isEmpty ? null : notes,
-          tenders: [for (final t in tenders) ReceiptTender.fromJson(t)],
-        );
-      }
+      final receipt = await recordPayment(ref,
+          shopId: widget.shop.shopId!, shopName: widget.shop.shopName, tenders: tenders, notes: _notes.text.trim());
       if (!mounted) return;
       _snack(context, 'Payment ${receipt.receiptNo} recorded');
       await _printReceipt(context, ref, receipt);
@@ -275,87 +222,10 @@ class _CollectPaymentScreenState extends ConsumerState<CollectPaymentScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final amountFormat = [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))];
     return Scaffold(
       appBar: AppBar(title: Text('Collect from ${widget.shop.shopName ?? ''}'), backgroundColor: _kOrange, foregroundColor: Colors.white),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        for (final t in _tenders)
-          Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(children: [
-                Row(children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      value: t.mode,
-                      decoration: const InputDecoration(labelText: 'Mode', isDense: true, border: OutlineInputBorder()),
-                      items: [for (final e in tenderModes.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-                      onChanged: (v) => setState(() => t.mode = v ?? 'cash'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: t.amount,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: amountFormat,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(labelText: 'Amount ₹', isDense: true, border: OutlineInputBorder()),
-                    ),
-                  ),
-                  if (_tenders.length > 1)
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => setState(() => _tenders.remove(t)),
-                    ),
-                ]),
-                if (t.mode != 'cash') ...[
-                  const SizedBox(height: 8),
-                  Row(children: [
-                    Expanded(
-                      child: TextField(
-                        controller: t.reference,
-                        maxLength: 40,
-                        decoration: InputDecoration(
-                          labelText: t.mode == 'cheque' ? 'Cheque no.' : 'Reference (UTR)',
-                          isDense: true,
-                          counterText: '',
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    if (t.mode == 'cheque') ...[
-                      const SizedBox(width: 8),
-                      TextButton.icon(
-                        icon: const Icon(Icons.event, size: 18),
-                        label: Text(t.chequeDate ?? 'Cheque date'),
-                        onPressed: () async {
-                          final now = DateTime.now();
-                          final d = await showDatePicker(
-                            context: context,
-                            initialDate: now,
-                            firstDate: now.subtract(const Duration(days: 180)),
-                            lastDate: now.add(const Duration(days: 180)),
-                          );
-                          if (d != null) setState(() => t.chequeDate = d.toIso8601String().substring(0, 10));
-                        },
-                      ),
-                    ],
-                  ]),
-                ],
-              ]),
-            ),
-          ),
-        if (_tenders.length < 5)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => setState(() => _tenders.add(_TenderDraft()..mode = 'upi')),
-              icon: const Icon(Icons.add),
-              label: const Text('Split: add another mode'),
-            ),
-          ),
+        TenderEditor(tenders: _tenders, onChanged: () => setState(() {})),
         TextField(
           controller: _notes,
           maxLength: 500,
@@ -365,7 +235,7 @@ class _CollectPaymentScreenState extends ConsumerState<CollectPaymentScreen> {
         Row(children: [
           const Text('Total', style: TextStyle(fontSize: 16)),
           const Spacer(),
-          Text(_money(_total), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+          Text(_money(tendersTotal(_tenders)), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
         ]),
         const SizedBox(height: 16),
         ElevatedButton(
@@ -399,7 +269,7 @@ class _StatementScreenState extends ConsumerState<StatementScreen> {
   late Future<ShopStatement> _statement = _fetch();
 
   Future<ShopStatement> _fetch() => ref.read(invoiceProvider.notifier).statement(widget.shopId, from: _from, to: _to);
-  void _reload() => setState(() => _statement = _fetch());
+  void _reload() => setState(() { _statement = _fetch(); });
 
   Future<void> _pickRange() async {
     final r = await showDateRangePicker(
@@ -701,10 +571,12 @@ class _ReturnGoodsScreenState extends ConsumerState<ReturnGoodsScreen> {
     try {
       final vm = ref.read(invoiceProvider.notifier);
       final inv = await vm.get(summary.invoiceId);
+      final cns = await vm.creditNotes({'invoice_id': inv.invoiceId, 'status': 'active'});
+      final notes = await Future.wait([for (final c in cns) vm.creditNote(c.cnId)]); // in parallel
       // What active credit notes already returned, per invoice line.
       final units = <int, int>{}, taxable = <int, int>{}, tax = <int, int>{};
-      for (final c in await vm.creditNotes({'invoice_id': inv.invoiceId, 'status': 'active'})) {
-        for (final i in (await vm.creditNote(c.cnId)).items) {
+      for (final c in notes) {
+        for (final i in c.items) {
           units[i.invoiceItemId] = (units[i.invoiceItemId] ?? 0) + unitsOf(i.quantity, i.looseQty, i.qtyPerBox);
           taxable[i.invoiceItemId] = (taxable[i.invoiceItemId] ?? 0) + toPaise(i.taxableAmount);
           tax[i.invoiceItemId] = (tax[i.invoiceItemId] ?? 0) + toPaise(i.taxAmount);
@@ -1020,7 +892,7 @@ class _OutstandingScreenState extends ConsumerState<OutstandingScreen> {
           final rows = [for (final o in all) if (_region == null || o.regionName == _region) o];
           final total = rows.fold<double>(0, (s, o) => s + o.balance);
           return RefreshIndicator(
-            onRefresh: () async => setState(() => _rows = _fetch()),
+            onRefresh: () async => setState(() { _rows = _fetch(); }),
             child: ListView(padding: const EdgeInsets.all(12), children: [
               Row(children: [
                 Expanded(

@@ -84,7 +84,9 @@ function load() {
           // traffic). Local/self-signed servers opt out via DB_TRUST_SERVER_CERT=true.
           trustServerCertificate: env.DB_TRUST_SERVER_CERT ? env.DB_TRUST_SERVER_CERT === 'true' : !isProd,
         },
-        pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },
+        // Keep a few connections open: each new one pays a TCP + TLS + login
+        // handshake to the database before its first query.
+        pool: { max: 10, min: 2, idleTimeoutMillis: 300000 },
       },
       jwtSecret: secret,
       superadmin: { id: env.SUPERADMIN_ID, passwordHash: env.SUPERADMIN_PASSWORD_HASH || '' },

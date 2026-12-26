@@ -154,8 +154,14 @@ class ShopImpl implements ShopRepository {
   ) async {
     await syncLocalToServer();
     await syncServerToLocal(companyId, regionId,type);
+    return cachedEmpShops(regionId, type);
+  }
 
-    return await local.getAll(type);
+  // The cache keeps every region the user has worked; show the current one.
+  @override
+  Future<List<ShopDetails>> cachedEmpShops(int regionId, int type) async {
+    final shops = await local.getAll(type);
+    return shops.where((s) => s.regionId == null || s.regionId == regionId).toList();
   }
 
   Future<List<ShopDetails>> getShopList(String companyId) async {

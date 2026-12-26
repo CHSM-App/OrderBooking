@@ -29,6 +29,15 @@ class OrdersRepositoryImpl implements OrdersRepository {
     return _syncing ??= _syncOfflineOrders().whenComplete(() => _syncing = null);
   }
 
+  @override
+  Future<void> syncDone() => _syncing ?? Future.value();
+
+  @override
+  Future<List<Order>> openOrdersForShop(int shopId) => offlineOrderDao.openOrdersForShop(shopId);
+
+  @override
+  Future<void> deleteQueued(String localOrderId) => offlineOrderDao.deleteQueued(localOrderId);
+
   Future<void> _syncOfflineOrders() async {
     final orders = await offlineOrderDao.mapOrders(await offlineOrderDao.fetchPendingOrders());
 
@@ -101,41 +110,9 @@ class OrdersRepositoryImpl implements OrdersRepository {
       // Ignore delivery sync errors; keep them pending.
     }
 
-    for (final serverOrder in await _apiService.getOrders()) {
-      final serverOrderId = serverOrder.serverOrderId;
-      if (serverOrderId == null) continue;
-      // An order this device already has: take the server's status and
-      // totals (delivered, cancelled, or priced from the list).
-      if (await offlineOrderDao.existsByServerOrderId(serverOrderId)) {
-        await offlineOrderDao.refreshFromServer(serverOrder);
-        continue;
-      }
-      await offlineOrderDao.insertRemoteOrder(
-        order: Order(
-          localOrderId: 'server-$serverOrderId',
-          serverOrderId: serverOrderId,
-          ownerName: serverOrder.ownerName,
-          mobileNo: serverOrder.mobileNo,
-          employeeId: serverOrder.employeeId,
-          shopId: serverOrder.shopId,
-          shopNamep: serverOrder.shopNamep,
-          empName: serverOrder.empName,
-          address: serverOrder.address,
-          orderDate: serverOrder.orderDate,
-          items: serverOrder.items,
-          totalPrice: serverOrder.totalPrice,
-          isDelivered: serverOrder.isDelivered,
-          companyId: serverOrder.companyId,
-          notes: serverOrder.notes,
-          subtotal: serverOrder.subtotal,
-          discountTotal: serverOrder.discountTotal,
-          taxAmount: serverOrder.taxAmount,
-          status: serverOrder.status,
-          cancelReason: serverOrder.cancelReason,
-        ),
-        serverOrderId: serverOrderId,
-      );
-    }
+    // Ones this device has take the server's status and totals (delivered,
+    // cancelled, or priced from the list); new ones are copied. One batch.
+    await offlineOrderDao.mergeServerOrders(await _apiService.getOrders());
   }
 
   @override
@@ -201,8 +178,8 @@ class OrdersRepositoryImpl implements OrdersRepository {
   }
 
   @override
-  Future<List<Order>> getOrderList(String companyId) {
-    return _apiService.getOrderList();
+  Future<List<Order>> getOrderList(String companyId, [Map<String, dynamic> query = const {}]) {
+    return _apiService.getOrderList(query);
   }
 
   @override

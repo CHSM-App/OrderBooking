@@ -1,0 +1,72 @@
+// How a shop pays an order (screens/payment_sheet.dart): a Credit row takes
+// whatever is not paid and sends nothing; without one the methods must add
+// up to what is due.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:order_booking_app/domain/models/invoice.dart';
+import 'package:order_booking_app/domain/models/ledger.dart';
+import 'package:order_booking_app/screens/payment_sheet.dart';
+
+void main() {
+  test('credit: nothing to send, nothing to check', () {
+    final d = PaymentDraft();
+    expect(d.problem(500), isNull);
+    expect(d.json, isEmpty);
+  });
+
+  test('paid in full: no credit row, so the methods must add up', () {
+    final d = PaymentDraft();
+    d.tenders.first
+      ..mode = 'cash'
+      ..amount.text = '1156.40';
+    expect(d.json, [
+      {'mode': 'cash', 'amount': 1156.4},
+    ]);
+    expect(d.problem(1156.4), isNull);
+    d.tenders.first.amount.text = '1000';
+    expect(d.problem(1156.4), contains('add up'));
+    d.tenders.first.amount.text = '1200';
+    expect(d.problem(1156.4), contains('more than'));
+  });
+
+  test('split: methods add up, with the reference kept', () {
+    final d = PaymentDraft();
+    d.tenders.first
+      ..mode = 'cash'
+      ..amount.text = '600';
+    d.tenders.add(TenderDraft('upi')
+      ..amount.text = '400'
+      ..reference.text = 'UTR42');
+    expect(d.problem(1000), isNull);
+    expect(d.total, 1000);
+    expect(d.json.last, {'mode': 'upi', 'amount': 400.0, 'reference': 'UTR42'});
+  });
+
+  test('part payment: a credit row takes the rest', () {
+    final d = PaymentDraft();
+    d.tenders.first
+      ..mode = 'cash'
+      ..amount.text = '250.50';
+    d.tenders.add(TenderDraft('credit')..amount.text = '999');
+    expect(d.problem(1000), isNull);
+    expect(d.total, 250.5);
+    expect(d.json.single['amount'], 250.5);
+  });
+
+  test("an invoice's balance due: its total less the payments for its order", () {
+    Invoice inv(List<double> paid) => Invoice.fromJson({
+          'invoice_id': 1, 'invoice_no': 'INV/26/0001', 'invoice_date': '2026-12-26', 'shop_id': 1,
+          'supply_type': 'B2C', 'taxable_amount': 1000.1, 'cgst': 0, 'sgst': 0, 'igst': 0, 'total': 1000.1,
+          'status': 'active', 'client_order_id': 'ord-1',
+          'payments': [
+            for (final p in paid)
+              {'receipt_id': 1, 'receipt_no': 'RCPT/26/0001', 'receipt_date': '2026-12-26', 'shop_id': 1, 'total': p,
+               'tenders': [{'mode': 'cash', 'amount': p}]},
+          ],
+        });
+    expect(inv([]).due, 1000.1);
+    expect(inv([400, 600]).due, closeTo(0.1, 1e-9));
+    expect(inv([400.05, 600.05]).due, 0, reason: 'paid to the paisa');
+    expect(inv([1200]).due, 0, reason: 'overpaid: nothing due');
+    expect(inv([400]).payments.single.tenders.single, isA<ReceiptTender>());
+  });
+}

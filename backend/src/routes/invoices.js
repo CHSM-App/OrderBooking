@@ -39,18 +39,21 @@ router.post('/series/release', requireRole('admin'), async (req, res) => {
   res.json({ success: true, message: 'Van series released' });
 });
 
-// Query: from, to (YYYY-MM-DD), shop_id, employee_id, region_id, status. Employees see their own.
+// Query: from, to (YYYY-MM-DD), shop_id, employee_id, region_id, status, q (number
+// or shop), limit + offset (a page; without limit the newest 1000). Employees see their own.
 router.get('/', async (req, res) => {
   const q = req.query;
   v.assert(
     v.str(q.from, 'from', DATE), v.str(q.to, 'to', DATE),
     v.id(q.shop_id, 'shop_id'), v.id(q.employee_id, 'employee_id'), v.id(q.region_id, 'region_id'),
-    v.oneOf(q.status, 'status', ['active', 'cancelled']),
+    v.oneOf(q.status, 'status', ['active', 'cancelled']), v.str(q.q, 'q', { max: 100 }),
+    v.int(q.limit, 'limit', { min: 1, max: 100 }), v.int(q.offset, 'offset', { min: 0, max: 1000000 }),
   );
   const n = val => (v.isBlank(val) ? null : Number(val));
   res.json(await invoices.list(req.user, {
     from: v.blankToNull(q.from), to: v.blankToNull(q.to), shop_id: n(q.shop_id), employee_id: n(q.employee_id),
-    region_id: n(q.region_id), status: v.blankToNull(q.status),
+    region_id: n(q.region_id), status: v.blankToNull(q.status), search: v.blankToNull(q.q),
+    limit: n(q.limit), offset: n(q.offset),
   }));
 });
 
@@ -103,6 +106,10 @@ router.post('/van', requireField, async (req, res) => {
     oneDiscount(b, 'invoice'),
     v.str(b.notes, 'notes', { max: 500 }),
     v.money(b.client_total, 'client_total'),
+    // The SO's booked orders whose held items this sale delivers.
+    v.arr(b.close_order_ids ?? [], 'close_order_ids', { max: 20 }),
+    ...(Array.isArray(b.close_order_ids)
+      ? b.close_order_ids.map((id, i) => v.id(id, `close_order_ids[${i}]`, { required: true })) : []),
     v.arr(items, 'items', { min: 1, max: 200 }),
     ...(Array.isArray(items) ? items.flatMap((it, i) => [
       v.id(it.product_id, `items[${i}].product_id`, { required: true }),
@@ -127,6 +134,7 @@ router.post('/van', requireField, async (req, res) => {
     sold_at: v.blankToNull(b.sold_at), device_id: v.blankToNull(b.device_id), shop_id: Number(b.shop_id),
     discount_pct: num0(b.discount_pct), discount_amount: num0(b.discount_amount), notes: v.blankToNull(b.notes),
     client_total: v.isBlank(b.client_total) ? null : Number(b.client_total),
+    close_order_ids: [...new Set((b.close_order_ids ?? []).map(Number))],
     items: items.map(it => ({
       product_id: Number(it.product_id), sub_item_id: v.isBlank(it.sub_item_id) ? null : Number(it.sub_item_id),
       quantity: Number(it.quantity), loose_qty: num0(it.loose_qty), price: Number(it.price),

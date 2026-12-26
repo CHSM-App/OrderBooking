@@ -306,6 +306,12 @@ class InvoicePdf {
                 _totRow('Round off', '${inv.roundOff! < 0 ? '- ' : '+ '}${money(inv.roundOff!.abs())}'),
               pw.Container(height: 0.6, color: PdfColors.black),
               _totRow('Total', money(inv.total), bold: true),
+              // Every invoice shows what is owed; on credit, all of it.
+              if (!inv.isCancelled) ...[
+                for (final p in inv.payments) _totRow('Paid (${p.modes})', money(p.total)),
+                if (inv.payments.isEmpty) _totRow('Paid', money(0)),
+                _totRow('Balance due', money(inv.due), bold: true),
+              ],
             ]),
           ),
         ),

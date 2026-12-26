@@ -9,7 +9,7 @@
 // Numbers are serialized on the company row (as Billing's BILL_SEQ_SQL).
 // An invoice is never edited; cancelling keeps its number.
 const crypto = require('crypto');
-const { sql, getPool, withTransaction } = require('../db');
+const { sql, getPool, withTransaction, contains, insertRows } = require('../db');
 const { badRequest, notFound, conflict, forbidden } = require('../lib/errors');
 const { audit } = require('../lib/audit');
 const { nowIst } = require('../lib/dates');
@@ -109,48 +109,51 @@ async function insertInvoice(tx, user, inv) {
               @chargesAmt, @ro, @total, @clientTotal, @token)`);
   const invoiceId = r.recordset[0].invoice_id;
 
-  const itemIds = [];
-  for (const [i, l] of inv.lines.entries()) {
+  // The lines in one insert (was one round trip each); their ids in line order.
+  const itemIds = await insertRows(tx, 'order_book.invoice_items', INVOICE_ITEM_COLUMNS, inv.lines.map((l, i) => {
     const p = inv.priced.lines[i];
-    await tx.request().input('inv', sql.Int, invoiceId).input('oi', sql.Int, l.order_item_id ?? null)
-      .input('pid', sql.Int, l.product_id).input('sid', sql.Int, l.sub_item_id ?? null)
-      .input('pname', sql.NVarChar(100), l.product_name).input('mu', sql.NVarChar(50), l.measuring_unit)
-      .input('au', sql.Decimal(10, 2), l.available_unit).input('mrp', sql.Decimal(10, 2), l.mrp ?? null)
-      .input('qty', sql.Int, l.quantity).input('loose', sql.Int, l.loose_qty || 0).input('qpb', sql.Int, l.qty_per_box)
-      .input('price', sql.Decimal(10, 2), l.price).input('list', sql.Decimal(10, 2), l.list_price ?? null)
-      .input('dpct', sql.Decimal(5, 2), l.discount_pct || 0)
-      .input('damt', sql.Decimal(12, 2), toRupees(p.line_discount + p.order_discount))
-      .input('rate', sql.Decimal(5, 2), l.tax_rate).input('hsn', sql.NVarChar(8), l.hsn_code ?? null)
-      .input('taxable', sql.Decimal(12, 2), toRupees(p.taxable)).input('tax', sql.Decimal(12, 2), toRupees(p.tax))
-      .input('total', sql.Decimal(12, 2), toRupees(p.total)).input('scheme', sql.Int, l.scheme_id ?? null)
-      .query(`INSERT INTO order_book.invoice_items (invoice_id, order_item_id, product_id, sub_item_id, product_name,
-                measuring_unit, available_unit, mrp, quantity, loose_qty, qty_per_box, price, list_price, discount_pct,
-                discount_amount, tax_rate, hsn_code, taxable_amount, tax_amount, total_price, scheme_id)
-              OUTPUT inserted.invoice_item_id
-              VALUES (@inv, @oi, @pid, @sid, @pname, @mu, @au, @mrp, @qty, @loose, @qpb, @price, @list, @dpct,
-                @damt, @rate, @hsn, @taxable, @tax, @total, @scheme)`)
-      .then(res => itemIds.push(res.recordset[0].invoice_item_id));
-  }
-  await tx.request().input('order', sql.Int, inv.orderId).input('inv', sql.Int, invoiceId)
-    .query('UPDATE order_book.orders SET invoice_id = @inv WHERE order_id = @order');
+    return [invoiceId, l.order_item_id ?? null, l.product_id, l.sub_item_id ?? null, l.product_name, l.measuring_unit,
+      l.available_unit, l.mrp ?? null, l.quantity, l.loose_qty || 0, l.qty_per_box, l.price, l.list_price ?? null,
+      l.discount_pct || 0, toRupees(p.line_discount + p.order_discount), l.tax_rate, l.hsn_code ?? null,
+      toRupees(p.taxable), toRupees(p.tax), toRupees(p.total), l.scheme_id ?? null];
+  }), 'invoice_item_id');
 
-  // Stock goes out with the invoice (Phase 5), unless the order already took
-  // it out when it was delivered with invoicing off.
-  const movedAtDelivery = (await tx.request().input('order', sql.Int, inv.orderId).query(`
-    SELECT TOP 1 1 AS x FROM order_book.stock_movements WHERE ref_type = 'order' AND ref_id = @order`)).recordset.length > 0;
+  // Link the order; stock goes out with the invoice (Phase 5), unless the
+  // order already took it out when it was delivered with invoicing off.
+  const movedAtDelivery = (await tx.request().input('order', sql.Int, inv.orderId).input('inv', sql.Int, invoiceId)
+    .query(`UPDATE order_book.orders SET invoice_id = @inv WHERE order_id = @order;
+            SELECT TOP 1 1 AS x FROM order_book.stock_movements WHERE ref_type = 'order' AND ref_id = @order;`))
+    .recordset.length > 0;
   if (!movedAtDelivery) {
     const costs = await stock.out(tx, user, 'invoice', invoiceId, inv.lines.map((l, i) => ({
       sub_item_id: l.sub_item_id, units: units(l.quantity, l.loose_qty || 0, l.qty_per_box), ref_line_id: itemIds[i],
       name: l.product_name,
     })), { allowNegative: !!inv.allowNegative, date: inv.date });
-    for (const [itemId, c] of costs) {
-      await tx.request().input('id', sql.Int, itemId).input('cost', sql.Decimal(12, 4), c.unit_cost)
-        .input('label', sql.NVarChar(100), c.batch_label)
-        .query('UPDATE order_book.invoice_items SET unit_cost = @cost, batch_label = @label WHERE invoice_item_id = @id');
+    if (costs.size) {
+      // What each line cost, in one update (≤ 200 lines × 3 parameters).
+      const req = tx.request();
+      const values = [...costs].map(([itemId, c], k) => {
+        req.input(`i${k}`, sql.Int, itemId).input(`c${k}`, sql.Decimal(12, 4), c.unit_cost)
+          .input(`l${k}`, sql.NVarChar(100), c.batch_label);
+        return `(@i${k}, @c${k}, @l${k})`;
+      });
+      await req.query(`UPDATE ii SET unit_cost = v.cost, batch_label = v.label
+                       FROM order_book.invoice_items ii JOIN (VALUES ${values.join(', ')}) v (id, cost, label)
+                         ON ii.invoice_item_id = v.id`);
     }
   }
   return { invoiceId, total };
 }
+
+const INVOICE_ITEM_COLUMNS = [
+  ['invoice_id', sql.Int], ['order_item_id', sql.Int], ['product_id', sql.Int], ['sub_item_id', sql.Int],
+  ['product_name', sql.NVarChar(100)], ['measuring_unit', sql.NVarChar(50)], ['available_unit', sql.Decimal(10, 2)],
+  ['mrp', sql.Decimal(10, 2)], ['quantity', sql.Int], ['loose_qty', sql.Int], ['qty_per_box', sql.Int],
+  ['price', sql.Decimal(10, 2)], ['list_price', sql.Decimal(10, 2)], ['discount_pct', sql.Decimal(5, 2)],
+  ['discount_amount', sql.Decimal(12, 2)], ['tax_rate', sql.Decimal(5, 2)], ['hsn_code', sql.NVarChar(8)],
+  ['taxable_amount', sql.Decimal(12, 2)], ['tax_amount', sql.Decimal(12, 2)], ['total_price', sql.Decimal(12, 2)],
+  ['scheme_id', sql.Int],
+];
 
 const units = (quantity, loose, qpb) => (qpb ? quantity * qpb + loose : quantity);
 
@@ -243,7 +246,9 @@ async function findByClientId(requester, companyId, clientInvoiceId) {
 
 // Van sale (offline safe). b: { client_invoice_id, invoice_no, invoice_date,
 // sold_at, device_id, shop_id, items, discount_pct, discount_amount, notes,
-// client_total }. Returns { invoiceId, created, total, totalMismatch }.
+// client_total, close_order_ids? }. close_order_ids: the SO's booked orders
+// for this shop whose held items this sale delivered; they are closed with
+// it. Returns { invoiceId, created, total, totalMismatch }.
 async function createVanSale(user, b) {
   const pool = await getPool();
   const existing = await findByClientId(pool, user.company_id, b.client_invoice_id);
@@ -272,7 +277,7 @@ async function createVanSale(user, b) {
         ...l, product_name: cats[i].product_name, measuring_unit: cats[i].measuring_unit,
         available_unit: cats[i].available_unit, mrp: cats[i].mrp,
       }));
-      return insertInvoice(tx, user, {
+      const inv = await insertInvoice(tx, user, {
         co: lockedCo, shop, orderId, employeeId: user.id,
         series: no.series, fy: no.fy, seq: no.seq, invoiceNo: b.invoice_no, date: b.invoice_date,
         lines: invLines, priced, charges: [], supplyType: shop.gstin ? 'B2B' : 'B2C',
@@ -280,6 +285,20 @@ async function createVanSale(user, b) {
         // Offline: never refused for stock (it may go negative; GET /api/stock/low shows it).
         allowNegative: true,
       });
+      // Held items delivered with this sale: their booked orders close. One no
+      // longer open (the office invoiced it meanwhile) never refuses the sale,
+      // the goods already went; the admin is told to check for a double delivery.
+      const notClosed = [];
+      for (const id of b.close_order_ids ?? []) {
+        const c = await tx.request().input('id', sql.Int, id).input('cid', sql.NVarChar(30), user.company_id)
+          .input('shop', sql.Int, b.shop_id).input('emp', sql.Int, user.id)
+          .input('reason', sql.NVarChar(200), `Delivered on invoice ${b.invoice_no}`)
+          .query(`UPDATE order_book.orders SET cancelled_at = SYSUTCDATETIME(), cancel_reason = @reason
+                  WHERE order_id = @id AND company_id = @cid AND shop_id = @shop AND employee_id = @emp
+                    AND cancelled_at IS NULL AND ISNULL(is_delivered, 0) = 0 AND invoice_id IS NULL`);
+        if (c.rowsAffected[0] !== 1) notClosed.push(id);
+      }
+      return { ...inv, notClosed };
     });
   } catch (err) {
     if (!isDuplicate(err)) throw err;
@@ -290,12 +309,18 @@ async function createVanSale(user, b) {
   }
   const total = toRupees(result.total);
   const totalMismatch = b.client_total != null && toPaise(b.client_total) !== result.total;
+  const closes = b.close_order_ids ?? [];
   await audit(user, 'invoice.create', {
     entityId: result.invoiceId, label: b.invoice_no,
-    newValues: { van_sale: true, total, ...(totalMismatch ? { device_total: b.client_total } : {}) },
+    newValues: {
+      van_sale: true, total, ...(totalMismatch ? { device_total: b.client_total } : {}),
+      ...(closes.length ? { closed_orders: closes.filter(id => !result.notClosed.includes(id)), not_closed: result.notClosed } : {}),
+    },
   });
   await notify({ company_id: user.company_id, to: 'admin', type: 'invoice.van', ref_type: 'invoice', ref_id: result.invoiceId,
-    title: `Van sale ${b.invoice_no}`, body: `Rs.${total.toFixed(2)}${totalMismatch ? ' (the phone printed a different total)' : ''}` });
+    title: `Van sale ${b.invoice_no}`,
+    body: `Rs.${total.toFixed(2)}${totalMismatch ? ' (the phone printed a different total)' : ''}${result.notClosed.length
+      ? ` · held order ${result.notClosed.map(id => `#${id}`).join(', ')} was already invoiced or closed: check for a double delivery` : ''}` });
   return { invoiceId: result.invoiceId, created: true, total, totalMismatch };
 }
 
@@ -353,8 +378,12 @@ const LIST_SQL = `
   LEFT JOIN dbo.shop_details s ON s.shop_id = i.shop_id
   LEFT JOIN dbo.employee_login e ON e.emp_id = i.employee_id`;
 
-// q: { from, to, shop_id, employee_id, region_id, status }. Employees see their own.
-// ponytail: newest 1000; add paging when a company invoices more in one view.
+// q: { from, to, shop_id, employee_id, region_id, status, search, limit, offset }.
+// Employees see their own. Newest first; no limit: the newest 1000 (apps
+// from before paging). RECOMPILE: a plan per filter set, so the one given
+// can use its index instead of a plan built for "any filter may be null".
+// ponytail: offset paging; a row can shift a page when invoices land
+// meanwhile (the app dedupes by id). Keyset paging if that bites.
 async function list(user, q) {
   const pool = await getPool();
   const r = await pool.request().input('cid', sql.NVarChar(30), user.company_id)
@@ -362,30 +391,50 @@ async function list(user, q) {
     .input('from', sql.Date, q.from ?? null).input('to', sql.Date, q.to ?? null)
     .input('shop', sql.Int, q.shop_id ?? null).input('region', sql.Int, q.region_id ?? null)
     .input('status', sql.NVarChar(10), q.status ?? null)
-    .query(`SELECT TOP 1000 * FROM (${LIST_SQL}
-              WHERE i.company_id = @cid AND (@emp IS NULL OR i.employee_id = @emp)
-                AND (@from IS NULL OR i.invoice_date >= @from) AND (@to IS NULL OR i.invoice_date <= @to)
-                AND (@shop IS NULL OR i.shop_id = @shop) AND (@region IS NULL OR s.region_id = @region)
-                AND (@status IS NULL OR i.status = @status)) x
-            ORDER BY invoice_date DESC, invoice_id DESC`);
+    .input('q', sql.NVarChar(210), contains(q.search))
+    .input('off', sql.Int, q.offset ?? 0).input('lim', sql.Int, q.limit ?? 1000)
+    .query(`${LIST_SQL}
+            WHERE i.company_id = @cid AND (@emp IS NULL OR i.employee_id = @emp)
+              AND (@from IS NULL OR i.invoice_date >= @from) AND (@to IS NULL OR i.invoice_date <= @to)
+              AND (@shop IS NULL OR i.shop_id = @shop) AND (@region IS NULL OR s.region_id = @region)
+              AND (@status IS NULL OR i.status = @status)
+              AND (@q IS NULL OR i.invoice_no LIKE @q OR s.shop_name LIKE @q)
+            ORDER BY i.invoice_date DESC, i.invoice_id DESC
+            OFFSET @off ROWS FETCH NEXT @lim ROWS ONLY
+            OPTION (RECOMPILE)`);
   return r.recordset;
 }
 
-// One invoice with its lines and what printing needs (company and buyer).
+// One invoice with its lines and what printing needs (company and buyer), and
+// the payments taken for its order (receipts naming its client_order_id;
+// migration 035), for what is still due.
+// One batch, one round trip: the lines and payments only come back when the
+// header (which carries the company/employee scope) matched.
 async function get(user, invoiceId) {
   const pool = await getPool();
   const r = await pool.request().input('id', sql.Int, invoiceId).input('cid', sql.NVarChar(30), user.company_id)
     .input('emp', sql.Int, user.kind === 'employee' ? user.id : null)
-    .query(`SELECT i.*, s.owner_name, s.mobile_no AS buyer_mobile, e.emp_name
+    .query(`DECLARE @found INT, @co NVARCHAR(64);
+            SELECT @found = i.invoice_id, @co = o.client_order_id
+            FROM order_book.invoices i LEFT JOIN order_book.orders o ON o.order_id = i.order_id
+            WHERE i.invoice_id = @id AND i.company_id = @cid AND (@emp IS NULL OR i.employee_id = @emp);
+            SELECT i.*, s.owner_name, s.mobile_no AS buyer_mobile, e.emp_name, @co AS client_order_id
             FROM order_book.invoices i
             LEFT JOIN dbo.shop_details s ON s.shop_id = i.shop_id
             LEFT JOIN dbo.employee_login e ON e.emp_id = i.employee_id
-            WHERE i.invoice_id = @id AND i.company_id = @cid AND (@emp IS NULL OR i.employee_id = @emp)`);
-  const inv = r.recordset[0];
+            WHERE i.invoice_id = @found;
+            SELECT * FROM order_book.invoice_items WHERE invoice_id = @found ORDER BY invoice_item_id;
+            SELECT r.receipt_id, r.receipt_no, r.receipt_date, r.shop_id, r.total, r.status,
+              (SELECT t.mode, t.amount, t.reference, t.cheque_date FROM order_book.shop_receipt_tenders t
+               WHERE t.receipt_id = r.receipt_id ORDER BY t.tender_id FOR JSON PATH) AS tenders
+            FROM order_book.shop_receipts r
+            WHERE @co IS NOT NULL AND r.company_id = @cid AND r.client_order_id = @co AND r.status = 'active'
+            ORDER BY r.receipt_id;`);
+  const [head, items, pays] = r.recordsets;
+  const inv = head[0];
   if (!inv) throw notFound('Invoice not found');
-  const items = await pool.request().input('id', sql.Int, invoiceId)
-    .query('SELECT * FROM order_book.invoice_items WHERE invoice_id = @id ORDER BY invoice_item_id');
-  return { ...inv, charges: inv.charges ? JSON.parse(inv.charges) : [], items: items.recordset };
+  const payments = pays.map(p => ({ ...p, tenders: p.tenders ? JSON.parse(p.tenders) : [] }));
+  return { ...inv, charges: inv.charges ? JSON.parse(inv.charges) : [], items, payments };
 }
 
 // Admin. Keeps the number; the order can be invoiced again. A van sale's order

@@ -138,11 +138,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
 
   void _load() {
     final repo = ref.read(reportsRepositoryProvider);
-    setState(() => _data = switch (_tabs.index) {
-          0 => repo.sales(_by, _from, _to),
-          1 => repo.collections(_from, _to),
-          _ => repo.profit(_from, _to),
-        });
+    setState(() {
+      _data = switch (_tabs.index) {
+        0 => repo.sales(_by, _from, _to),
+        1 => repo.collections(_from, _to),
+        _ => repo.profit(_from, _to),
+      };
+    });
   }
 
   Future<void> _export(Map<String, dynamic> d) async {
@@ -552,7 +554,7 @@ class _ExpenseApprovalsScreenState extends ConsumerState<ExpenseApprovalsScreen>
       await ref.read(reportsRepositoryProvider).decideExpense(c['claim_id'] as int, status, note: text);
       if (!mounted) return;
       _snack(context, 'Claim $status');
-      setState(() => _rows = _fetch());
+      setState(() { _rows = _fetch(); });
     } catch (e) {
       if (mounted) _snack(context, errorMessage(e), error: true);
     }
@@ -610,7 +612,7 @@ class _ExpenseApprovalsScreenState extends ConsumerState<ExpenseApprovalsScreen>
                             padding: const EdgeInsets.only(top: 8),
                             child: '${c['bill_url']}'.endsWith('.pdf')
                                 ? const Text('Bill attached (PDF)')
-                                : Image.network('${c['bill_url']}', height: 120, headers: fileHeaders('${c['bill_url']}')),
+                                : Image.network('${c['bill_url']}', height: 120, cacheHeight: 360, headers: fileHeaders('${c['bill_url']}')),
                           ),
                         if (_status == 'pending')
                           Row(mainAxisAlignment: MainAxisAlignment.end, children: [

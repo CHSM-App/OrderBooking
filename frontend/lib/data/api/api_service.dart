@@ -219,7 +219,8 @@ abstract class ApiService {
 
   // ── Orders ──────────────────────────────────────────────────────────────
   @GET("api/orders")
-  Future<List<Order>> getOrderList();
+  /// Query: delivered, from, to, region, type, status, q, limit, offset (no limit: every order).
+  Future<List<Order>> getOrderList(@Queries() Map<String, dynamic> query);
 
   @GET("api/orders/mine")
   Future<List<Order>> getOrders();
@@ -488,6 +489,24 @@ abstract class ApiService {
 
   @DELETE("api/targets/{id}")
   Future<dynamic> deleteTarget(@Path("id") int id);
+
+  // ── Staff without the app: the admin's attendance register ──────────────
+  @POST("api/staff")
+  Future<dynamic> addStaff(@Body() Map<String, dynamic> body);
+
+  @PUT("api/staff/{id}")
+  Future<dynamic> updateStaff(@Path("id") int id, @Body() Map<String, dynamic> body);
+
+  /// Query: date (YYYY-MM-DD).
+  @GET("api/staff/attendance")
+  Future<dynamic> getStaffAttendance(@Queries() Map<String, dynamic> query);
+
+  @PUT("api/staff/attendance")
+  Future<dynamic> saveStaffAttendance(@Body() Map<String, dynamic> body);
+
+  /// Query: month (YYYY-MM).
+  @GET("api/staff/attendance/report")
+  Future<dynamic> getStaffAttendanceReport(@Queries() Map<String, dynamic> query);
 
   @POST("api/orders/{id}/approve")
   Future<dynamic> approveOrder(@Path("id") int id, @Body() Map<String, dynamic> body);

@@ -53,7 +53,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       refreshUnread(ref);
       _listen();
       final notifier = ref.read(adminloginViewModelProvider.notifier);
-      await notifier.loadFromStorage();
+      // The profile is already loaded: every way in (splash, sign-in, field mode) loads it first.
       ref.read(settingsProvider.notifier).load(ref.read(adminloginViewModelProvider).companyId ?? '');
 
       final mobileNo = ref.read(adminloginViewModelProvider).mobileNo;

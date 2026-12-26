@@ -72,7 +72,7 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
   Future<List<dynamic>> _load() async =>
       (await ref.read(apiServiceProvider).getQuotations({'status': _status})) as List;
 
-  void _reload() => setState(() => _rows = _load());
+  void _reload() => setState(() { _rows = _load(); });
 
   Future<void> _run(Future<dynamic> Function() call, String done) async {
     try {

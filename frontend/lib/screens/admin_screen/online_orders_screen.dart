@@ -31,7 +31,7 @@ class _OnlineOrdersScreenState extends ConsumerState<OnlineOrdersScreen> {
 
   Future<List<dynamic>> _load() async => (await ref.read(apiServiceProvider).getPortalOrders({'status': _status})) as List;
 
-  void _reload() => setState(() => _rows = _load());
+  void _reload() => setState(() { _rows = _load(); });
 
   void _say(String text, {bool bad = false}) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text), backgroundColor: bad ? Colors.red : null));
@@ -186,12 +186,12 @@ class _PortalLinkCardState extends ConsumerState<PortalLinkCard> {
   Future<void> _set(Future<dynamic> Function() call) async {
     try {
       final r = call();
-      setState(() => _link = r);
+      setState(() { _link = r; });
       await r;
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorMessage(e)), backgroundColor: Colors.red));
-      setState(() => _link = ref.read(apiServiceProvider).getPortalLink(widget.shopId));
+      setState(() { _link = ref.read(apiServiceProvider).getPortalLink(widget.shopId); });
     }
   }
 

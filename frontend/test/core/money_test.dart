@@ -63,4 +63,16 @@ void main() {
     expect(roundOff(12550, true), 50);
     expect(roundOff(12560, false), 0);
   });
+
+  test('held for the next visit: asked minus given, in boxes + pieces', () {
+    // Asked 10 box at 12/box, given 6 box + 6 pcs: 3 box + 6 pcs stay held.
+    expect(heldOf(10, 0, 6, 6, 12), (quantity: 3, loose: 6));
+    expect(heldOf(10, 0, 10, 0, 12), (quantity: 0, loose: 0));
+    expect(heldOf(2, 5, 0, 7, 12), (quantity: 1, loose: 10));
+    // Sold by the piece: a plain count.
+    expect(heldOf(10, 0, 6, 0, null), (quantity: 4, loose: 0));
+    // More given than asked is refused.
+    expect(heldOf(10, 0, 10, 1, 12), isNull);
+    expect(heldOf(5, 0, 6, 0, null), isNull);
+  });
 }

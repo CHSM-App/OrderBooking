@@ -47,8 +47,16 @@ class ShopViewModel extends StateNotifier<ShopState> {
   }
 
   //GET SHOP LIST
+  /// The device's copy at once (offline too), then the list after syncing
+  /// both ways, which waits on uploads and downloads.
   Future<void> getEmpShopList(String companyId, int regionId,int type) async {
-    state = state.copyWith(isLoading: true, error: null);
+    if (state.shopList?.valueOrNull == null) {
+      try {
+        final cached = await usecase.cachedEmpShops(regionId, type);
+        if (cached.isNotEmpty) state = state.copyWith(shopList: AsyncValue.data(cached));
+      } catch (_) {}
+    }
+    state = state.copyWith(isLoading: state.shopList?.valueOrNull == null, error: null);
     try {
       final shop = await usecase.getEmpShopList(companyId, regionId,type);
 

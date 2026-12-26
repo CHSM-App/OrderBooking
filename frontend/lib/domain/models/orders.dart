@@ -87,6 +87,11 @@ class Order {
   @JsonKey(name: 'invoice_id', includeToJson: false)
   final int? invoiceId;
 
+  /// Paid with the order or at delivery (receipts naming it); the rest is
+  /// on the shop's account as credit.
+  @JsonKey(name: 'paid_amount', includeToJson: false)
+  final double? paidAmount;
+
   /// field (the app), portal (the shop's link) or quotation (Phase 8).
   @JsonKey(includeToJson: false)
   final String? source;
@@ -108,6 +113,7 @@ class Order {
     this.invoiceId,
     this.source,
     this.approvalReason,
+    this.paidAmount,
     this.deliveredOn,
     this.type,
     this.isDelivered,

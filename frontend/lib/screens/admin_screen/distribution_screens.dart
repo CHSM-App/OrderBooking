@@ -4,6 +4,7 @@ import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/core/schemes.dart';
 import 'package:order_booking_app/core/network/dio_provider.dart';
 import 'package:order_booking_app/domain/models/employee.dart';
+import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/domain/models/product.dart';
 import 'package:order_booking_app/domain/models/shop_details.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
@@ -74,19 +75,35 @@ class ApprovalsScreen extends ConsumerStatefulWidget {
 }
 
 class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(() => ref.read(ordersViewModelProvider.notifier).getOrderList(_companyId(ref), useCacheFirst: false));
+  // Its own list: the admin orders list holds only its loaded pages.
+  late Future<List<Order>> _pending = _fetch();
+  Future<List<Order>> _fetch() => ref.read(ordersViewModelProvider.notifier).pendingApprovals(_companyId(ref));
+
+  Future<void> _decide(Order o, {required bool approve}) async {
+    if (await decideOrder(context, ref, o.serverOrderId!, approve: approve) && mounted) {
+      setState(() => _pending = _fetch());
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final orders = (ref.watch(ordersViewModelProvider).orders?.value ?? const []).where((o) => o.status == 'pending_approval').toList();
-    return Scaffold(
-      backgroundColor: Colors.grey[50],
-      appBar: _bar('Orders to approve'),
-      body: orders.isEmpty
+    return FutureBuilder<List<Order>>(
+      future: _pending,
+      builder: (context, snap) => Scaffold(
+        backgroundColor: Colors.grey[50],
+        appBar: _bar('Orders to approve'),
+        body: _list(snap),
+      ),
+    );
+  }
+
+  Widget _list(AsyncSnapshot<List<Order>> snap) {
+    if (snap.hasError) {
+      return Center(child: Padding(padding: const EdgeInsets.all(32), child: Text(errorMessage(snap.error!), textAlign: TextAlign.center)));
+    }
+    if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+    final orders = snap.data!;
+    return orders.isEmpty
           ? const Center(child: Padding(padding: EdgeInsets.all(32), child: Text('Nothing waiting.', textAlign: TextAlign.center)))
           : ListView(padding: const EdgeInsets.all(12), children: [
               for (final o in orders)
@@ -94,23 +111,23 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
                   child: ListTile(
                     title: Text('${o.shopNamep ?? ''} · ${_rs(o.totalPrice)}', style: const TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: Text([o.empName, o.approvalReason].whereType<String>().join(' · ')),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailsPage(order: o, orderNumber: o.serverOrderId ?? 0))),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailsPage(order: o, orderNumber: o.serverOrderId ?? 0)))
+                        .then((_) { if (mounted) setState(() => _pending = _fetch()); }), // decided there
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                       IconButton(
                         tooltip: 'Reject',
                         icon: const Icon(Icons.block, color: Colors.red),
-                        onPressed: () => decideOrder(context, ref, o.serverOrderId!, approve: false),
+                        onPressed: () => _decide(o, approve: false),
                       ),
                       IconButton(
                         tooltip: 'Approve',
                         icon: const Icon(Icons.check_circle, color: Colors.green),
-                        onPressed: () => decideOrder(context, ref, o.serverOrderId!, approve: true),
+                        onPressed: () => _decide(o, approve: true),
                       ),
                     ]),
                   ),
                 ),
-            ]),
-    );
+            ]);
   }
 }
 
@@ -133,7 +150,7 @@ class SchemesScreen extends ConsumerStatefulWidget {
 class _SchemesScreenState extends ConsumerState<SchemesScreen> {
   late Future<List<dynamic>> _rows = _load();
   Future<List<dynamic>> _load() async => (await ref.read(apiServiceProvider).getSchemes()) as List;
-  void _reload() => setState(() => _rows = _load());
+  void _reload() => setState(() { _rows = _load(); });
 
   String _what(Map s) {
     final unit = s['available_unit'] == null ? '' : ' ${s['available_unit']} ${s['measuring_unit'] ?? ''}';
@@ -417,7 +434,7 @@ class BeatsScreen extends ConsumerStatefulWidget {
 class _BeatsScreenState extends ConsumerState<BeatsScreen> {
   late Future<List<dynamic>> _rows = _load();
   Future<List<dynamic>> _load() async => (await ref.read(apiServiceProvider).getBeats()) as List;
-  void _reload() => setState(() => _rows = _load());
+  void _reload() => setState(() { _rows = _load(); });
 
   Future<void> _edit([Map? b]) async {
     if (await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => _BeatEditor(beat: b))) == true) _reload();
@@ -855,7 +872,7 @@ class _TargetsScreenState extends ConsumerState<TargetsScreen> {
         ),
       ),
     );
-    if (ok == true) setState(() => _data = _load());
+    if (ok == true) setState(() { _data = _load(); });
   }
 
   @override

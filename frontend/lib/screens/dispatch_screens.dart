@@ -50,7 +50,7 @@ class DispatchesScreen extends ConsumerStatefulWidget {
 
 class _DispatchesScreenState extends ConsumerState<DispatchesScreen> {
   late Future<dynamic> _rows = ref.read(apiServiceProvider).getDispatches({});
-  void _reload() => setState(() => _rows = ref.read(apiServiceProvider).getDispatches({}));
+  void _reload() => setState(() { _rows = ref.read(apiServiceProvider).getDispatches({}); });
 
   @override
   Widget build(BuildContext context) {
@@ -235,7 +235,7 @@ class DispatchDetailScreen extends ConsumerStatefulWidget {
 class _DispatchDetailScreenState extends ConsumerState<DispatchDetailScreen> {
   late Future<dynamic> _d = _load();
   Future<dynamic> _load() => ref.read(apiServiceProvider).getDispatch(widget.dispatchId);
-  void _reload() => setState(() => _d = _load());
+  void _reload() => setState(() { _d = _load(); });
 
   Future<({double lat, double lng})?> _here() async {
     try {

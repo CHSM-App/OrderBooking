@@ -149,6 +149,7 @@ class _AddEmployeeFormState extends ConsumerState<AddEmployeeForm> {
       final XFile? photo = await _imagePicker.pickImage(
         source: ImageSource.camera,
         imageQuality: 80,
+        maxWidth: 1600, // a full-size camera photo is several MB to upload
       );
       if (photo != null) {
         setState(() {
@@ -167,6 +168,7 @@ class _AddEmployeeFormState extends ConsumerState<AddEmployeeForm> {
       final XFile? image = await _imagePicker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 80,
+        maxWidth: 1600,
       );
       if (image != null) {
         setState(() {

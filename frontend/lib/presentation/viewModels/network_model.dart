@@ -84,7 +84,6 @@ class ApiState {
 class EnhancedNetworkStateNotifier extends StateNotifier<NetworkState> {
   final Connectivity _connectivity = Connectivity();
   StreamSubscription<List<ConnectivityResult>>? _subscription;
-  Timer? _periodicCheck;
 
   EnhancedNetworkStateNotifier()
       : super(const NetworkState(isConnected: true, isInitialized: false)) {
@@ -97,16 +96,11 @@ class EnhancedNetworkStateNotifier extends StateNotifier<NetworkState> {
       // Immediate connectivity check
       await _performConnectivityCheck();
     
+      // Changes arrive on this stream; no polling (a 1 s timer rebuilt every
+      // watcher every second, since lastChecked made each state new).
       _subscription = _connectivity.onConnectivityChanged.listen((results) async {
         await _performConnectivityCheck();
       });
-      
-      _periodicCheck = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) {
-          _performConnectivityCheck();
-        }
-      });
-      
     } catch (e) {
    
       state = state.copyWith(
@@ -225,7 +219,6 @@ Future<void> retryConnection(BuildContext context) async {
   void dispose() {
    
     _subscription?.cancel();
-    _periodicCheck?.cancel();
     super.dispose();
   }
 }

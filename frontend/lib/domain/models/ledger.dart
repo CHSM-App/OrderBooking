@@ -20,7 +20,7 @@ class ReceiptTender {
   Map<String, dynamic> toJson() => _$ReceiptTenderToJson(this);
 }
 
-const tenderModes = {'cash': 'Cash', 'upi': 'UPI', 'cheque': 'Cheque', 'bank': 'Bank transfer', 'other': 'Other'};
+const tenderModes = {'cash': 'Cash', 'upi': 'UPI', 'card': 'Card', 'cheque': 'Cheque', 'bank': 'Bank transfer', 'other': 'Other'};
 
 @JsonSerializable(explicitToJson: true)
 class Receipt {
@@ -63,6 +63,8 @@ class Receipt {
   });
 
   bool get isCancelled => status == 'cancelled';
+  /// Its methods, e.g. "Cash + UPI".
+  String get modes => tenders.map((t) => tenderModes[t.mode] ?? t.mode).join(' + ');
 
   factory Receipt.fromJson(Map<String, dynamic> json) => _$ReceiptFromJson(json);
   Map<String, dynamic> toJson() => _$ReceiptToJson(this);

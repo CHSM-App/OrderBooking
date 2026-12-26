@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/domain/models/login_details.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
@@ -12,6 +13,7 @@ import 'package:order_booking_app/screens/admin_screen/company_settings_screen.d
 import 'package:order_booking_app/screens/admin_screen/price_lists_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
 import 'package:order_booking_app/screens/shop_account.dart';
+import 'package:order_booking_app/screens/admin_screen/staff_attendance_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/stock_screens.dart';
 import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
 import 'package:order_booking_app/screens/dispatch_screens.dart';
@@ -283,6 +285,16 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
 
           const SizedBox(height: 16),
 
+          // Field work: the SO/ASM screens, under the admin's own name
+          _buildSupportCard(
+            icon: Icons.storefront_outlined,
+            title: 'Field work',
+            subtitle: 'Take orders, deliver and check in at shops',
+            onTap: () => startFieldWork(context, ref),
+          ),
+
+          const SizedBox(height: 16),
+
           if (isSuperadmin ?? false)
           _buildAdminCard(),
 
@@ -330,14 +342,15 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
             const SizedBox(height: 16),
           ],
 
-          _buildSupportCard(
-            icon: Icons.request_quote_outlined,
-            title: 'Quotations',
-            subtitle: 'Prices offered to shops, placed as orders later',
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const QuotationsScreen())),
-          ),
-
-          const SizedBox(height: 16),
+          if (showUnfinishedFeatures) ...[
+            _buildSupportCard(
+              icon: Icons.request_quote_outlined,
+              title: 'Quotations',
+              subtitle: 'Prices offered to shops, placed as orders later',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const QuotationsScreen())),
+            ),
+            const SizedBox(height: 16),
+          ],
 
           if (ref.watch(settingsProvider).invoicingEnabled) ...[
             _buildSupportCard(
@@ -385,7 +398,7 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
             ),
             const SizedBox(height: 16),
           ],
-          if (ref.watch(settingsProvider).invoicingEnabled) ...[
+          if (showUnfinishedFeatures && ref.watch(settingsProvider).invoicingEnabled) ...[
             _buildSupportCard(
               icon: Icons.local_shipping_outlined,
               title: 'Dispatch',
@@ -394,27 +407,29 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
             ),
             const SizedBox(height: 16),
           ],
-          _buildSupportCard(
-            icon: Icons.local_offer_outlined,
-            title: 'Trade schemes',
-            subtitle: 'Free goods, slab and per-box discounts',
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SchemesScreen())),
-          ),
-          const SizedBox(height: 16),
-          _buildSupportCard(
-            icon: Icons.route_outlined,
-            title: 'Beats',
-            subtitle: 'Route plans, and planned vs visited',
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BeatsScreen())),
-          ),
-          const SizedBox(height: 16),
-          _buildSupportCard(
-            icon: Icons.flag_outlined,
-            title: 'Targets',
-            subtitle: 'Monthly targets and achievement',
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TargetsScreen())),
-          ),
-          const SizedBox(height: 16),
+          if (showUnfinishedFeatures) ...[
+            _buildSupportCard(
+              icon: Icons.local_offer_outlined,
+              title: 'Trade schemes',
+              subtitle: 'Free goods, slab and per-box discounts',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SchemesScreen())),
+            ),
+            const SizedBox(height: 16),
+            _buildSupportCard(
+              icon: Icons.route_outlined,
+              title: 'Beats',
+              subtitle: 'Route plans, and planned vs visited',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BeatsScreen())),
+            ),
+            const SizedBox(height: 16),
+            _buildSupportCard(
+              icon: Icons.flag_outlined,
+              title: 'Targets',
+              subtitle: 'Monthly targets and achievement',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TargetsScreen())),
+            ),
+            const SizedBox(height: 16),
+          ],
 
           _buildSupportCard(
             icon: Icons.insights_outlined,
@@ -430,7 +445,7 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DistributorReportScreen())),
           ),
           const SizedBox(height: 16),
-          if (ref.watch(settingsProvider).gstEnabled) ...[
+          if (showUnfinishedFeatures && ref.watch(settingsProvider).gstEnabled) ...[
             _buildSupportCard(
               icon: Icons.account_balance_outlined,
               title: 'GST returns',
@@ -439,30 +454,24 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
             ),
             const SizedBox(height: 16),
           ],
-          _buildSupportCard(
-            icon: Icons.receipt_outlined,
-            title: 'Expense claims',
-            subtitle: 'Approve travel and other claims',
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseApprovalsScreen())),
-          ),
-          const SizedBox(height: 16),
-          _buildSupportCard(
-            icon: Icons.manage_search_outlined,
-            title: 'Audit log',
-            subtitle: 'Who changed what, and when',
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AuditLogScreen())),
-          ),
-          const SizedBox(height: 16),
-
-          // Field work: the SO/ASM screens, under the admin's own name
-          _buildSupportCard(
-            icon: Icons.storefront_outlined,
-            title: 'Field work',
-            subtitle: 'Take orders, deliver and check in at shops',
-            onTap: () => startFieldWork(context, ref),
-          ),
-
-          const SizedBox(height: 16),
+          if (showUnfinishedFeatures) ...[
+            _buildSupportCard(
+              icon: Icons.receipt_outlined,
+              title: 'Expense claims',
+              subtitle: 'Approve travel and other claims',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseApprovalsScreen())),
+            ),
+            const SizedBox(height: 16),
+          ],
+          if (showUnfinishedFeatures) ...[
+            _buildSupportCard(
+              icon: Icons.manage_search_outlined,
+              title: 'Audit log',
+              subtitle: 'Who changed what, and when',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AuditLogScreen())),
+            ),
+            const SizedBox(height: 16),
+          ],
 
           // Admins' own field-work days (role 1 rows in the attendance report)
           _buildSupportCard(
@@ -478,6 +487,13 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
                 ),
               ),
             ),
+          ),
+          const SizedBox(height: 16),
+          _buildSupportCard(
+            icon: Icons.how_to_reg_outlined,
+            title: 'Staff attendance',
+            subtitle: 'Mark office, godown and delivery staff',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StaffAttendanceScreen())),
           ),
 
           const SizedBox(height: 16),

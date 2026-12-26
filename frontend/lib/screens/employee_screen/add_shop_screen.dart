@@ -521,6 +521,7 @@ Future<void> _pickSelfieFromCamera() async {
     final XFile? photo = await _imagePicker.pickImage(
       source: ImageSource.camera,
       imageQuality: 80,
+      maxWidth: 1600, // a full-size camera photo is several MB to upload
       preferredCameraDevice: CameraDevice.rear,
     );
 

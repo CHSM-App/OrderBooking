@@ -91,10 +91,9 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
   final AdminloginUsecase usecase;
 
   var companyId;
-  AdminloginViewModel(this.usecase) : super(const AdminloginState()) {
-    // Initial fetch or setup can be done here if needed
-    loadFromStorage();
-  }
+  // No load here: the splash, sign-in and field mode call loadFromStorage and
+  // wait for it (secure-storage reads are serial; a second load doubled the wait).
+  AdminloginViewModel(this.usecase) : super(const AdminloginState());
   Future<void> loadFromStorage() async {
     final name = await TokenStorage.getValue('name');
     final mobileNo = await TokenStorage.getValue('mobile_no');
@@ -139,6 +138,14 @@ class AdminloginViewModel extends StateNotifier<AdminloginState> {
         ),
       ]),
     );
+  }
+
+  /// The field user changes route: the region whose shops they work. Kept
+  /// where [loadFromStorage] reads it (the field-mode key in admin field mode).
+  Future<void> setRegion(int regionId) async {
+    final key = await TokenStorage.getValue(TokenStorage.fieldRegionKey) != null ? TokenStorage.fieldRegionKey : 'region_id';
+    await TokenStorage.saveValue(key, '$regionId');
+    state = state.copyWith(regionId: regionId);
   }
 
   /// Sends an OTP. Returns null on success, else a message for the user.

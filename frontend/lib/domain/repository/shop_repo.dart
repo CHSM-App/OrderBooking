@@ -7,6 +7,8 @@ abstract class ShopRepository {
   Future<void> deleteShop(ShopDetails shopDetails);
 
   Future<List<ShopDetails>> getEmpShopList(String companyId, int regionID,int type);
+  /// The device's copy for the region, without syncing (shown while one runs).
+  Future<List<ShopDetails>> cachedEmpShops(int regionId, int type);
   Future<List<ShopDetails>> getShopList(String companyId);
 
   

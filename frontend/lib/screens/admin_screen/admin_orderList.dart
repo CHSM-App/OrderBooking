@@ -1,6 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:order_booking_app/screens/payment_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/orders_viewmodel.dart';
@@ -117,7 +119,6 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage> {
   _ActiveFilter? _filter;
   String? _selectedRegion;
   int? _selectedOrderType;
-  List<String> _availableRegions = [];
   int _lastAppliedRequestId = 0;
   bool _showDelivered = false;
 
@@ -131,18 +132,84 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage> {
     if (widget.initialOrderType != null) {
       _selectedOrderType = widget.initialOrderType;
     }
-    Future.microtask(() {
-      ref
-          .read(ordersViewModelProvider.notifier)
-          .getOrderList(ref.read(adminloginViewModelProvider).companyId ?? '');
-    });
+    // The first load comes from build (_reloadIfChanged), like every filter change.
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
+
+  // ── Server-side filters (the list is paged) ───────────────────────────────
+  // Every filter change (tabs, sheet, chips, search, a home card) ends in a
+  // setState; build compares the query it implies with the one last loaded
+  // and reloads page 1 when they differ.
+  String? _loadedKey;
+  Timer? _searchDebounce;
+  final _seenRegions = <String>{};
+
+  String _ymd(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  DateTimeRange? _filterRange() {
+    final today = _day(DateTime.now());
+    switch (_filter?.type) {
+      case null:
+        return null;
+      case OrdersFilterType.today:
+        return DateTimeRange(start: today, end: today);
+      case OrdersFilterType.yesterday:
+        final y = today.subtract(const Duration(days: 1));
+        return DateTimeRange(start: y, end: y);
+      case OrdersFilterType.thisMonth:
+        return DateTimeRange(start: DateTime(today.year, today.month), end: today);
+      case OrdersFilterType.custom:
+        return _filter!.customRange;
+    }
+  }
+
+  Map<String, dynamic> _query() {
+    final range = _filterRange();
+    return {
+      'delivered': _showDelivered ? 1 : 0,
+      if (range != null) 'from': _ymd(range.start),
+      if (range != null) 'to': _ymd(range.end),
+      'region': ?_selectedRegion,
+      'type': ?_selectedOrderType,
+      if (_searchQuery.isNotEmpty) 'q': _searchQuery,
+    };
+  }
+
+  void _reloadIfChanged() {
+    final q = _query();
+    final key = q.toString();
+    if (key == _loadedKey) return;
+    final first = _loadedKey == null;
+    _loadedKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final companyId = ref.read(adminloginViewModelProvider).companyId ?? '';
+      ref.read(ordersViewModelProvider.notifier).getOrderList(companyId, useCacheFirst: first, query: q);
+      // The region filter lists the company's regions: loaded pages may not show every one.
+      final regions = ref.read(regionofflineViewModelProvider);
+      if (first && companyId.isNotEmpty && !regions.regionList.hasValue && !regions.isLoading) {
+        ref.read(regionofflineViewModelProvider.notifier).fetchRegionList(companyId);
+      }
+    });
+  }
+
+  void _onSearchChanged(String v) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) setState(() => _searchQuery = v.toLowerCase().trim());
+    });
+  }
+
+  void _loadMore() => ref
+      .read(ordersViewModelProvider.notifier)
+      .loadMoreOrders(ref.read(adminloginViewModelProvider).companyId ?? '');
 
   @override
   void didUpdateWidget(covariant OrdersListPage oldWidget) {
@@ -164,45 +231,24 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage> {
         );
   }
 
-  Future<void> _markDelivered(Order order) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Mark as delivered?'),
-        content: Text('${order.shopNamep ?? 'This order'} will be marked delivered today.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Mark delivered')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    try {
-      await ref.read(ordersViewModelProvider.notifier).markDeliveredNow(
-            [order.serverOrderId!],
-            ref.read(adminloginViewModelProvider).companyId ?? '',
-          );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Order marked delivered'), backgroundColor: Color(0xFF10B981)),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(errorMessage(e)), backgroundColor: Colors.red),
-      );
-    }
-  }
+  // Asks how much was paid now (credit, full or part), then delivers.
+  Future<void> _markDelivered(Order order) => deliverWithPayment(context, ref, order);
 
   // ── Helpers ───────────────────────────────────────────────────────────────
-  List<String> _extractRegions(List<Order> orders) {
-    return orders
-        .map((o) => o.regionName)
-        .where((r) => r != null && r.trim().isNotEmpty)
-        .map((r) => r!.trim())
-        .toSet()
-        .toList()
-      ..sort();
+  // Regions for the filter: the company's list, plus any seen on loaded orders.
+  List<String> _regionNames() {
+    for (final r in ref.read(regionofflineViewModelProvider).regionList.valueOrNull ?? const []) {
+      final name = r.regionName?.trim() ?? '';
+      if (name.isNotEmpty) _seenRegions.add(name);
+    }
+    return _seenRegions.toList()..sort();
+  }
+
+  void _noteRegions(List<Order> orders) {
+    for (final o in orders) {
+      final name = o.regionName?.trim() ?? '';
+      if (name.isNotEmpty) _seenRegions.add(name);
+    }
   }
 
   DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -229,94 +275,11 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage> {
     catch (_) { return null; }
   }
 
-  bool _passesFilter(Order o) {
-    if (_filter == null) return true;
-    DateTime d;
-    try { d = _day(DateTime.parse(o.orderDate)); }
-    catch (_) { return false; }
-    final today = _day(DateTime.now());
-    switch (_filter!.type) {
-      case OrdersFilterType.today:
-        return d == today;
-      case OrdersFilterType.yesterday:
-        return d == today.subtract(const Duration(days: 1));
-      case OrdersFilterType.thisMonth:
-        return d.year == today.year && d.month == today.month;
-      case OrdersFilterType.custom:
-        if (_filter!.customRange == null) return true;
-        final s = _day(_filter!.customRange!.start);
-        final e = _day(_filter!.customRange!.end);
-        return !d.isBefore(s) && !d.isAfter(e);
-    }
-  }
-
-  bool _passesRegion(Order o) {
-    if (_selectedRegion == null) return true;
-    return (o.regionName?.trim() ?? '') == _selectedRegion;
-  }
-
-  bool _passesOrderType(Order o) {
-    if (_selectedOrderType == null) return true;
-    return o.type == _selectedOrderType;
-  }
-
-  bool _passesSearch(Order o, int number, String q) {
-    if (q.isEmpty) return true;
-    final qLower = q.toLowerCase();
-    final fields = [
-      number.toString(),
-      o.serverOrderId?.toString() ?? '',
-      o.employeeId.toString(),
-      o.shopId.toString(),
-      o.empName ?? '',
-      o.shopNamep ?? '',
-      o.address ?? '',
-      o.regionName ?? '',
-      o.totalPrice.toString(),
-      o.orderDate,
-      '${o.items.length} item${o.items.length == 1 ? '' : 's'}',
-      _fmt(o.orderDate),
-      _orderTypeLabel(o.type),
-    ];
-    if (fields.any((f) => f.toLowerCase().contains(qLower))) return true;
-    for (final item in o.items) {
-      final itemFields = [
-        item.productName ?? '',
-        item.productUnit,
-        item.productId.toString(),
-        item.subItemId.toString(),
-        item.quantity.toString(),
-        item.price.toString(),
-        item.totalPrice.toString(),
-      ];
-      if (itemFields.any((f) => f.toLowerCase().contains(qLower))) return true;
-    }
-    return false;
-  }
-
-  String _orderKey(Order o) {
-    if (o.serverOrderId != null) return 'srv-${o.serverOrderId}';
-    if (o.localOrderId  != null) return 'loc-${o.localOrderId}';
-    return 'fallback-${o.shopId}-${o.orderDate}-${o.totalPrice}';
-  }
-
   bool _isNetworkError(String? msg) {
     if (msg == null) return false;
     return ['network','internet','connection','socket',
             'failed host','no address','timeout','unreachable']
         .any((k) => msg.toLowerCase().contains(k));
-  }
-
-  String _fmt(String iso) {
-    try {
-      final d = DateTime.parse(iso);
-      const months = ['Jan','Feb','Mar','Apr','May','Jun',
-                      'Jul','Aug','Sep','Oct','Nov','Dec'];
-      final h   = d.hour > 12 ? d.hour - 12 : (d.hour == 0 ? 12 : d.hour);
-      final min = d.minute.toString().padLeft(2, '0');
-      final p   = d.hour >= 12 ? 'PM' : 'AM';
-      return '${months[d.month - 1]} ${d.day}, ${d.year} • $h:$min $p';
-    } catch (_) { return iso; }
   }
 
   bool get _hasActiveFilters =>
@@ -329,7 +292,7 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage> {
   }
 
   // ── Group orders by date ──────────────────────────────────────────────────
-List<_DateGroup> _groupByDate(List<Order> orders, Map<String, int> numberMap) {
+List<_DateGroup> _groupByDate(List<Order> orders) {
   final today     = _day(DateTime.now());
   final yesterday = today.subtract(const Duration(days: 1));
 
@@ -363,6 +326,7 @@ List<_DateGroup> _groupByDate(List<Order> orders, Map<String, int> numberMap) {
   // ── Build ──────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
+    _reloadIfChanged();
     final state = ref.watch(ordersViewModelProvider);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -398,8 +362,7 @@ List<_DateGroup> _groupByDate(List<Order> orders, Map<String, int> numberMap) {
                 hintText: r.isSmall
                     ? 'Search orders…'
                     : 'Search orders, shops, employees…',
-                onChanged: (v) =>
-                    setState(() => _searchQuery = v.toLowerCase().trim()),
+                onChanged: _onSearchChanged,
               ),
             ),
           ),
@@ -526,35 +489,14 @@ List<_DateGroup> _groupByDate(List<Order> orders, Map<String, int> numberMap) {
     if (state.orders != null) {
       return state.orders!.when(
         data: (orders) {
-          _availableRegions = _extractRegions(orders);
-
-          final sorted = List<Order>.from(orders)
-            ..sort((a, b) {
-              final da = _parseOrderDate(a.orderDate);
-              final db = _parseOrderDate(b.orderDate);
-              if (da == null && db == null) return 0;
-              if (da == null) return 1;
-              if (db == null) return -1;
-              return db.compareTo(da);
-            });
-
-          final deliveryFiltered = sorted
+          _noteRegions(orders);
+          // The server filtered and sorted the pages; the delivery check only
+          // guards a phone cache written before the list was paged.
+          final visible = orders
               .where((o) => _showDelivered ? o.isDelivered == 1 : o.isDelivered != 1)
               .toList();
 
-          final numberMap = <String, int>{};
-          for (var i = 0; i < deliveryFiltered.length; i++) {
-            numberMap[_orderKey(deliveryFiltered[i])] =
-                deliveryFiltered.length - i;
-          }
-
-          final visible = deliveryFiltered.where((o) =>
-              _passesFilter(o) &&
-              _passesRegion(o) &&
-              _passesOrderType(o) &&
-              _passesSearch(o, numberMap[_orderKey(o)] ?? 0, _searchQuery),
-          ).toList();
-
+          // ponytail: totals and counts cover the pages loaded so far; a server total if admins need the whole range.
           final totalAmount = visible.fold<double>(
             0.0, (s, o) => s + _orderAmount(o),
           );
@@ -568,13 +510,13 @@ List<_DateGroup> _groupByDate(List<Order> orders, Map<String, int> numberMap) {
             );
           }
 
-          final groups = _groupByDate(visible, numberMap);
+          final groups = _groupByDate(visible);
 
           return Column(
             children: [
               if (_hasActiveFilters)
                 _buildFilterChips(r, visible.length, totalAmount),
-              Expanded(child: _buildGroupedList(groups, numberMap, r)),
+              Expanded(child: _buildGroupedList(groups, r, hasMore: state.hasMore)),
             ],
           );
         },
@@ -597,9 +539,9 @@ List<_DateGroup> _groupByDate(List<Order> orders, Map<String, int> numberMap) {
   // ── Grouped list ───────────────────────────────────────────────────────────
 Widget _buildGroupedList(
   List<_DateGroup> groups,
-  Map<String, int> numberMap,
-  _Responsive r,
-) {
+  _Responsive r, {
+  required bool hasMore,
+}) {
   final items = <Object>[];
   for (final g in groups) {
     items.add(g);           // _DateGroup → header (with total)
@@ -611,35 +553,49 @@ Widget _buildGroupedList(
     backgroundColor: _kSurface,
     strokeWidth: 2.5,
     onRefresh: _refresh,
-    child: ListView.builder(
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: BouncingScrollPhysics(),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        r.horizontalPadding, 12, r.horizontalPadding, 24,
-      ),
-      itemCount: items.length,
-      itemBuilder: (_, i) {
-        final item = items[i];
-        if (item is _DateGroup) {
-          return _DateSectionHeader(
-            label: item.label,
-            totalAmount: item.totalAmount,
-          );
-        }
-        final order = item as Order;
-        return _OrderCard(
-          order: order,
-          orderNumber: numberMap[_orderKey(order)] ?? 0,
-          responsive: r,
-          // With invoicing on, an order is delivered once invoiced.
-          onDeliver: order.isDelivered != 1 && !order.isCancelled && order.serverOrderId != null &&
-                  (order.invoiceId != null || !ref.watch(settingsProvider).invoicingEnabled)
-              ? () => _markDelivered(order)
-              : null,
-          onChanged: _refresh,
-        );
+    // The next page loads before the end is reached.
+    child: NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n.metrics.extentAfter < 800) _loadMore();
+        return false;
       },
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          r.horizontalPadding, 12, r.horizontalPadding, 24,
+        ),
+        itemCount: items.length + (hasMore ? 1 : 0),
+        itemBuilder: (_, i) {
+          if (i == items.length) {
+            return const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator(color: _kPrimary, strokeWidth: 2)),
+            );
+          }
+          final item = items[i];
+          if (item is _DateGroup) {
+            return _DateSectionHeader(
+              label: item.label,
+              totalAmount: item.totalAmount,
+            );
+          }
+          final order = item as Order;
+          return _OrderCard(
+            order: order,
+            // The order's own number: a running count would need every page.
+            orderNumber: order.serverOrderId ?? 0,
+            responsive: r,
+            // With invoicing on, an order is delivered once invoiced.
+            onDeliver: order.isDelivered != 1 && !order.isCancelled && order.serverOrderId != null &&
+                    (order.invoiceId != null || !ref.watch(settingsProvider).invoicingEnabled)
+                ? () => _markDelivered(order)
+                : null,
+            onChanged: _refresh,
+          );
+        },
+      ),
     ),
   );
 }
@@ -747,7 +703,7 @@ Widget _buildGroupedList(
       builder: (_) => StatefulBuilder(
         builder: (sheetCtx, setSheet) {
           final r       = _Responsive(MediaQuery.of(sheetCtx).size.width);
-          final regions = _availableRegions;
+          final regions = _regionNames();
 
           return Container(
             padding: EdgeInsets.fromLTRB(

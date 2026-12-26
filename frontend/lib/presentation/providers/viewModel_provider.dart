@@ -4,6 +4,7 @@ import 'package:order_booking_app/core/network/dio_provider.dart';
 import 'package:order_booking_app/core/network/network_service.dart';
 import 'package:order_booking_app/data/api/api_service.dart';
 import 'package:order_booking_app/data/repositories/auth_impl.dart';
+import 'package:order_booking_app/presentation/providers/repository_provider.dart';
 import 'package:order_booking_app/presentation/providers/usecase_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/auth_model.dart';
 import 'package:order_booking_app/presentation/viewModels/checkin_viewmodel.dart';
@@ -89,7 +90,8 @@ final regionofflineViewModelProvider =
 final ordersViewModelProvider =
     StateNotifierProvider<ordersStateNotifier, ordersState>((ref) {
   final usecase = ref.watch(ordersUsecaseProvider);
-  return ordersStateNotifier(usecase);
+  final reports = ref.watch(reportsRepositoryProvider);
+  return ordersStateNotifier(usecase, dashboard: reports.dashboard);
 });
 
 

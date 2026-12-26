@@ -131,6 +131,16 @@ int roundOff(int totalPaise, bool enabled) => enabled ? (totalPaise / 100).round
 int unitsOf(int quantity, int loose, int? qtyPerBox) =>
     qtyPerBox != null && qtyPerBox > 0 ? quantity * qtyPerBox + loose : quantity;
 
+/// Phone only, no server twin (a van sale): what stays held for the next
+/// visit when [give] + [giveLoose] of a line asked as [ask] + [askLoose] is
+/// handed over now, in boxes + pieces. Null when more is given than asked.
+({int quantity, int loose})? heldOf(int ask, int askLoose, int give, int giveLoose, int? qtyPerBox) {
+  final held = unitsOf(ask, askLoose, qtyPerBox) - unitsOf(give, giveLoose, qtyPerBox);
+  if (held < 0) return null;
+  if (qtyPerBox == null || qtyPerBox <= 0) return (quantity: held, loose: 0);
+  return (quantity: held ~/ qtyPerBox, loose: held % qtyPerBox);
+}
+
 /// Pieces as "12 box + 3 pcs" (or "15 pcs" without a box size); negative
 /// stock keeps its sign.
 String piecesLabel(num pieces, int? qtyPerBox) {

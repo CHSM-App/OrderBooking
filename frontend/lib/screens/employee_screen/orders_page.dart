@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:order_booking_app/screens/payment_sheet.dart';
 
 import 'package:excel/excel.dart' as xl;
 import 'package:flutter/material.dart';
@@ -329,16 +330,16 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
 
   // ── Sort newest first ───────────────────────────────────────────────────────
   List<Order> _sortDesc(List<Order> orders) {
-    final list = List<Order>.from(orders);
-    list.sort((a, b) {
-      final da = DateTime.tryParse(a.orderDate);
-      final db = DateTime.tryParse(b.orderDate);
+    // Each date parsed once, not twice per comparison.
+    final keyed = [for (final o in orders) (order: o, date: DateTime.tryParse(o.orderDate))];
+    keyed.sort((a, b) {
+      final da = a.date, db = b.date;
       if (da == null && db == null) return 0;
       if (da == null) return 1;
       if (db == null) return -1;
       return db.compareTo(da);
     });
-    return list;
+    return [for (final k in keyed) k.order];
   }
 
   // ── Build grouped list items ────────────────────────────────────────────────
@@ -442,11 +443,11 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
             children: [
               _buildSearchBar(),
               _buildFilterBar(),       // ← new filter toggle row
-              if (ref.watch(invoiceProvider).needsAttention > 0)
+              if (ref.watch(invoiceProvider.select((s) => s.needsAttention)) > 0)
                 MaterialBanner(
                   backgroundColor: const Color(0xFFFEE2E2),
                   leading: const Icon(Icons.error_outline, color: Colors.red),
-                  content: Text('${ref.watch(invoiceProvider).needsAttention} invoice(s) or payment(s) from this phone were not accepted'),
+                  content: Text('${ref.watch(invoiceProvider.select((s) => s.needsAttention))} invoice(s) or payment(s) from this phone were not accepted'),
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.push(
@@ -705,6 +706,12 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
               isSelected: isSelected,
               showDeliveredBadge: _showDelivered, // shows green badge in delivered view
               onLongPress: () => _enterSelectionMode(item.order),
+              onDeliver: item.order.isDelivered == 1 || item.order.isCancelled
+                  ? null
+                  : () async {
+                      await deliverWithPayment(context, ref, item.order);
+                      if (mounted) setState(() {});
+                    },
               onTap: () {
                 if (_isSelectionMode) {
                   _toggleOrder(item.order);
@@ -1022,6 +1029,8 @@ class _OrderCard extends StatelessWidget {
   final bool showDeliveredBadge; // shows green "Delivered" tag
   final VoidCallback onTap;
   final VoidCallback onLongPress;
+  /// One-tap delivery with payment; null when it can't be delivered.
+  final VoidCallback? onDeliver;
 
   const _OrderCard({
     required this.order,
@@ -1031,6 +1040,7 @@ class _OrderCard extends StatelessWidget {
     required this.showDeliveredBadge,
     required this.onTap,
     required this.onLongPress,
+    this.onDeliver,
   });
 
   String _time(String raw) {
@@ -1045,14 +1055,24 @@ class _OrderCard extends StatelessWidget {
     }
   }
 
+  /// A small coloured tag: Paid, Due, Delivered, Cancelled.
+  Widget _pill(String text, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
+        child: Text(text, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: color)),
+      );
+
   @override
   Widget build(BuildContext context) {
+    const meta = TextStyle(fontSize: 11, color: _kTextSecondary);
+    final paid = order.paidAmount ?? 0;
+    final n = order.items.length;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 6),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isSelected ? _kPrimary : _kDivider,
             width: isSelected ? 2 : 1,
@@ -1061,13 +1081,13 @@ class _OrderCard extends StatelessWidget {
         ),
         child: Material(
           color: Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           child: InkWell(
             onTap: onTap,
             onLongPress: isSelectionMode ? null : onLongPress,
-            borderRadius: BorderRadius.circular(13),
+            borderRadius: BorderRadius.circular(11),
             child: Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
               child: Row(
                 children: [
                   AnimatedSize(
@@ -1075,7 +1095,7 @@ class _OrderCard extends StatelessWidget {
                     curve: Curves.easeOutCubic,
                     child: isSelectionMode
                         ? Padding(
-                            padding: const EdgeInsets.only(right: 12),
+                            padding: const EdgeInsets.only(right: 10),
                             child: _OrderCheckbox(isSelected: isSelected),
                           )
                         : const SizedBox.shrink(),
@@ -1084,87 +1104,61 @@ class _OrderCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          order.shopNamep ?? 'Unknown',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: _kTextPrimary,
-                            letterSpacing: -0.2,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            const Icon(Icons.access_time_rounded,
-                                size: 11, color: _kTextSecondary),
-                            const SizedBox(width: 3),
-                            Text(_time(order.orderDate),
-                                style: const TextStyle(
-                                    fontSize: 11, color: _kTextSecondary)),
-                            const SizedBox(width: 10),
-                            const Icon(Icons.inventory_2_outlined,
-                                size: 11, color: _kTextSecondary),
-                            const SizedBox(width: 3),
-                            Text(
-                              '${order.items.length} item${order.items.length == 1 ? '' : 's'}',
-                              style: const TextStyle(
-                                  fontSize: 11, color: _kTextSecondary),
+                        // ── Shop and amount ─────────────────────────────────
+                        Row(children: [
+                          Expanded(
+                            child: Text(
+                              order.shopNamep ?? 'Unknown',
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _kTextPrimary, letterSpacing: -0.2),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            // ── Delivered badge inline ─────────────────────
-                            if (showDeliveredBadge) ...[
-                              const SizedBox(width: 10),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 7, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: _kDelivered.withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: const Text(
-                                  'Delivered',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: _kDelivered,
-                                  ),
-                                ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '₹${order.totalPrice.toStringAsFixed(2)}',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: isSelected ? _kPrimary : _kTextPrimary,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                        ]),
+                        const SizedBox(height: 6),
+                        // ── Time, items, status · Deliver ───────────────────
+                        Row(children: [
+                          Text('${_time(order.orderDate)} · $n item${n == 1 ? '' : 's'}', style: meta),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Wrap(spacing: 4, runSpacing: 2, children: [
+                              // Paid with the order or at delivery; the rest is credit.
+                              if (paid > 0)
+                                paid >= order.totalPrice
+                                    ? _pill('Paid', _kDelivered)
+                                    : _pill('Due ₹${(order.totalPrice - paid).toStringAsFixed(2)}', const Color(0xFFD97706)),
+                              if (showDeliveredBadge) _pill('Delivered', _kDelivered),
+                              if (order.isCancelled) _pill('Cancelled', const Color(0xFFDC2626)),
+                            ]),
+                          ),
+                          if (onDeliver != null && !isSelectionMode)
+                            OutlinedButton.icon(
+                              onPressed: onDeliver,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: _kPrimary,
+                                side: const BorderSide(color: _kPrimary),
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                minimumSize: const Size(0, 28),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                visualDensity: VisualDensity.compact,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                               ),
-                            ],
-                            if (order.isCancelled) ...[
-                              const SizedBox(width: 10),
-                              const Text(
-                                'Cancelled',
-                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFFDC2626)),
-                              ),
-                            ],
-                          ],
-                        ),
+                              icon: const Icon(Icons.local_shipping_outlined, size: 14),
+                              label: const Text('Deliver', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                            ),
+                        ]),
                       ],
                     ),
-                  ),
-                  Row(
-                    children: [
-                      Text(
-                        '₹${order.totalPrice.toStringAsFixed(2)}',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: isSelected ? _kPrimary : _kTextPrimary,
-                          letterSpacing: -0.4,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        isSelected
-                            ? Icons.check_circle_rounded
-                            : Icons.chevron_right_rounded,
-                        size: 18,
-                        color: isSelected ? _kPrimary : _kTextSecondary,
-                      ),
-                    ],
                   ),
                 ],
               ),

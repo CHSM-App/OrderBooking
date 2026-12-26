@@ -6,12 +6,19 @@ import 'package:order_booking_app/domain/models/ledger.dart';
 import 'package:order_booking_app/domain/usecase/invoice_usecase.dart';
 
 class InvoiceState {
+  /// The pages loaded so far of the current filters, newest first.
   final AsyncValue<List<Invoice>> list;
+  final bool hasMore;
+  final bool loadingMore;
   /// Van sales the server refused (this phone): shown until dealt with.
   final int needsAttention;
-  const InvoiceState({this.list = const AsyncValue.loading(), this.needsAttention = 0});
-  InvoiceState copyWith({AsyncValue<List<Invoice>>? list, int? needsAttention}) =>
-      InvoiceState(list: list ?? this.list, needsAttention: needsAttention ?? this.needsAttention);
+  const InvoiceState({this.list = const AsyncValue.loading(), this.hasMore = false, this.loadingMore = false, this.needsAttention = 0});
+  InvoiceState copyWith({AsyncValue<List<Invoice>>? list, bool? hasMore, bool? loadingMore, int? needsAttention}) => InvoiceState(
+        list: list ?? this.list,
+        hasMore: hasMore ?? this.hasMore,
+        loadingMore: loadingMore ?? this.loadingMore,
+        needsAttention: needsAttention ?? this.needsAttention,
+      );
 }
 
 /// Invoices (FEATURE_PLAN Phase 2). Actions throw with the server's reason so
@@ -20,19 +27,56 @@ class InvoiceViewModel extends StateNotifier<InvoiceState> {
   final InvoiceUsecase usecase;
   InvoiceViewModel(this.usecase) : super(const InvoiceState());
 
+  static const pageSize = 50;
+  Map<String, dynamic> _query = const {};
+  // A newer load wins: an answer for older filters (a quick Cancelled toggle) is dropped.
+  int _request = 0;
+  // Last seen copy of each opened invoice: reopening shows it while it refreshes.
+  final _details = <int, Invoice>{};
+
+  /// The first page for these filters (status, q, shop_id, ...). What was on
+  /// screen stays there until it arrives.
   Future<void> load([Map<String, dynamic> query = const {}]) async {
-    state = state.copyWith(list: const AsyncValue.loading());
+    _query = query;
+    final request = ++_request;
+    state = state.copyWith(
+        list: const AsyncValue<List<Invoice>>.loading().copyWithPrevious(state.list), hasMore: false, loadingMore: false);
     try {
-      final list = await usecase.list(query);
-      if (mounted) state = state.copyWith(list: AsyncValue.data(list));
+      final page = await usecase.list({...query, 'limit': pageSize});
+      if (mounted && request == _request) state = state.copyWith(list: AsyncValue.data(page), hasMore: page.length == pageSize);
     } catch (e, st) {
-      if (mounted) state = state.copyWith(list: AsyncValue.error(e, st));
+      if (mounted && request == _request) state = state.copyWith(list: AsyncValue.error(e, st));
     }
   }
 
-  Future<Invoice> get(int invoiceId) => usecase.get(invoiceId);
+  /// The next page, when there is one and nothing is loading.
+  Future<void> loadMore() async {
+    final have = state.list.valueOrNull;
+    if (have == null || !state.hasMore || state.loadingMore || state.list.isLoading) return;
+    final request = _request;
+    state = state.copyWith(loadingMore: true);
+    try {
+      final page = await usecase.list({..._query, 'limit': pageSize, 'offset': have.length});
+      if (!mounted || request != _request) return;
+      // Invoices made meanwhile shift the pages: skip one already shown.
+      final seen = {for (final i in have) i.invoiceId};
+      state = state.copyWith(
+        list: AsyncValue.data([...have, ...page.where((i) => seen.add(i.invoiceId))]),
+        hasMore: page.length == pageSize,
+        loadingMore: false,
+      );
+    } catch (_) {
+      if (mounted && request == _request) state = state.copyWith(loadingMore: false); // scrolling again retries
+    }
+  }
+
+  Invoice? cached(int invoiceId) => _details[invoiceId];
+  Future<Invoice> get(int invoiceId) async => _details[invoiceId] = await usecase.get(invoiceId);
   Future<int> createFromOrder(Map<String, dynamic> body) => usecase.createFromOrder(body);
-  Future<void> cancel(int invoiceId, String reason) => usecase.cancel(invoiceId, reason);
+  Future<void> cancel(int invoiceId, String reason) async {
+    await usecase.cancel(invoiceId, reason);
+    _details.remove(invoiceId);
+  }
   Future<void> markPrinted(int invoiceId) => usecase.markPrinted(invoiceId);
   Future<void> releaseSeries(int employeeId) => usecase.releaseSeries(employeeId);
 
@@ -40,10 +84,11 @@ class InvoiceViewModel extends StateNotifier<InvoiceState> {
   Future<VanSeries> refreshSeries() => usecase.refreshSeries();
   Future<String> takeNextNumber([String kind = 'invoice']) => usecase.takeNextNumber(kind);
 
-  /// Queues a printed van sale and tries to send it at once.
+  /// Queues a printed van sale and starts sending it, without waiting: on a
+  /// weak signal the upload must not hold up printing at the shop.
   Future<void> queueVanSale(QueuedInvoice invoice) async {
     await usecase.queueVanSale(invoice);
-    await syncVanSales();
+    syncVanSales().ignore(); // catches its own errors; offline it stays queued
   }
 
   Future<void> syncVanSales() async {

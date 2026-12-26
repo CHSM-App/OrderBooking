@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/core/money.dart';
 import 'package:order_booking_app/core/numbering.dart';
 import 'package:order_booking_app/core/schemes.dart';
@@ -15,6 +16,9 @@ import 'package:order_booking_app/domain/models/visite.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/screens/employee_screen/main_navigation_screen.dart';
 import 'package:order_booking_app/screens/quotations_screen.dart';
+import 'package:order_booking_app/screens/payment_sheet.dart';
+import 'package:order_booking_app/domain/models/ledger.dart';
+import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:uuid/uuid.dart';
 
 class _AppColors {
@@ -50,18 +54,27 @@ class _ProductVariant {
   String get uniqueKey => '${product.productId}_${unit?.subItemId ?? 0}';
 }
 
-/// A line being edited in step 2.
+/// Which quantities of a line: all that was asked, what is given now (van
+/// sale), or what is held for the next visit (the rest).
+enum _Part { all, now, held }
+
+/// A line of the sale. Its count is typed in the product's row; "This sale"
+/// adds pieces, price, discount and, on a van sale, what is given now.
 class _TempOrderItem {
   final _ProductVariant variant;
   /// The shop's price for the unit (price list, else unit price); null = none.
   final double? listPrice;
+  /// The count box of the product's row (boxes, or pieces without a box size).
+  final TextEditingController quantityController;
   final priceController = TextEditingController();
-  final quantityController = TextEditingController();
   final looseController = TextEditingController();
   final discountController = TextEditingController();
+  /// Given now (van sale); both blank = all that was asked.
+  final giveController = TextEditingController();
+  final giveLooseController = TextEditingController();
   bool discountIsPct = true;
 
-  _TempOrderItem(this.variant, this.listPrice) {
+  _TempOrderItem(this.variant, this.listPrice, this.quantityController) {
     if (listPrice != null) priceController.text = listPrice!.toStringAsFixed(2);
   }
 
@@ -70,31 +83,71 @@ class _TempOrderItem {
   int get looseQty => int.tryParse(looseController.text) ?? 0;
   double get discount => double.tryParse(discountController.text) ?? 0;
 
+  /// Loose pieces count only with a box size.
+  int get _loose => variant.quantityPerBox == null ? 0 : looseQty;
+
+  bool get inSale => quantity > 0 || _loose > 0;
+
+  /// Given now: blank means all that was asked.
+  ({int quantity, int loose}) get now {
+    if (giveController.text.trim().isEmpty && giveLooseController.text.trim().isEmpty) {
+      return (quantity: quantity, loose: _loose);
+    }
+    return (
+      quantity: int.tryParse(giveController.text) ?? 0,
+      loose: variant.quantityPerBox == null ? 0 : int.tryParse(giveLooseController.text) ?? 0,
+    );
+  }
+
+  /// Held for the next visit; null when more is given than asked.
+  ({int quantity, int loose})? get held => heldOf(quantity, _loose, now.quantity, now.loose, variant.quantityPerBox);
+
+  ({int quantity, int loose}) _of(_Part part) => switch (part) {
+        _Part.all => (quantity: quantity, loose: _loose),
+        _Part.now => now,
+        _Part.held => held ?? (quantity: 0, loose: 0),
+      };
+
+  /// That part of the line has something in it.
+  bool has(_Part part) {
+    final q = _of(part);
+    return q.quantity > 0 || q.loose > 0;
+  }
+
   /// For core/money.dart. [fixedPrice]: staff may not edit prices, so the
   /// list price and no discount (what the server will do anyway).
-  MoneyLine toMoneyLine({required bool fixedPrice}) => MoneyLine(
-        price: fixedPrice && listPrice != null ? listPrice! : price,
-        quantity: quantity,
-        looseQty: variant.quantityPerBox == null ? 0 : looseQty,
-        qtyPerBox: variant.quantityPerBox,
-        discountPct: fixedPrice || !discountIsPct ? 0 : discount,
-        discountAmount: fixedPrice || discountIsPct ? 0 : discount,
-        taxRate: variant.product.taxRate,
-        inclusive: variant.product.priceInclusiveTax,
-      );
+  MoneyLine toMoneyLine({required bool fixedPrice, _Part part = _Part.all}) {
+    final q = _of(part);
+    return MoneyLine(
+      price: fixedPrice && listPrice != null ? listPrice! : price,
+      quantity: q.quantity,
+      looseQty: q.loose,
+      qtyPerBox: variant.quantityPerBox,
+      discountPct: fixedPrice || !discountIsPct ? 0 : discount,
+      // ponytail: a ₹ discount stays on what is given now, so a split line is
+      // never discounted twice; share it out if held lines must carry a part.
+      discountAmount: fixedPrice || discountIsPct || part == _Part.held ? 0 : discount,
+      taxRate: variant.product.taxRate,
+      inclusive: variant.product.priceInclusiveTax,
+    );
+  }
 
   /// Null when the line can be ordered, else why not.
   String? problem({required bool fixedPrice}) {
     final p = fixedPrice && listPrice != null ? listPrice! : price;
     if (p <= 0) return 'Set a price for ${variant.displayLabel}';
-    if (quantity == 0 && looseQty == 0) return 'Set a quantity for ${variant.displayLabel}';
+    if (!inSale) return 'Set a quantity for ${variant.displayLabel}';
     final qpb = variant.quantityPerBox;
-    if (qpb != null && looseQty >= qpb) return 'Pieces must be fewer than a box ($qpb) for ${variant.displayLabel}';
+    if (qpb != null && (looseQty >= qpb || now.loose >= qpb)) {
+      return 'Pieces must be fewer than a box ($qpb) for ${variant.displayLabel}';
+    }
+    if (held == null) return 'Give at most what was asked for ${variant.displayLabel}';
     return null;
   }
 
+  /// The count box belongs to the product's row and is disposed with the form.
   void dispose() {
-    for (final c in [priceController, quantityController, looseController, discountController]) {
+    for (final c in [priceController, looseController, discountController, giveController, giveLooseController]) {
       c.dispose();
     }
   }
@@ -111,20 +164,20 @@ class OrderFormScreen extends ConsumerStatefulWidget {
   ConsumerState<OrderFormScreen> createState() => _OrderFormScreenState();
 }
 
-class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
-    with SingleTickerProviderStateMixin {
+class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   final TextEditingController _searchController = TextEditingController();
   late VisitPayload _visit;
 
-  // All selected order items (keyed by uniqueKey)
+  /// The count box of each product row built so far.
+  final Map<String, TextEditingController> _counts = {};
+  /// Lines, made on a product's first count (so they take the shop's price
+  /// as loaded by then); in the sale while their count is above 0.
   final Map<String, _TempOrderItem> _orderItems = {};
   List<_ProductVariant> _allVariants = [];
   List<_ProductVariant> _filteredVariants = [];
-  final Set<String> _selectedKeys = {};
 
-  // Tab controller for two-step UI
-  late TabController _tabController;
-  bool _showProductList = true; // Step 1: select products, Step 2: set prices
+  /// Products (type counts) or This sale (pieces, price, what is given now).
+  bool _showProductList = true;
 
   // Order-level discount (% or ₹) and notes.
   final _orderDiscountController = TextEditingController();
@@ -132,12 +185,16 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
   final _notesController = TextEditingController();
   /// The shop's balance from the server; null offline or without a credit limit.
   double? _balance;
+  /// The shop's orders still to deliver (items held at earlier visits),
+  /// offered in a banner; once added they move to [_closing], for this
+  /// sale to close.
+  List<Order> _held = [];
+  List<Order> _closing = [];
 
   @override
   void initState() {
     super.initState();
     _visit = widget.visit;
-    _tabController = TabController(length: 2, vsync: this);
     Future.microtask(() {
       ref.read(productViewModelProvider.notifier).fetchProductList(
             ref.read(adminloginViewModelProvider).companyId ?? '',
@@ -146,11 +203,18 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       ref.read(priceListProvider.notifier).load();
       // Trade schemes, so the form shows what the server will charge (Phase 9).
       ref.read(schemeBookProvider.notifier).load();
-      // For the credit-limit warning (online only; it never blocks the order).
       final shopId = widget.shop.shopId ?? 0;
+      // For the credit-limit warning (online only; it never blocks the order).
       if (widget.shop.creditLimit != null && shopId != 0) {
         ref.read(invoiceProvider.notifier).statement(shopId).then(
               (s) => mounted ? setState(() => _balance = s.balance) : null,
+              onError: (_) {},
+            );
+      }
+      // Items held for this shop at earlier visits (from the phone: offline too).
+      if (ref.read(settingsProvider).vanSalesEnabled && shopId != 0) {
+        ref.read(ordersViewModelProvider.notifier).openOrdersForShop(shopId).then(
+              (o) => mounted ? setState(() => _held = o) : null,
               onError: (_) {},
             );
       }
@@ -164,6 +228,31 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
 
   /// Staff may not edit prices (company setting): list prices, no discounts.
   bool get _fixedPrice => !ref.read(settingsProvider).staffCanEditPrice;
+
+  bool get _vanSales => ref.read(settingsProvider).vanSalesEnabled;
+
+  /// What the form totals: what is given now on a van sale, else everything.
+  _Part get _shown => _vanSales ? _Part.now : _Part.all;
+
+  /// The lines in the sale, in the order their counts were typed.
+  List<_TempOrderItem> get _lines => [for (final i in _orderItems.values) if (i.inSale) i];
+
+  List<_TempOrderItem> _linesOf(_Part part) => [for (final i in _lines) if (i.has(part)) i];
+
+  TextEditingController _countFor(_ProductVariant v) => _counts.putIfAbsent(v.uniqueKey, TextEditingController.new);
+
+  /// A count was typed in a product's row: the first one makes its line, and
+  /// clearing it drops the line. (In This sale a cleared count keeps the line
+  /// on screen, to be typed again.)
+  void _countChanged(_ProductVariant v) {
+    final c = _countFor(v);
+    if ((int.tryParse(c.text) ?? 0) > 0) {
+      _orderItems.putIfAbsent(v.uniqueKey, () => _TempOrderItem(v, _listPriceFor(v), c));
+    } else if (_orderItems[v.uniqueKey]?.inSale == false) {
+      _orderItems.remove(v.uniqueKey)?.dispose();
+    }
+    setState(() {});
+  }
 
   List<_ProductVariant> _buildVariants(List<Product> products) {
     return [
@@ -180,17 +269,17 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
     return list == null ? unit.price : list.priceFor(unit.subItemId, unit.price);
   }
 
-  /// The lines after trade schemes (core/schemes.dart mirrors the server):
-  /// the paid lines in order, then any free lines.
-  SchemeResult _schemed() {
+  /// [part] of the lines after trade schemes (core/schemes.dart mirrors the
+  /// server): the paid lines in order, then any free lines.
+  SchemeResult _schemed(_Part part) {
     final fixed = _fixedPrice;
     final orderDiscount = double.tryParse(_orderDiscountController.text) ?? 0;
     final book = ref.read(schemeBookProvider);
     return applySchemes(
       [
-        for (final i in _orderItems.values)
+        for (final i in _linesOf(part))
           () {
-            final m = i.toMoneyLine(fixedPrice: fixed);
+            final m = i.toMoneyLine(fixedPrice: fixed, part: part);
             return SchemeLine(
               productId: i.variant.product.productId ?? 0,
               subItemId: i.variant.unit?.subItemId,
@@ -209,21 +298,25 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       outletType: widget.shop.type,
       units: book.units,
       orderDiscountPct: fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
-      orderDiscountAmount: fixed || _orderDiscountIsPct ? 0 : orderDiscount,
+      // A ₹ order discount stays on what is given now, as on a line.
+      orderDiscountAmount: fixed || _orderDiscountIsPct || part == _Part.held ? 0 : orderDiscount,
     );
   }
 
-  /// The product of a free line (for its name and tax), from the loaded catalogue.
-  _ProductVariant? _variantOf(SchemeLine l) {
+  /// The product unit in the catalogue, or null when it is gone.
+  _ProductVariant? _variant(int productId, int? subItemId) {
     for (final v in _allVariants) {
-      if (v.product.productId == l.productId && v.unit?.subItemId == l.subItemId) return v;
+      if (v.product.productId == productId && v.unit?.subItemId == subItemId) return v;
     }
     return null;
   }
 
-  /// The order as the server will price it (core/money.dart mirrors it).
-  PricedOrder _priced() {
-    final s = _schemed();
+  /// The product of a free line (for its name and tax), from the loaded catalogue.
+  _ProductVariant? _variantOf(SchemeLine l) => _variant(l.productId, l.subItemId);
+
+  /// [part] of the order as the server will price it (core/money.dart mirrors it).
+  PricedOrder _priced(_Part part) {
+    final s = _schemed(part);
     return priceOrder(
       [
         for (final l in s.lines)
@@ -249,48 +342,55 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
     });
   }
 
-  void _toggleVariant(_ProductVariant v) {
-    setState(() {
-      if (_selectedKeys.contains(v.uniqueKey)) {
-        _selectedKeys.remove(v.uniqueKey);
-        _orderItems[v.uniqueKey]?.dispose();
-        _orderItems.remove(v.uniqueKey);
-      } else {
-        _selectedKeys.add(v.uniqueKey);
-        _orderItems[v.uniqueKey] = _TempOrderItem(v, _listPriceFor(v));
-      }
-    });
-  }
-
   void _removeItem(String key) {
     setState(() {
-      _selectedKeys.remove(key);
-      _orderItems[key]?.dispose();
-      _orderItems.remove(key);
+      _counts[key]?.clear();
+      _orderItems.remove(key)?.dispose();
     });
   }
 
-  void _goToStep2() {
-    if (_selectedKeys.isEmpty) {
-      _showError('Please select at least one product');
-      return;
+  /// The held items go into this sale at the price they were held at, added
+  /// to any count already typed. Free lines are skipped: the sale's own
+  /// schemes add them again. This sale then closes those orders.
+  void _addHeld() {
+    var missing = 0;
+    for (final o in _held) {
+      for (final h in o.items) {
+        if (h.price <= 0) continue;
+        // Orders queued before the units fix stored 0 for "no unit".
+        final v = _variant(h.productId, h.subItemId == 0 ? null : h.subItemId);
+        if (v == null) {
+          missing++;
+          continue;
+        }
+        final c = _countFor(v);
+        final item = _orderItems.putIfAbsent(v.uniqueKey, () => _TempOrderItem(v, _listPriceFor(v), c));
+        final qpb = v.quantityPerBox;
+        final units = unitsOf(item.quantity, item._loose, qpb) + unitsOf(h.quantity, qpb == null ? 0 : h.looseQty, qpb);
+        c.text = '${qpb == null ? units : units ~/ qpb}';
+        item.looseController.text = qpb == null || units % qpb == 0 ? '' : '${units % qpb}';
+        item.priceController.text = h.price.toStringAsFixed(2);
+        if (h.discountPct > 0) {
+          item.discountIsPct = true;
+          item.discountController.text = '${h.discountPct}';
+        }
+      }
     }
-    setState(() => _showProductList = false);
-    _tabController.animateTo(1);
+    setState(() {
+      _closing = _held;
+      _held = [];
+    });
+    if (missing > 0) _showError('$missing held item(s) are no longer in the catalogue.');
   }
 
-  void _goToStep1() {
-    setState(() => _showProductList = true);
-    _tabController.animateTo(0);
-  }
-
-  /// Null when the lines can be ordered or sold, else why not (shown).
+  /// True when the lines can be sold or ordered; else shows why not.
   bool _linesOk() {
-    if (_orderItems.isEmpty) {
-      _showError('Please select at least one product');
+    final lines = _lines;
+    if (lines.isEmpty) {
+      _showError('Type a count next to a product first');
       return false;
     }
-    for (final item in _orderItems.values) {
+    for (final item in lines) {
       final problem = item.problem(fixedPrice: _fixedPrice);
       if (problem != null) {
         _showError(problem);
@@ -300,31 +400,52 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
     return true;
   }
 
-  /// Van sale: invoice at the shop with the next number from this phone's
-  /// series; queued and sent when online (the server records it delivered).
-  Future<void> _sellNow() async {
+  /// A line as the API takes it ([tax]: the GST snapshot a van sale prints).
+  Map<String, dynamic> _itemJson(_TempOrderItem l, _Part part, {bool tax = false}) {
+    final m = l.toMoneyLine(fixedPrice: _fixedPrice, part: part);
+    return {
+      'product_id': l.variant.product.productId,
+      'sub_item_id': l.variant.unit?.subItemId,
+      'quantity': m.quantity,
+      'loose_qty': m.looseQty,
+      'price': m.price,
+      'discount_pct': m.discountPct,
+      'discount_amount': m.discountAmount,
+      if (tax) 'tax_rate': l.variant.product.taxRate,
+      if (tax) 'hsn_code': l.variant.product.hsnCode,
+    };
+  }
+
+  /// Van sale: what is given now is invoiced at the shop with the next number
+  /// from this phone's series and printed; queued and sent when online (the
+  /// server records it delivered). What is not given stays booked for the
+  /// next visit, and held orders added from the banner are closed by it.
+  Future<void> _deliver() async {
     if (!_linesOk()) return;
     if ((widget.shop.shopId ?? 0) == 0) {
       _showError('Sync this shop first, then sell.');
       return;
     }
+    final give = _linesOf(_Part.now);
+    final keep = _linesOf(_Part.held);
+    if (give.isEmpty) {
+      _showError(_closing.isEmpty ? 'Nothing to deliver now. Use Book only to keep it all for later.' : 'Nothing to deliver now.');
+      return;
+    }
     final settings = ref.read(settingsProvider);
     final fixed = _fixedPrice;
-    final priced = _priced();
+    final priced = _priced(_Part.now);
     final total = priced.total + roundOff(priced.total, settings.roundOffEnabled);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Sell now?'),
-        content: Text('Invoice ${widget.shop.shopName ?? ''} for ₹${toRupees(total).toStringAsFixed(2)}. '
-            'An invoice cannot be edited later.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Back')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Sell')),
-        ],
-      ),
+    // The payment sheet is the confirmation: it shows what is invoiced.
+    final tenders = await showPaymentSheet(
+      context,
+      title: 'Deliver to ${widget.shop.shopName ?? 'the shop'}',
+      summary: 'Invoice ₹${toRupees(total).toStringAsFixed(2)} · ${give.length} item${give.length == 1 ? '' : 's'}'
+          '${keep.isEmpty ? '' : '\n${keep.length} item${keep.length == 1 ? '' : 's'} held for the next visit, billed when delivered'}',
+      due: toRupees(total),
+      action: 'Deliver & print',
     );
-    if (ok != true) return;
+    if (tenders == null || !mounted) return;
 
     final invoices = ref.read(invoiceProvider.notifier);
     final String invoiceNo;
@@ -334,11 +455,17 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       _showError(e is StateError ? e.message : '$e');
       return;
     }
+    // The van sale's order carries client_invoice_id as its client_order_id.
+    final clientInvoiceId = const Uuid().v4();
+    final payments = await _record(tenders, clientInvoiceId);
+    if (payments == null) return;
+    final orders = ref.read(ordersViewModelProvider.notifier);
+    final closing = await orders.heldToClose(_closing);
     final orderDiscount = double.tryParse(_orderDiscountController.text) ?? 0;
     final notes = _notesController.text.trim();
     final date = nowIst().toIso8601String().substring(0, 10);
     final payload = <String, dynamic>{
-      'client_invoice_id': const Uuid().v4(),
+      'client_invoice_id': clientInvoiceId,
       'invoice_no': invoiceNo,
       'invoice_date': date,
       'sold_at': DateTime.now().toUtc().toIso8601String(),
@@ -347,24 +474,11 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       'discount_amount': fixed || _orderDiscountIsPct ? 0 : orderDiscount,
       if (notes.isNotEmpty) 'notes': notes,
       'client_total': toRupees(total),
-      'items': [
-        for (final l in _orderItems.values)
-          {
-            'product_id': l.variant.product.productId,
-            'sub_item_id': l.variant.unit?.subItemId,
-            'quantity': l.quantity,
-            'loose_qty': l.toMoneyLine(fixedPrice: fixed).looseQty,
-            'price': l.toMoneyLine(fixedPrice: fixed).price,
-            'discount_pct': l.toMoneyLine(fixedPrice: fixed).discountPct,
-            'discount_amount': l.toMoneyLine(fixedPrice: fixed).discountAmount,
-            // The GST snapshot printed on the invoice.
-            if (settings.gstEnabled) 'tax_rate': l.variant.product.taxRate,
-            if (settings.gstEnabled) 'hsn_code': l.variant.product.hsnCode,
-          },
-      ],
+      if (closing.serverIds.isNotEmpty) 'close_order_ids': closing.serverIds,
+      'items': [for (final l in give) _itemJson(l, _Part.now, tax: settings.gstEnabled)],
     };
     await invoices.queueVanSale(QueuedInvoice(
-      localId: payload['client_invoice_id'] as String,
+      localId: clientInvoiceId,
       invoiceNo: invoiceNo,
       shopName: widget.shop.shopName,
       invoiceDate: date,
@@ -372,11 +486,18 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       payload: payload,
       status: 'pending',
     ));
+    // Held orders still queued here never need sending: this sale delivered them.
+    for (final localId in closing.queued) {
+      await orders.deleteQueued(localId);
+    }
+    if (keep.isNotEmpty) {
+      await orders.addOrderLineItem(_orderOf(_Part.held,
+          notes: [notes, 'Held for next visit · $invoiceNo'].where((s) => s.isNotEmpty).join(' · ')));
+    }
 
     // Printed at the shop from the phone's figures (the server's will match),
     // with any free lines the schemes add (the server adds the same).
-    final lines = _orderItems.values.toList();
-    final freeLines = _schemed().lines.where((l) => l.free).toList();
+    final freeLines = _schemed(_Part.now).lines.where((l) => l.free).toList();
     final invoice = Invoice.fromPriced(
       invoiceNo: invoiceNo,
       invoiceDate: date,
@@ -389,24 +510,28 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       gst: settings.gstEnabled,
       interstate: isInterState(settings.stateCode, widget.shop.stateCode),
       roundOffEnabled: settings.roundOffEnabled,
+      payments: payments,
       items: [
-        for (var i = 0; i < lines.length; i++)
-          InvoiceItem(
-            productName: lines[i].variant.product.productName,
-            measuringUnit: lines[i].variant.unit?.measuringUnit,
-            availableUnit: lines[i].variant.unit?.availableUnit,
-            mrp: lines[i].variant.unit?.mrp,
-            quantity: lines[i].quantity,
-            looseQty: lines[i].toMoneyLine(fixedPrice: fixed).looseQty,
-            qtyPerBox: lines[i].variant.quantityPerBox,
-            price: lines[i].toMoneyLine(fixedPrice: fixed).price.toDouble(),
-            discountAmount: toRupees(priced.lines[i].lineDiscount + priced.lines[i].orderDiscount),
-            taxRate: settings.gstEnabled ? lines[i].variant.product.taxRate : null,
-            hsnCode: settings.gstEnabled ? lines[i].variant.product.hsnCode : null,
-            taxableAmount: toRupees(priced.lines[i].taxable),
-            taxAmount: toRupees(priced.lines[i].tax),
-            totalPrice: toRupees(priced.lines[i].total),
-          ),
+        for (var i = 0; i < give.length; i++)
+          () {
+            final m = give[i].toMoneyLine(fixedPrice: fixed, part: _Part.now);
+            return InvoiceItem(
+              productName: give[i].variant.product.productName,
+              measuringUnit: give[i].variant.unit?.measuringUnit,
+              availableUnit: give[i].variant.unit?.availableUnit,
+              mrp: give[i].variant.unit?.mrp,
+              quantity: m.quantity,
+              looseQty: m.looseQty,
+              qtyPerBox: give[i].variant.quantityPerBox,
+              price: m.price.toDouble(),
+              discountAmount: toRupees(priced.lines[i].lineDiscount + priced.lines[i].orderDiscount),
+              taxRate: settings.gstEnabled ? give[i].variant.product.taxRate : null,
+              hsnCode: settings.gstEnabled ? give[i].variant.product.hsnCode : null,
+              taxableAmount: toRupees(priced.lines[i].taxable),
+              taxAmount: toRupees(priced.lines[i].tax),
+              totalPrice: toRupees(priced.lines[i].total),
+            );
+          }(),
         for (final f in freeLines)
           InvoiceItem(
             productName: '${_variantOf(f)?.product.productName ?? 'Free'} (free)',
@@ -426,7 +551,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       ],
     );
     if (mounted) await openInvoicePrint(context, ref, invoice);
-    await _finish(_orderItems.length, toRupees(total), invoiceNo: invoiceNo);
+    await _finish(toRupees(total), invoiceNo: invoiceNo);
   }
 
   /// Keeps the lines as a quotation for the shop (online; Phase 8). The
@@ -445,114 +570,131 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
       'discount_pct': fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
       'discount_amount': fixed || _orderDiscountIsPct ? 0 : orderDiscount,
       if (notes.isNotEmpty) 'notes': notes,
-      'items': [
-        for (final l in _orderItems.values)
-          {
-            'product_id': l.variant.product.productId,
-            'sub_item_id': l.variant.unit?.subItemId,
-            'quantity': l.quantity,
-            'loose_qty': l.toMoneyLine(fixedPrice: fixed).looseQty,
-            'price': l.toMoneyLine(fixedPrice: fixed).price,
-            'discount_pct': l.toMoneyLine(fixedPrice: fixed).discountPct,
-            'discount_amount': l.toMoneyLine(fixedPrice: fixed).discountAmount,
-          },
-      ],
+      'items': [for (final l in _lines) _itemJson(l, _Part.all)],
     });
   }
 
-  Future<void> _submitOrder() async {
-    if (!_linesOk()) return;
+  /// Records the payment taken on the sheet for the order [clientOrderId]:
+  /// the receipts made (none for credit). Null, saying why, when it can't:
+  /// the caller then saves nothing, so the SO can fix it or choose Credit.
+  Future<List<Receipt>?> _record(List<Map<String, dynamic>> tenders, String clientOrderId) async {
+    if (tenders.isEmpty) return const [];
+    if ((widget.shop.shopId ?? 0) == 0) {
+      _showError('Sync this shop first to take a payment, or choose Credit.');
+      return null;
+    }
+    try {
+      return [
+        await recordPayment(ref,
+            shopId: widget.shop.shopId!, shopName: widget.shop.shopName, tenders: tenders, clientOrderId: clientOrderId),
+      ];
+    } catch (e) {
+      _showError(e is StateError ? e.message : errorMessage(e));
+      return null;
+    }
+  }
+
+  /// An order of [part] of the lines (all of them, or what is held), priced
+  /// here exactly as the server will (core/money.dart); the server still
+  /// recomputes and keeps its own figures.
+  Order _orderOf(_Part part, {String? notes}) {
     final fixed = _fixedPrice;
-
-    // Priced here exactly as the server will (core/money.dart); the server
-    // still recomputes and keeps its own figures.
-    final lines = _orderItems.values.toList();
-    final priced = _priced();
-    final orderItems = [
-      for (var i = 0; i < lines.length; i++)
-        OrderItem(
-          productName: lines[i].variant.displayLabel,
-          productId: lines[i].variant.product.productId!,
-          subItemId: lines[i].variant.unit?.subItemId,
-          productUnit: lines[i].variant.unit?.label ?? '',
-          measuringUnit: lines[i].variant.unit?.measuringUnit,
-          price: lines[i].toMoneyLine(fixedPrice: fixed).price.toDouble(),
-          quantity: lines[i].quantity,
-          looseQty: lines[i].toMoneyLine(fixedPrice: fixed).looseQty,
-          qtyPerBox: lines[i].variant.quantityPerBox,
-          discountPct: lines[i].toMoneyLine(fixedPrice: fixed).discountPct.toDouble(),
-          discountAmount: lines[i].toMoneyLine(fixedPrice: fixed).discountAmount.toDouble(),
-          discountTotal: toRupees(priced.lines[i].lineDiscount + priced.lines[i].orderDiscount),
-          taxRate: ref.read(settingsProvider).gstEnabled ? lines[i].variant.product.taxRate : null,
-          taxAmount: toRupees(priced.lines[i].tax),
-          totalPrice: toRupees(priced.lines[i].total),
-        ),
-    ];
-
+    final gst = ref.read(settingsProvider).gstEnabled;
+    final lines = _linesOf(part);
+    final priced = _priced(part);
     final orderDiscount = double.tryParse(_orderDiscountController.text) ?? 0;
-    final notes = _notesController.text.trim();
-    final now = DateTime.now().toLocal().toIso8601String();
-    final order = Order(
+    return Order(
       localOrderId: const Uuid().v4(),
       ownerName: widget.shop.ownerName,
       mobileNo: widget.shop.mobileNo,
       shopNamep: widget.shop.shopName,
       employeeId: ref.read(adminloginViewModelProvider).userId,
       shopId: widget.shop.shopId ?? 0,
-      orderDate: now,
-      items: orderItems,
+      orderDate: DateTime.now().toLocal().toIso8601String(),
+      items: [
+        for (var i = 0; i < lines.length; i++)
+          () {
+            final m = lines[i].toMoneyLine(fixedPrice: fixed, part: part);
+            return OrderItem(
+              productName: lines[i].variant.displayLabel,
+              productId: lines[i].variant.product.productId!,
+              subItemId: lines[i].variant.unit?.subItemId,
+              productUnit: lines[i].variant.unit?.label ?? '',
+              measuringUnit: lines[i].variant.unit?.measuringUnit,
+              price: m.price.toDouble(),
+              quantity: m.quantity,
+              looseQty: m.looseQty,
+              qtyPerBox: lines[i].variant.quantityPerBox,
+              discountPct: m.discountPct.toDouble(),
+              discountAmount: m.discountAmount.toDouble(),
+              discountTotal: toRupees(priced.lines[i].lineDiscount + priced.lines[i].orderDiscount),
+              taxRate: gst ? lines[i].variant.product.taxRate : null,
+              taxAmount: toRupees(priced.lines[i].tax),
+              totalPrice: toRupees(priced.lines[i].total),
+            );
+          }(),
+      ],
       companyId: ref.read(adminloginViewModelProvider).companyId,
       totalPrice: toRupees(priced.total),
       subtotal: toRupees(priced.subtotal),
       discountTotal: toRupees(priced.discount),
       taxAmount: toRupees(priced.tax),
       discountPct: fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
-      discountAmount: fixed || _orderDiscountIsPct ? 0 : orderDiscount,
-      notes: notes.isEmpty ? null : notes,
+      discountAmount: fixed || _orderDiscountIsPct || part == _Part.held ? 0 : orderDiscount,
+      notes: notes == null || notes.isEmpty ? null : notes,
     );
-
-    await ref.read(ordersViewModelProvider.notifier).addOrderLineItem(order);
-    await _finish(order.items.length, order.totalPrice);
   }
 
-  /// Closes the visit and shows the result.
-  Future<void> _finish(int itemCount, double total, {String? invoiceNo}) async {
+  /// Books the order for delivery later (Book only / Submit order), with
+  /// whatever the shop pays now.
+  Future<void> _submitOrder() async {
+    if (!_linesOk()) return;
+    final order = _orderOf(_Part.all, notes: _notesController.text.trim());
+    final n = order.items.length;
+    final tenders = await showPaymentSheet(
+      context,
+      title: 'Book order for ${widget.shop.shopName ?? 'the shop'}',
+      summary: 'Order ₹${order.totalPrice.toStringAsFixed(2)} · $n item${n == 1 ? '' : 's'}, delivered later',
+      due: order.totalPrice,
+      action: 'Book order',
+    );
+    if (tenders == null || !mounted) return;
+    if (await _record(tenders, order.localOrderId!) == null) return;
+    await ref.read(ordersViewModelProvider.notifier).addOrderLineItem(order);
+    await _finish(order.totalPrice);
+  }
+
+  /// Closes the visit, says what was saved and goes back to the shops for
+  /// the next one.
+  Future<void> _finish(double total, {String? invoiceNo}) async {
     final now = DateTime.now().toLocal().toIso8601String();
-    setState(() {
-      _visit = VisitPayload(
-        localId: _visit.localId,
-        shopId: _visit.shopId,
-        employeeId: _visit.employeeId,
-        lat: _visit.lat,
-        lng: _visit.lng,
-        accuracy: _visit.accuracy,
-        capturedAt: _visit.capturedAt,
-        punchIn: _visit.capturedAt!.toIso8601String(),
-        punchOut: now,
-      );
-    });
+    _visit = VisitPayload(
+      localId: _visit.localId,
+      shopId: _visit.shopId,
+      employeeId: _visit.employeeId,
+      lat: _visit.lat,
+      lng: _visit.lng,
+      accuracy: _visit.accuracy,
+      capturedAt: _visit.capturedAt,
+      punchIn: _visit.capturedAt!.toIso8601String(),
+      punchOut: now,
+    );
 
     await ref.read(visitViewModelProvider.notifier).addVisit(_visit);
     await ref.read(ordersViewModelProvider.notifier).countTodayOrders();
 
     if (!mounted) return;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _SuccessDialog(
-        shopName: widget.shop.shopName ?? '',
-        itemCount: itemCount,
-        total: total,
-        invoiceNo: invoiceNo,
-        onDone: () {
-          Navigator.pop(context);
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(
-                builder: (_) => const MainNavigationScreen(initialIndex: 1)),
-            (route) => false,
-          );
-        },
-      ),
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('${invoiceNo == null ? 'Order booked' : 'Invoice $invoiceNo'} · '
+          '${widget.shop.shopName ?? ''} · ₹${total.toStringAsFixed(2)}'),
+      backgroundColor: _AppColors.green,
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      margin: const EdgeInsets.all(16),
+    ));
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const MainNavigationScreen(initialIndex: 1)),
+      (route) => false,
     );
   }
 
@@ -571,106 +713,154 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(productViewModelProvider);
-    return Scaffold(
-      backgroundColor: _AppColors.white,
-      appBar: AppBar(
+    ref.watch(settingsProvider);
+    final count = _lines.length;
+    return PopScope(
+      // Typed counts would be lost: ask first.
+      canPop: count == 0,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final leave = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('Leave this sale?'),
+            content: Text('The $count item${count == 1 ? '' : 's'} typed here will be lost.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Stay')),
+              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Leave')),
+            ],
+          ),
+        );
+        if (leave == true && context.mounted) Navigator.pop(context);
+      },
+      child: Scaffold(
         backgroundColor: _AppColors.white,
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: _AppColors.textDark),
-          onPressed: _showProductList
-              ? () => Navigator.pop(context)
-              : _goToStep1,
-        ),
-        title: const Text(
-          'Create Order',
-          style: TextStyle(
-              color: _AppColors.textDark,
-              fontSize: 18,
-              fontWeight: FontWeight.w600),
-        ),
-        actions: [
-          if (!_showProductList)
-            IconButton(
-              tooltip: 'Save as quotation',
-              icon: const Icon(Icons.request_quote_outlined, color: _AppColors.textDark),
-              onPressed: _orderItems.isEmpty ? null : _saveQuotation,
+        appBar: AppBar(
+          backgroundColor: _AppColors.white,
+          elevation: 0,
+          surfaceTintColor: Colors.transparent,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back, color: _AppColors.textDark),
+            onPressed: () => Navigator.maybePop(context),
+          ),
+          title: Text(
+            widget.shop.shopName ?? 'New sale',
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: _AppColors.textDark, fontSize: 18, fontWeight: FontWeight.w600),
+          ),
+          actions: [
+            if (showUnfinishedFeatures)
+              IconButton(
+                tooltip: 'Save as quotation',
+                icon: const Icon(Icons.request_quote_outlined, color: _AppColors.textDark),
+                onPressed: count == 0 ? null : _saveQuotation,
+              ),
+          ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(48),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<bool>(
+                  segments: [
+                    const ButtonSegment(value: true, label: Text('Products')),
+                    ButtonSegment(value: false, label: Text('This sale ($count)')),
+                  ],
+                  selected: {_showProductList},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (s) => setState(() => _showProductList = s.first),
+                  style: SegmentedButton.styleFrom(
+                    selectedBackgroundColor: _AppColors.orangeLight,
+                    selectedForegroundColor: _AppColors.orange,
+                  ),
+                ),
+              ),
             ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(35),
-          child: _StepIndicator(
-            currentStep: _showProductList ? 0 : 1,
           ),
         ),
+        body: state.isLoading
+            ? const _Loader()
+            : state.productList!.when(
+                data: (products) {
+                  if (_allVariants.isEmpty) {
+                    _allVariants = _buildVariants(products);
+                    _filteredVariants = _allVariants;
+                  }
+                  final priced = _priced(_shown);
+                  return Column(children: [
+                    if (_held.any((o) => o.items.any((i) => i.price > 0))) _buildHeldBanner(),
+                    Expanded(child: _showProductList ? _buildProducts() : _buildSale(priced)),
+                    _buildBottomBar(priced),
+                  ]);
+                },
+                loading: () => const _Loader(),
+                error: (err, _) => _buildError(err),
+              ),
       ),
-      body: state.isLoading
-          ? const _Loader()
-          : state.productList!.when(
-              data: (products) {
-                if (_allVariants.isEmpty) {
-                  _allVariants = _buildVariants(products);
-                  _filteredVariants = _allVariants;
-                }
-                return _showProductList
-                    ? _buildStep1()
-                    : _buildStep2();
-              },
-              loading: () => const _Loader(),
-              error: (err, _) => _buildError(err),
-            ),
     );
   }
 
-  // ── Step 1: Select Products ────────────────────────────────────────────────
+  // ── Held for this shop ─────────────────────────────────────────────────────
 
-  Widget _buildStep1() {
+  Widget _buildHeldBanner() {
+    final items = [for (final o in _held) for (final i in o.items) if (i.price > 0) i];
+    return Container(
+      width: double.infinity,
+      color: _AppColors.orangeLight,
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      child: Row(children: [
+        const Icon(Icons.inventory_2_outlined, size: 20, color: _AppColors.orange),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            'Held for this shop: ${items.map((i) => '${i.productName ?? 'item'} '
+                '${piecesLabel(unitsOf(i.quantity, i.looseQty, i.qtyPerBox), i.qtyPerBox)}').join(', ')}',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: _AppColors.textDark),
+          ),
+        ),
+        TextButton(onPressed: _addHeld, child: const Text('Add')),
+      ]),
+    );
+  }
+
+  // ── Products: a count box in every row ─────────────────────────────────────
+
+  Widget _buildProducts() {
+    final showStock = ref.watch(settingsProvider).inventoryEnabled;
     return Column(
       children: [
-        // Shop header + search
         Container(
           color: _AppColors.white,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: Column(
-            children: [
-              // _ShopHeader(shop: widget.shop),
-              // const SizedBox(height: 2),
-              _buildSearchBar(),
-            ],
-          ),
+          child: _buildSearchBar(),
         ),
         const Divider(height: 1, color: _AppColors.border),
-
-        // Product list
         Expanded(
           child: _filteredVariants.isEmpty
-              ? Center(
-                  child: Text(
-                    'No products found',
-                    style: TextStyle(color: _AppColors.textGray, fontSize: 14),
-                  ),
+              ? const Center(
+                  child: Text('No products found', style: TextStyle(color: _AppColors.textGray, fontSize: 14)),
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.only(bottom: 100),
+                  padding: const EdgeInsets.only(bottom: 24),
                   itemCount: _filteredVariants.length,
-                  separatorBuilder: (_, __) =>
-                      const Divider(height: 1, color: _AppColors.border),
+                  separatorBuilder: (_, __) => const Divider(height: 1, color: _AppColors.border),
                   itemBuilder: (_, i) {
                     final v = _filteredVariants[i];
-                    final isSelected = _selectedKeys.contains(v.uniqueKey);
+                    final item = _orderItems[v.uniqueKey];
                     return _ProductSelectRow(
+                      key: ValueKey(v.uniqueKey),
                       variant: v,
-                      isSelected: isSelected,
-                      onTap: () => _toggleVariant(v),
-                      showStock: ref.watch(settingsProvider).inventoryEnabled,
+                      price: item != null && item.price > 0 ? item.price : _listPriceFor(v),
+                      count: _countFor(v),
+                      onChanged: () => _countChanged(v),
+                      showStock: showStock,
                     );
                   },
                 ),
         ),
-
-        // Bottom bar
-        _buildStep1BottomBar(),
       ],
     );
   }
@@ -713,139 +903,68 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
     );
   }
 
-  Widget _buildStep1BottomBar() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-      decoration: const BoxDecoration(
-        color: _AppColors.white,
-        border: Border(top: BorderSide(color: _AppColors.border)),
-      ),
-      child: SafeArea(
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Selected',
-                      style: TextStyle(
-                          fontSize: 12, color: _AppColors.textGray)),
-                  Text(
-                    '${_selectedKeys.length} product${_selectedKeys.length == 1 ? '' : 's'}',
-                    style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: _AppColors.textDark),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: ElevatedButton(
-                onPressed: _goToStep2,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _AppColors.orange,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                  elevation: 0,
-                  textStyle: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: const [
-                    Text('Next'),
-                    SizedBox(width: 6),
-                    Icon(Icons.arrow_forward_rounded, size: 18),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+  // ── This sale: pieces, price, discount, what is given now ──────────────────
 
-
-      ),
-    );
-  }
-
-  // ── Step 2: Set Price & Quantity ───────────────────────────────────────────
-
-  Widget _buildStep2() {
+  Widget _buildSale(PricedOrder priced) {
+    // Every line made so far, also while its count is cleared to retype it.
     final items = _orderItems.entries.toList();
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final isKeyboardOpen = bottomInset > 0;
+    final shown = _linesOf(_shown);
     final fixed = _fixedPrice;
-    final priced = _priced();
-
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset + 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Set Price & Quantity',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: _AppColors.textDark),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                      decoration: BoxDecoration(color: _AppColors.orangeLight, borderRadius: BorderRadius.circular(20)),
-                      child: Text('${items.length}',
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _AppColors.orange)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  fixed
-                      ? 'Prices come from the price list. Enter the quantity for each product.'
-                      : 'Enter price, quantity and any discount for each product',
-                  style: const TextStyle(fontSize: 13, color: _AppColors.textGray),
-                ),
-                const SizedBox(height: 12),
-                for (var i = 0; i < items.length; i++)
-                  _EditableOrderRow(
-                    item: items[i].value,
-                    lineTotal: toRupees(priced.lines[i].total),
-                    lineTax: toRupees(priced.lines[i].tax),
-                    fixedPrice: fixed,
-                    onRemove: () => _removeItem(items[i].key),
-                    onChanged: () => setState(() {}),
-                  ),
-                const SizedBox(height: 8),
-                if (!fixed) _buildOrderDiscount(),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _notesController,
-                  maxLength: 500,
-                  maxLines: 2,
-                  style: const TextStyle(fontSize: 13, color: _AppColors.textDark),
-                  decoration: InputDecoration(
-                    labelText: 'Notes (optional)',
-                    filled: true,
-                    fillColor: _AppColors.bgLight,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    isDense: true,
-                  ),
-                ),
-                _buildSummary(priced),
-                const SizedBox(height: 80),
-              ],
+    final van = _vanSales;
+    if (items.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Text('Type a count next to a product to add it.',
+              textAlign: TextAlign.center, style: TextStyle(color: _AppColors.textGray, fontSize: 14)),
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            [
+              fixed ? 'Prices come from the price list.' : 'Change the price, pieces or discount if needed.',
+              if (van) 'Give now: leave blank to give it all; the rest is held for the next visit.',
+            ].join(' '),
+            style: const TextStyle(fontSize: 13, color: _AppColors.textGray),
+          ),
+          const SizedBox(height: 12),
+          for (final e in items)
+            () {
+              final i = shown.indexOf(e.value);
+              return _EditableOrderRow(
+                item: e.value,
+                lineTotal: i < 0 ? 0 : toRupees(priced.lines[i].total),
+                lineTax: i < 0 ? 0 : toRupees(priced.lines[i].tax),
+                fixedPrice: fixed,
+                showGive: van,
+                onRemove: () => _removeItem(e.key),
+                onChanged: () => setState(() {}),
+              );
+            }(),
+          const SizedBox(height: 8),
+          if (!fixed) _buildOrderDiscount(),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _notesController,
+            maxLength: 500,
+            maxLines: 2,
+            style: const TextStyle(fontSize: 13, color: _AppColors.textDark),
+            decoration: InputDecoration(
+              labelText: 'Notes (optional)',
+              filled: true,
+              fillColor: _AppColors.bgLight,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              isDense: true,
             ),
           ),
-        ),
-        if (!isKeyboardOpen) _buildStep2BottomBar(priced),
-      ],
+          _buildSummary(priced),
+        ],
+      ),
     );
   }
 
@@ -873,14 +992,19 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
   }
 
   Widget _buildSummary(PricedOrder p) {
-    Widget row(String label, String value, {bool bold = false}) => Padding(
+    Widget row(String label, String value, {bool bold = false, Color? color}) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(children: [
-            Expanded(child: Text(label, style: TextStyle(fontSize: 13, color: bold ? _AppColors.textDark : _AppColors.textGray))),
-            Text(value, style: TextStyle(fontSize: 13, fontWeight: bold ? FontWeight.w700 : FontWeight.w500, color: _AppColors.textDark)),
+            Expanded(child: Text(label, style: TextStyle(fontSize: 13, color: color ?? (bold ? _AppColors.textDark : _AppColors.textGray)))),
+            Text(value, style: TextStyle(fontSize: 13, fontWeight: bold ? FontWeight.w700 : FontWeight.w500, color: color ?? _AppColors.textDark)),
           ]),
         );
     String money(int paise) => '₹${toRupees(paise).toStringAsFixed(2)}';
+    final settings = ref.watch(settingsProvider);
+    final van = _vanSales;
+    final s = _schemed(_shown);
+    final ro = van ? roundOff(p.total, settings.roundOffEnabled) : 0;
+    final held = van ? _linesOf(_Part.held) : const <_TempOrderItem>[];
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(12),
@@ -893,25 +1017,31 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
         row('Subtotal', money(p.subtotal)),
         if (p.discount > 0) row('Discount', '− ${money(p.discount)}'),
         // Trade schemes (Phase 9): set by the company, applied on the server too.
-        for (final s in _schemed().applied)
+        for (final a in s.applied)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(children: [
               const Icon(Icons.local_offer_outlined, size: 14, color: _AppColors.orange),
               const SizedBox(width: 6),
-              Expanded(child: Text(s.name, style: const TextStyle(fontSize: 12, color: _AppColors.orange, fontWeight: FontWeight.w600))),
+              Expanded(child: Text(a.name, style: const TextStyle(fontSize: 12, color: _AppColors.orange, fontWeight: FontWeight.w600))),
             ]),
           ),
-        for (final f in _schemed().lines.where((l) => l.free))
+        for (final f in s.lines.where((l) => l.free))
           row('Free: ${_variantOf(f)?.displayLabel ?? 'item'}', f.qtyPerBox == null ? '× ${f.quantity}' : '× ${f.quantity} box'),
         if (p.tax > 0) row('GST', money(p.tax)),
+        if (ro != 0) row('Round off', money(ro)),
         const Divider(height: 12, color: _AppColors.border),
-        row('Total', money(p.total), bold: true),
+        row(van ? 'Invoice now' : 'Total', money(p.total + ro), bold: true),
+        if (held.isNotEmpty)
+          row('Held for the next visit (${held.length})', money(_priced(_Part.held).total), color: _AppColors.orange),
         // Stock on: lines asking for more than the (cached) stock. A warning only.
-        if (ref.watch(settingsProvider).inventoryEnabled)
-          for (final i in _orderItems.values)
+        if (settings.inventoryEnabled)
+          for (final i in _linesOf(_shown))
             if (i.variant.unit?.stockQty != null &&
-                unitsOf(i.quantity, i.toMoneyLine(fixedPrice: false).looseQty, i.variant.quantityPerBox) > i.variant.unit!.stockQty!)
+                () {
+                  final m = i.toMoneyLine(fixedPrice: false, part: _shown);
+                  return unitsOf(m.quantity, m.looseQty, i.variant.quantityPerBox) > i.variant.unit!.stockQty!;
+                }())
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
@@ -932,15 +1062,24 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
     );
   }
 
-  Widget _buildStep2BottomBar(PricedOrder priced) {
-    final isSubmitDisabled = _orderItems.isEmpty;
+  // ── Bottom bar (both views; stays above the keyboard) ──────────────────────
+
+  Widget _buildBottomBar(PricedOrder priced) {
+    final van = _vanSales;
+    final count = _lines.length;
+    final empty = count == 0;
+    final total = van ? priced.total + roundOff(priced.total, ref.read(settingsProvider).roundOffEnabled) : priced.total;
+    final held = van ? _linesOf(_Part.held) : const <_TempOrderItem>[];
+    const buttonText = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
       decoration: const BoxDecoration(
         color: _AppColors.white,
         border: Border(top: BorderSide(color: _AppColors.border)),
       ),
       child: SafeArea(
+        top: false,
         child: Row(
           children: [
             Expanded(
@@ -948,41 +1087,45 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('Total', style: TextStyle(fontSize: 12, color: _AppColors.textGray)),
+                  Text('$count item${count == 1 ? '' : 's'}', style: const TextStyle(fontSize: 12, color: _AppColors.textGray)),
                   Text(
-                    '₹${toRupees(priced.total).toStringAsFixed(2)}',
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: _AppColors.textDark),
+                    '₹${toRupees(total).toStringAsFixed(2)}',
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: _AppColors.textDark),
                   ),
+                  if (held.isNotEmpty)
+                    Text('+ ₹${toRupees(_priced(_Part.held).total).toStringAsFixed(2)} held',
+                        style: const TextStyle(fontSize: 11, color: _AppColors.orange, fontWeight: FontWeight.w600)),
                 ],
               ),
             ),
-            const SizedBox(width: 16),
-            if (ref.watch(settingsProvider).vanSalesEnabled) ...[
+            const SizedBox(width: 12),
+            // Held items added from the banner are booked already: no Book only.
+            if (van && _closing.isEmpty) ...[
               OutlinedButton(
-                onPressed: isSubmitDisabled ? null : _sellNow,
+                onPressed: empty ? null : _submitOrder,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: _AppColors.orange,
                   side: const BorderSide(color: _AppColors.orange),
-                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                  shape: shape,
+                  textStyle: buttonText,
                 ),
-                child: const Text('Sell now'),
+                child: const Text('Book only'),
               ),
               const SizedBox(width: 8),
             ],
             Expanded(
               child: ElevatedButton(
-                onPressed: isSubmitDisabled ? null : _submitOrder,
+                onPressed: empty ? null : (van ? _deliver : _submitOrder),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _AppColors.orange,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: shape,
                   elevation: 0,
-                  textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  textStyle: buttonText,
                 ),
-                child: const Text('Submit Order'),
+                child: Text(van ? 'Deliver' : 'Submit order'),
               ),
             ),
           ],
@@ -1037,202 +1180,108 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen>
 
   @override
   void dispose() {
-    _tabController.dispose();
     _searchController.dispose();
     _orderDiscountController.dispose();
     _notesController.dispose();
     for (final item in _orderItems.values) {
       item.dispose();
     }
+    for (final c in _counts.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 }
 
-// ── Step Indicator ────────────────────────────────────────────────────────────
+// ── Product row: its count box from the start ─────────────────────────────────
 
-class _StepIndicator extends StatelessWidget {
-  final int currentStep;
-  const _StepIndicator({required this.currentStep});
+/// A product with its count box: the shop says "Colgate 5", the SO types 5
+/// in Colgate's row. Highlighted while it has a count.
+class _ProductSelectRow extends StatelessWidget {
+  final _ProductVariant variant;
+  /// Shown only; changed in This sale.
+  final double? price;
+  final TextEditingController count;
+  final VoidCallback onChanged;
+  /// Stock is on: show what the catalogue copy says is in stock.
+  final bool showStock;
+
+  const _ProductSelectRow({
+    super.key,
+    required this.variant,
+    required this.price,
+    required this.count,
+    required this.onChanged,
+    this.showStock = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+    final qpb = variant.quantityPerBox;
+    final inSale = (int.tryParse(count.text) ?? 0) > 0;
+    final details = [
+      if (price != null) '₹${price!.toStringAsFixed(2)}${qpb != null ? '/box' : ''}',
+      if (qpb != null) '$qpb per box',
+    ].join(' · ');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      color: inSale ? _AppColors.orangeLight : _AppColors.white,
       child: Row(
         children: [
-          _StepChip(
-              number: 1,
-              label: 'Select Products',
-              isActive: currentStep == 0,
-              isDone: currentStep > 0),
           Expanded(
-            child: Container(
-              height: 2,
-              margin: const EdgeInsets.symmetric(horizontal: 8),
-              color: currentStep > 0 ? _AppColors.orange : _AppColors.border,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                variant.displayLabel,
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: inSale ? FontWeight.w600 : FontWeight.w400,
+                    color: _AppColors.textDark),
+              ),
+              if (details.isNotEmpty)
+                Text(details, style: const TextStyle(fontSize: 12, color: _AppColors.textGray)),
+              if (showStock && variant.unit?.stockQty != null)
+                Text(
+                  'In stock: ${piecesLabel(variant.unit!.stockQty!, qpb)}',
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: variant.unit!.stockQty! <= 0 ? _AppColors.red : _AppColors.textGray),
+                ),
+            ]),
+          ),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 64,
+            child: _CompactInputField(
+              controller: count,
+              hint: '0',
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+              onChanged: (_) => onChanged(),
             ),
           ),
-          _StepChip(
-              number: 2,
-              label: 'Set Price & Qty',
-              isActive: currentStep == 1,
-              isDone: false),
+          SizedBox(
+            width: 32,
+            child: Text(qpb != null ? ' box' : ' pcs', style: const TextStyle(fontSize: 12, color: _AppColors.textGray)),
+          ),
         ],
       ),
     );
   }
 }
 
-class _StepChip extends StatelessWidget {
-  final int number;
-  final String label;
-  final bool isActive;
-  final bool isDone;
+// ── Editable Order Row (This sale) ────────────────────────────────────────────
 
-  const _StepChip(
-      {required this.number,
-      required this.label,
-      required this.isActive,
-      required this.isDone});
-
-  @override
-  Widget build(BuildContext context) {
-    final color = (isActive || isDone) ? _AppColors.orange : _AppColors.iconGray;
-    return Row(
-      children: [
-        Container(
-          width: 22,
-          height: 22,
-          decoration: BoxDecoration(
-            color: (isActive || isDone) ? _AppColors.orange : _AppColors.border,
-            shape: BoxShape.circle,
-          ),
-          child: Center(
-            child: isDone
-                ? const Icon(Icons.check, size: 13, color: Colors.white)
-                : Text(
-                    '$number',
-                    style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: (isActive || isDone)
-                            ? Colors.white
-                            : _AppColors.textGray),
-                  ),
-          ),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: TextStyle(
-              fontSize: 12,
-              fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
-              color: color),
-        ),
-      ],
-    );
-  }
-}
-
-// ── Product Select Row (Step 1) ───────────────────────────────────────────────
-
-class _ProductSelectRow extends StatelessWidget {
-  final _ProductVariant variant;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _ProductSelectRow(
-      {required this.variant,
-      required this.isSelected,
-      required this.onTap,
-      this.showStock = false});
-
-  /// Stock is on: show what the catalogue copy says is in stock.
-  final bool showStock;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        color: isSelected ? _AppColors.orangeLight : _AppColors.white,
-        child: Row(
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                color: isSelected ? _AppColors.orange : Colors.transparent,
-                border: Border.all(
-                    color:
-                        isSelected ? _AppColors.orange : _AppColors.iconGray,
-                    width: 1.5),
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: isSelected
-                  ? const Icon(Icons.check, size: 14, color: Colors.white)
-                  : null,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(
-                  variant.displayLabel,
-                  style: TextStyle(
-                      fontSize: 14,
-                      fontWeight:
-                          isSelected ? FontWeight.w600 : FontWeight.w400,
-                      color: _AppColors.textDark),
-                ),
-                if (showStock && variant.unit?.stockQty != null)
-                  Text(
-                    'In stock: ${piecesLabel(variant.unit!.stockQty!, variant.quantityPerBox)}',
-                    style: TextStyle(
-                        fontSize: 12,
-                        color: variant.unit!.stockQty! <= 0 ? _AppColors.red : _AppColors.textGray),
-                  ),
-              ]),
-            ),
-            if (variant.quantityPerBox != null &&
-                variant.quantityPerBox! > 0) ...[
-              const SizedBox(width: 10),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _AppColors.bgLight,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: _AppColors.border),
-                ),
-                child: Text(
-                  '${variant.quantityPerBox} per box',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: _AppColors.textGray,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── Editable Order Row (Step 2) ───────────────────────────────────────────────
-
-/// One order line: price (read-only when staff may not edit prices), boxes,
-/// loose pieces (when the unit has a box size) and the line's discount.
+/// One line: price (read-only when staff may not edit prices), the count asked
+/// (shared with the product's row), loose pieces (when the unit has a box
+/// size), the line's discount and, on a van sale, what is given now.
 /// [lineTotal] and [lineTax] come from core/money.dart.
 class _EditableOrderRow extends StatelessWidget {
   final _TempOrderItem item;
   final double lineTotal;
   final double lineTax;
   final bool fixedPrice;
+  /// A van sale: what is given now, the rest held for the next visit.
+  final bool showGive;
   final VoidCallback onRemove;
   final VoidCallback onChanged;
 
@@ -1241,12 +1290,13 @@ class _EditableOrderRow extends StatelessWidget {
     required this.lineTotal,
     required this.lineTax,
     required this.fixedPrice,
+    required this.showGive,
     required this.onRemove,
     required this.onChanged,
   });
 
   static final _decimal = [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))];
-  static final _digits = [FilteringTextInputFormatter.digitsOnly];
+  static final _digits = [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)];
 
   Widget _field(String label, Widget input) => Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1260,6 +1310,7 @@ class _EditableOrderRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final qpb = item.variant.quantityPerBox;
     final priceLocked = fixedPrice && item.listPrice != null;
+    final held = item.held;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
@@ -1301,7 +1352,7 @@ class _EditableOrderRow extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           _field(
-            qpb != null ? 'Boxes' : 'Qty',
+            showGive ? (qpb != null ? 'Asked: boxes' : 'Asked') : (qpb != null ? 'Boxes' : 'Qty'),
             _CompactInputField(
               controller: item.quantityController,
               hint: '0',
@@ -1324,6 +1375,57 @@ class _EditableOrderRow extends StatelessWidget {
             ),
           ],
         ]),
+        if (showGive) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            const Expanded(
+              child: Text('Give now', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _AppColors.textDark)),
+            ),
+            const SizedBox(width: 8),
+            _field(
+              qpb != null ? 'Boxes' : 'Qty',
+              _CompactInputField(
+                controller: item.giveController,
+                hint: '${item.quantity}',
+                keyboardType: TextInputType.number,
+                inputFormatters: _digits,
+                onChanged: (_) => onChanged(),
+              ),
+            ),
+            if (qpb != null) ...[
+              const SizedBox(width: 8),
+              _field(
+                'Pieces',
+                _CompactInputField(
+                  controller: item.giveLooseController,
+                  hint: '${item.looseQty}',
+                  keyboardType: TextInputType.number,
+                  inputFormatters: _digits,
+                  onChanged: (_) => onChanged(),
+                ),
+              ),
+            ],
+          ]),
+          if (held == null)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('More than was asked', style: TextStyle(fontSize: 12, color: _AppColors.red, fontWeight: FontWeight.w600)),
+              ),
+            )
+          else if (held.quantity > 0 || held.loose > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${piecesLabel(unitsOf(held.quantity, held.loose, qpb), qpb)} held for the next visit',
+                  style: const TextStyle(fontSize: 12, color: _AppColors.orange, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
+        ],
         if (!fixedPrice) ...[
           const SizedBox(height: 8),
           Row(children: [
@@ -1440,110 +1542,4 @@ class _Loader extends StatelessWidget {
         child: CircularProgressIndicator(
             color: _AppColors.orange, strokeWidth: 2.5),
       );
-}
-
-
-class _SuccessDialog extends StatelessWidget {
-  final String shopName;
-  final int itemCount;
-  final double total;
-  /// A van sale's invoice number; null for an order.
-  final String? invoiceNo;
-  final VoidCallback onDone;
-
-  const _SuccessDialog({
-    required this.shopName,
-    required this.itemCount,
-    required this.total,
-    this.invoiceNo,
-    required this.onDone,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      contentPadding: const EdgeInsets.all(24),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: _AppColors.green.withOpacity(0.1),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.check_circle,
-                color: _AppColors.green, size: 44),
-          ),
-          const SizedBox(height: 16),
-          Text(invoiceNo == null ? 'Order Submitted' : 'Invoice $invoiceNo',
-              style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: _AppColors.textDark)),
-          const SizedBox(height: 6),
-          Text(shopName,
-              style:
-                  const TextStyle(fontSize: 14, color: _AppColors.textGray),
-              textAlign: TextAlign.center),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF9FAFB),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _AppColors.border),
-            ),
-            child: Column(children: [
-              _row('Items', '$itemCount'),
-              const SizedBox(height: 8),
-              _row('Total', '₹${total.toStringAsFixed(2)}',
-                  valueStyle: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: _AppColors.green)),
-            ]),
-          ),
-        ],
-      ),
-      actions: [
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton(
-            onPressed: onDone,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _AppColors.orange,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-              elevation: 0,
-              textStyle: const TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w600),
-            ),
-            child: const Text('Done'),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _row(String label, String value, {TextStyle? valueStyle}) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(label,
-            style: const TextStyle(
-                color: _AppColors.textGray, fontSize: 14)),
-        Text(value,
-            style: valueStyle ??
-                const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: _AppColors.textDark,
-                    fontSize: 14)),
-      ],
-    );
-  }
 }

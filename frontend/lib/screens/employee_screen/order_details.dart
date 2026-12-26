@@ -15,6 +15,7 @@ import 'package:order_booking_app/domain/models/order_item.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/screens/employee_screen/order_printPdf.dart';
 import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
+import 'package:order_booking_app/screens/payment_sheet.dart';
 
 
 class OrderDetailsPage extends ConsumerStatefulWidget {
@@ -90,19 +91,14 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
     _startAnimations();
   }
 
-  void _startAnimations() async {
-    // Header animation
+  // All together: a 100 ms stagger per line hid a 30-line order's totals for
+  // ~3 s, and its awaits called forward() on disposed controllers after a
+  // quick back.
+  void _startAnimations() {
     _headerController.forward();
-    
-    // Staggered items animation
-    await Future.delayed(const Duration(milliseconds: 200));
-    for (int i = 0; i < _itemControllers.length; i++) {
-      await Future.delayed(const Duration(milliseconds: 100));
-      _itemControllers[i].forward();
+    for (final c in _itemControllers) {
+      c.forward();
     }
-    
-    // Summary animation
-    await Future.delayed(const Duration(milliseconds: 100));
     _summaryController.forward();
   }
 
@@ -241,6 +237,15 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
                 MaterialPageRoute(builder: (_) => InvoiceDetailScreen(invoiceId: widget.order.invoiceId!)),
               ),
             ),
+          // One tap, with any payment still due (SO, ASM or admin).
+          if (widget.order.isDelivered != 1 && !widget.order.isCancelled)
+            IconButton(
+              tooltip: 'Deliver',
+              icon: const Icon(Icons.local_shipping_outlined),
+              onPressed: () async {
+                if (await deliverWithPayment(context, ref, widget.order) && context.mounted) Navigator.pop(context, true);
+              },
+            ),
           if (_canCancel)
             IconButton(
               tooltip: 'Cancel order',
@@ -375,6 +380,16 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
           if (widget.order.status != null) ...[
             const SizedBox(height: 8),
             _buildInfoRow(Icons.flag_outlined, 'Status', _statusLabel(widget.order.status!)),
+          ],
+          if ((widget.order.paidAmount ?? 0) > 0) ...[
+            const SizedBox(height: 8),
+            _buildInfoRow(
+              Icons.payments_outlined,
+              'Paid',
+              widget.order.paidAmount! >= widget.order.totalPrice
+                  ? '₹${widget.order.paidAmount!.toStringAsFixed(2)} (in full)'
+                  : '₹${widget.order.paidAmount!.toStringAsFixed(2)} · due ₹${(widget.order.totalPrice - widget.order.paidAmount!).toStringAsFixed(2)}',
+            ),
           ],
           if (widget.order.cancelReason != null) ...[
             const SizedBox(height: 8),

@@ -36,7 +36,7 @@ class _MyExpensesScreenState extends ConsumerState<MyExpensesScreen> {
         label: const Text('New claim'),
         onPressed: () async {
           final done = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const _ClaimForm()));
-          if (done == true) setState(() => _rows = ref.read(reportsRepositoryProvider).expenses({}));
+          if (done == true) setState(() { _rows = ref.read(reportsRepositoryProvider).expenses({}); });
         },
       ),
       body: FutureBuilder<List<dynamic>>(

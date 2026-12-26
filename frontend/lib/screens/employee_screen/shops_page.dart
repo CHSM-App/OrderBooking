@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -38,6 +39,8 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      // The routes to choose from (cached for offline).
+      ref.read(regionofflineViewModelProvider.notifier).fetchRegionList(ref.read(adminloginViewModelProvider).companyId ?? '');
       ref
           .read(shopViewModelProvider.notifier)
           .getEmpShopList(
@@ -438,6 +441,11 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
     const allowedRadius = 100; // meters
 
     if (distanceInMeters > allowedRadius) {
+      // Debug builds only: let testers punch in from anywhere. Release still blocks.
+      if (kDebugMode) {
+        _showSnack("Debug: ${distanceInMeters.toStringAsFixed(0)}m away, allowed for testing.");
+        return true;
+      }
       _showSnack(
         "You are not at the shop (${distanceInMeters.toStringAsFixed(0)}m away).",
         isError: true,
@@ -681,6 +689,7 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
           slivers: [
             // ── Sticky search bar ────────────────────────────────────────
             SliverToBoxAdapter(child: _buildSearchBar()),
+            SliverToBoxAdapter(child: _buildRoutePicker()),
 
             // ── Body ─────────────────────────────────────────────────────
             SliverPadding(
@@ -706,6 +715,35 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
       child: AppSearchBar(
         controller: _searchController,
         hintText: isGodownMode ? 'Search distributers, owners…' :  'Search shops, owners…',
+      ),
+    );
+  }
+
+  // ── Route: the region whose shops are listed; the SO may switch it ──────────
+  Widget _buildRoutePicker() {
+    final regions = ref.watch(regionofflineViewModelProvider).regionList.valueOrNull ?? const [];
+    final current = ref.watch(adminloginViewModelProvider).regionId;
+    if (regions.length < 2) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: DropdownButtonFormField<int>(
+        initialValue: regions.any((r) => r.regionId == current) ? current : null,
+        isExpanded: true,
+        decoration: const InputDecoration(
+          labelText: 'Route',
+          prefixIcon: Icon(Icons.route_outlined, color: _kPrimary),
+          isDense: true,
+          border: OutlineInputBorder(),
+        ),
+        items: [
+          for (final r in regions)
+            if (r.regionId != null) DropdownMenuItem(value: r.regionId, child: Text(r.regionName ?? '')),
+        ],
+        onChanged: (id) async {
+          if (id == null || id == current) return;
+          await ref.read(adminloginViewModelProvider.notifier).setRegion(id);
+          await _onRefresh();
+        },
       ),
     );
   }

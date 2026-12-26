@@ -35,7 +35,7 @@ class AppDatabase {
     );
   }
 
-  static const _version = 15;
+  static const _version = 17;
 
   // One step per version; add new columns here, never in the CREATE TABLEs.
   static Future<void> _upgrade(Database db, int from) async {
@@ -98,6 +98,18 @@ class AppDatabase {
     // edit of a cached shop does not clear it.
     if (from < 15) {
       await add('shops', ['distributor_id INTEGER']);
+    }
+    // 16: what was paid with an order or at its delivery (server's paid_amount).
+    if (from < 16) {
+      await add('offline_orders', ['paid_amount REAL']);
+    }
+    // 17: indexes for the lookups (lines by order, orders by server id, the
+    // admin cache by company, open orders by shop); every read scanned before.
+    if (from < 17) {
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_ooi_local_order_id ON offline_order_items(local_order_id)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_oo_server_order_id ON offline_orders(server_order_id)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_oo_company_status ON offline_orders(company_id, status)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_oo_shop_id ON offline_orders(shop_id)');
     }
   }
 

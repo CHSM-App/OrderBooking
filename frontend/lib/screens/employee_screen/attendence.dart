@@ -31,18 +31,9 @@ class _AttendanceCalendarPageState
   void initState() {
     super.initState();
 
-    if (widget.joiningDate != null) {
-      try {
-        final parsed = DateTime.parse(widget.joiningDate!);
-        _joiningDateNormalized = DateTime(
-          parsed.year,
-          parsed.month,
-          parsed.day,
-        );
-      } catch (e) {
-        print('Error parsing joining date: $e');
-      }
-    }
+    // Admins have no joining date (blank or "null" in storage).
+    final parsed = DateTime.tryParse(widget.joiningDate ?? '');
+    if (parsed != null) _joiningDateNormalized = DateTime(parsed.year, parsed.month, parsed.day);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(checkInViewModelProvider.notifier).getAttendance(widget.empId);
@@ -272,9 +263,12 @@ class _AttendanceCalendarPageState
         ),
 
         // Forward Arrow
+        // Stops at this month: the year list has no future years.
         IconButton(
           icon: const Icon(Icons.chevron_right),
-          onPressed: () => _changeMonth(1),
+          onPressed: DateTime(_focusedMonth.year, _focusedMonth.month + 1).isAfter(DateTime.now())
+              ? null
+              : () => _changeMonth(1),
         ),
       ],
     );

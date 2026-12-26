@@ -21,8 +21,8 @@ class OrderUsecase {
     return ordersRepository.syncServerOrdersToLocal(empId);
   }
 
-  Future<List<Order>> getOrderList(String companyId) {
-    return ordersRepository.getOrderList(companyId);
+  Future<List<Order>> getOrderList(String companyId, [Map<String, dynamic> query = const {}]) {
+    return ordersRepository.getOrderList(companyId, query);
   }
 
   Future<List<Order>> getCachedOrderList(String companyId) {
@@ -53,4 +53,10 @@ class OrderUsecase {
       ordersRepository.markDeliveredNow(orderIds);
 
   Future<void> cancelOrder(int orderId, String reason) => ordersRepository.cancelOrder(orderId, reason);
+
+  Future<List<Order>> openOrdersForShop(int shopId) => ordersRepository.openOrdersForShop(shopId);
+
+  Future<void> deleteQueued(String localOrderId) => ordersRepository.deleteQueued(localOrderId);
+
+  Future<void> syncDone() => ordersRepository.syncDone();
 }

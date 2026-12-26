@@ -624,8 +624,9 @@ class _ShopVisitScreenState extends ConsumerState<ShopVisitScreen> {
               ),
             ),
             icon: const Icon(Icons.add_shopping_cart_outlined, size: 20),
-            label: const Text('Add Order',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+            // Van sales: the SO delivers from the vehicle at the shop.
+            label: Text(ref.watch(settingsProvider).vanSalesEnabled ? 'Sell' : 'Add Order',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
             style: ElevatedButton.styleFrom(
               backgroundColor: _kPrimary,
               foregroundColor: Colors.white,

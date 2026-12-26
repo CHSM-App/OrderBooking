@@ -39,7 +39,7 @@ class _StockScreenState extends ConsumerState<StockScreen> {
   final _search = TextEditingController();
   bool _lowOnly = false;
 
-  void _reload() => setState(() => _summary = ref.read(stockRepositoryProvider).summary());
+  void _reload() => setState(() { _summary = ref.read(stockRepositoryProvider).summary(); });
 
   @override
   void dispose() {
@@ -93,24 +93,32 @@ class _StockScreenState extends ConsumerState<StockScreen> {
           ];
           return RefreshIndicator(
             onRefresh: () async => _reload(),
-            child: ListView(padding: const EdgeInsets.all(12), children: [
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _search,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                        isDense: true, prefixIcon: Icon(Icons.search), hintText: 'Product', border: OutlineInputBorder()),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilterChip(label: const Text('Low'), selected: _lowOnly, onSelected: (v) => setState(() => _lowOnly = v)),
-              ]),
-              const SizedBox(height: 8),
-              Text('Stock value ${_money(s.value)} at purchase cost', style: const TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              for (final u in rows)
-                Card(
+            // Rows build as they scroll in, not all on every keystroke.
+            child: ListView.builder(
+              padding: const EdgeInsets.all(12),
+              itemCount: rows.length + 1,
+              itemBuilder: (_, i) {
+                if (i == 0) {
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _search,
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                              isDense: true, prefixIcon: Icon(Icons.search), hintText: 'Product', border: OutlineInputBorder()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilterChip(label: const Text('Low'), selected: _lowOnly, onSelected: (v) => setState(() => _lowOnly = v)),
+                    ]),
+                    const SizedBox(height: 8),
+                    Text('Stock value ${_money(s.value)} at purchase cost', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                  ]);
+                }
+                final u = rows[i - 1];
+                return Card(
                   child: ListTile(
                     onTap: () => _openUnit(u),
                     title: Text(u.label, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -127,8 +135,9 @@ class _StockScreenState extends ConsumerState<StockScreen> {
                       ),
                     ),
                   ),
-                ),
-            ]),
+                );
+              },
+            ),
           );
         },
       ),
@@ -478,7 +487,7 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
       context,
       MaterialPageRoute(builder: (_) => PurchaseFormScreen(purchaseId: purchaseId)),
     );
-    if (changed == true) setState(() => _list = ref.read(stockRepositoryProvider).purchases({}));
+    if (changed == true) setState(() { _list = ref.read(stockRepositoryProvider).purchases({}); });
   }
 
   @override

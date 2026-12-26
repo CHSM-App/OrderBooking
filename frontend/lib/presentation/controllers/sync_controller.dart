@@ -9,7 +9,9 @@ final syncControllerProvider = Provider<void>((ref) {
   ref.listen<AsyncValue<List<ConnectivityResult>>>(
     connectivityProvider,
     (previous, next) async {
-      final wasOffline = previous?.value?.contains(ConnectivityResult.none) ?? true;
+      // The first event (no previous) is the app starting, not coming back
+      // online: the screens load their own data then.
+      final wasOffline = previous?.value?.contains(ConnectivityResult.none) ?? false;
       final isOnline = next.value != null && !next.value!.contains(ConnectivityResult.none);
       
           final companyId = ref.read(adminloginViewModelProvider).companyId??"";

@@ -8,7 +8,8 @@ abstract class OrdersRepository {
   Future<List<Order>> getAllOrders(int empId);
   Future<void> syncServerOrdersToLocal(int empId);
 
-  Future<List<Order>> getOrderList(String companyId);
+  /// Query: GET /api/orders filters and paging (limit, offset).
+  Future<List<Order>> getOrderList(String companyId, [Map<String, dynamic> query = const {}]);
   Future<List<Order>> getCachedOrderList(String companyId);
   Future<void> cacheOrderList(String companyId, List<Order> orders);
 
@@ -25,4 +26,13 @@ abstract class OrdersRepository {
 
   /// Online only; the server refuses a delivered or invoiced order.
   Future<void> cancelOrder(int orderId, String reason);
+
+  /// The shop's orders still to deliver, from the device (works offline).
+  Future<List<Order>> openOrdersForShop(int shopId);
+
+  /// Drops an order still waiting to sync, so it is never sent.
+  Future<void> deleteQueued(String localOrderId);
+
+  /// Completes when an order upload already running is done (now if none).
+  Future<void> syncDone();
 }

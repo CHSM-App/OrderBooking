@@ -261,7 +261,7 @@ class _InboxListState extends ConsumerState<InboxList> {
   @override
   Widget build(BuildContext context) {
     return RefreshIndicator(
-      onRefresh: () async => setState(() => _rows = _load()),
+      onRefresh: () async => setState(() { _rows = _load(); }),
       child: FutureBuilder<List<dynamic>>(
         future: _rows,
         builder: (_, snap) {
@@ -334,7 +334,7 @@ class _AccountDeletionScreenState extends ConsumerState<AccountDeletionScreen> {
       await call();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
-      setState(() => _req = ref.read(apiServiceProvider).getDeletionRequest());
+      setState(() { _req = ref.read(apiServiceProvider).getDeletionRequest(); });
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorMessage(e)), backgroundColor: Colors.red));
     }

@@ -47,6 +47,12 @@ Invoice _$InvoiceFromJson(Map<String, dynamic> json) => Invoice(
           ?.map((e) => InvoiceCharge.fromJson(e as Map<String, dynamic>))
           .toList() ??
       [],
+  clientOrderId: json['client_order_id'] as String?,
+  payments:
+      (json['payments'] as List<dynamic>?)
+          ?.map((e) => Receipt.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      [],
 );
 
 Map<String, dynamic> _$InvoiceToJson(Invoice instance) => <String, dynamic>{
@@ -82,6 +88,8 @@ Map<String, dynamic> _$InvoiceToJson(Invoice instance) => <String, dynamic>{
   'buyer_mobile': instance.buyerMobile,
   'items': instance.items.map((e) => e.toJson()).toList(),
   'charges': instance.charges.map((e) => e.toJson()).toList(),
+  'client_order_id': instance.clientOrderId,
+  'payments': instance.payments.map((e) => e.toJson()).toList(),
 };
 
 InvoiceItem _$InvoiceItemFromJson(Map<String, dynamic> json) => InvoiceItem(

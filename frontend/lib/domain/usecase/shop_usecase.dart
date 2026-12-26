@@ -21,6 +21,7 @@ class ShopUsecase {
      Future<List<ShopDetails>> getEmpShopList(String companyId, int regionID,int type) {
     return shoprepository.getEmpShopList(companyId, regionID ,type);
   }
+  Future<List<ShopDetails>> cachedEmpShops(int regionId, int type) => shoprepository.cachedEmpShops(regionId, type);
      Future<List<ShopDetails>> getShopList(String companyId) {
     return shoprepository.getShopList(companyId );
   }

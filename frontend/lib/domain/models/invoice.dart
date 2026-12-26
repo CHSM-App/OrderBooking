@@ -1,6 +1,7 @@
 import 'package:json_annotation/json_annotation.dart';
 import 'package:order_booking_app/core/money.dart';
 import 'package:order_booking_app/core/money.dart' as money show roundOff;
+import 'package:order_booking_app/domain/models/ledger.dart';
 
 part 'invoice.g.dart';
 
@@ -68,6 +69,12 @@ class Invoice {
   final List<InvoiceItem> items;
   @JsonKey(defaultValue: <InvoiceCharge>[])
   final List<InvoiceCharge> charges;
+  /// Its order's client id, which a payment for this invoice names.
+  @JsonKey(name: 'client_order_id')
+  final String? clientOrderId;
+  /// Payments taken for its order (one invoice only).
+  @JsonKey(defaultValue: <Receipt>[])
+  final List<Receipt> payments;
 
   const Invoice({
     required this.invoiceId,
@@ -102,6 +109,8 @@ class Invoice {
     this.buyerMobile,
     this.items = const [],
     this.charges = const [],
+    this.clientOrderId,
+    this.payments = const [],
   });
 
   /// A van sale printed on the phone before the server has it. [items] carry
@@ -122,6 +131,7 @@ class Invoice {
     required bool gst,
     required bool interstate,
     required bool roundOffEnabled,
+    List<Receipt> payments = const [],
   }) {
     final split = splitTax([
       for (var i = 0; i < items.length; i++) TaxRow('', items[i].taxRate, priced.lines[i].tax),
@@ -152,11 +162,18 @@ class Invoice {
       buyerAddress: buyerAddress,
       buyerMobile: buyerMobile,
       items: items,
+      payments: payments,
     );
   }
 
   bool get isCancelled => status == 'cancelled';
   double get tax => cgst + sgst + igst;
+  double get paid => payments.fold(0, (s, p) => s + p.total);
+  /// What is still owed on it (to the paisa).
+  double get due {
+    final d = ((total - paid) * 100).round() / 100;
+    return d > 0 ? d : 0;
+  }
   /// "Tax Invoice" when GST applied, else "Invoice".
   String get title => gstApplied ? 'Tax Invoice' : 'Invoice';
 

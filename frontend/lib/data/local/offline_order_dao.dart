@@ -31,6 +31,7 @@ class OfflineOrderDao {
         'order_status': o.status,
         'cancel_reason': o.cancelReason,
         'invoice_id': o.invoiceId,
+        'paid_amount': o.paidAmount,
         'created_at': DateTime.now().toIso8601String(),
       };
 
@@ -75,15 +76,6 @@ class OfflineOrderDao {
     );
   }
 
-  Future<List<Map<String, dynamic>>> fetchItems(String localOrderId) async {
-    final db = await AppDatabase.database;
-    return db.query(
-      'offline_order_items',
-      where: 'local_order_id = ?',
-      whereArgs: [localOrderId],
-    );
-  }
-
   Future<void> markSynced(String localOrderId, int serverOrderId) async {
     final db = await AppDatabase.database;
     await db.update(
@@ -112,51 +104,71 @@ class OfflineOrderDao {
     return mapOrders(await db.query('offline_orders', orderBy: 'created_at DESC'));
   }
 
-  Future<bool> existsByServerOrderId(int serverOrderId) async {
+  /// This shop's orders still to deliver, oldest first: booked, or waiting
+  /// to sync (e.g. items held for the next visit). The device's copy, so it
+  /// works offline; invoiced, cancelled and waiting-approval ones are out.
+  Future<List<Order>> openOrdersForShop(int shopId) async {
     final db = await AppDatabase.database;
-
-    final res = await db.query(
+    return mapOrders(await db.query(
       'offline_orders',
-      where: 'server_order_id = ?',
-      whereArgs: [serverOrderId],
-    );
-
-    return res.isNotEmpty;
+      where: "shop_id = ? AND IFNULL(is_delivered, 0) = 0 AND (order_status IS NULL OR order_status = 'booked')",
+      whereArgs: [shopId],
+      orderBy: 'created_at ASC',
+    ));
   }
 
-  Future<void> insertRemoteOrder({
-    required Order order,
-    required int serverOrderId,
-  }) async {
+  /// A queued order that will never be sent (a van sale delivered its held
+  /// items): it and its lines leave the device. Synced orders are untouched.
+  Future<void> deleteQueued(String localOrderId) async {
     final db = await AppDatabase.database;
+    await db.transaction((txn) async {
+      final n = await txn.delete('offline_orders',
+          where: 'local_order_id = ? AND status = ?', whereArgs: [localOrderId, 'pending']);
+      if (n > 0) await txn.delete('offline_order_items', where: 'local_order_id = ?', whereArgs: [localOrderId]);
+    });
+  }
+
+  /// The server's orders into the device's copy, in one batch. One the device
+  /// already has takes what the server may have changed: its status
+  /// (delivered, cancelled) and the totals it priced. A new one is inserted
+  /// with its lines (localOrderId `server-$id`).
+  Future<void> mergeServerOrders(List<Order> orders) async {
+    final db = await AppDatabase.database;
+    final have = {
+      for (final r in await db.query('offline_orders', columns: ['server_order_id'], where: 'server_order_id IS NOT NULL'))
+        r['server_order_id'] as int,
+    };
     final batch = db.batch();
-    batch.insert('offline_orders', _orderRow(order, localId: order.localOrderId!, serverOrderId: serverOrderId, syncStatus: 'synced'),
-        conflictAlgorithm: ConflictAlgorithm.ignore);
-    for (final item in order.items) {
-      batch.insert('offline_order_items', _itemRow(order.localOrderId!, item), conflictAlgorithm: ConflictAlgorithm.ignore);
+    for (final o in orders) {
+      final serverOrderId = o.serverOrderId;
+      if (serverOrderId == null) continue;
+      if (have.contains(serverOrderId)) {
+        batch.update(
+          'offline_orders',
+          {
+            'is_delivered': o.isDelivered ?? 0,
+            'order_status': o.status,
+            'cancel_reason': o.cancelReason,
+            'invoice_id': o.invoiceId,
+            'paid_amount': o.paidAmount,
+            'total_price': o.totalPrice,
+            'subtotal': o.subtotal,
+            'discount_total': o.discountTotal,
+            'tax_amount': o.taxAmount,
+          },
+          where: 'server_order_id = ?',
+          whereArgs: [serverOrderId],
+        );
+        continue;
+      }
+      final localId = 'server-$serverOrderId';
+      batch.insert('offline_orders', _orderRow(o, localId: localId, serverOrderId: serverOrderId, syncStatus: 'synced'),
+          conflictAlgorithm: ConflictAlgorithm.ignore);
+      for (final item in o.items) {
+        batch.insert('offline_order_items', _itemRow(localId, item), conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
     }
     await batch.commit(noResult: true);
-  }
-
-  /// What the server may have changed on an order the device already has:
-  /// its status (delivered, cancelled) and the totals it priced.
-  Future<void> refreshFromServer(Order o) async {
-    final db = await AppDatabase.database;
-    await db.update(
-      'offline_orders',
-      {
-        'is_delivered': o.isDelivered ?? 0,
-        'order_status': o.status,
-        'cancel_reason': o.cancelReason,
-        'invoice_id': o.invoiceId,
-        'total_price': o.totalPrice,
-        'subtotal': o.subtotal,
-        'discount_total': o.discountTotal,
-        'tax_amount': o.taxAmount,
-      },
-      where: 'server_order_id = ?',
-      whereArgs: [o.serverOrderId],
-    );
   }
 
   Future<List<Order>> fetchCachedCompanyOrders(String companyId) async {
@@ -176,22 +188,13 @@ class OfflineOrderDao {
   ) async {
     final db = await AppDatabase.database;
     await db.transaction((txn) async {
-      final existing = await txn.query(
-        'offline_orders',
-        columns: ['local_order_id'],
-        where: 'company_id = ? AND status = ? AND local_order_id LIKE ?',
+      // The cached orders' lines in one statement (was one delete per order).
+      await txn.delete(
+        'offline_order_items',
+        where: 'local_order_id IN (SELECT local_order_id FROM offline_orders '
+            'WHERE company_id = ? AND status = ? AND local_order_id LIKE ?)',
         whereArgs: [companyId, 'synced', 'server-%'],
       );
-
-      for (final row in existing) {
-        final localId = row['local_order_id'] as String?;
-        if (localId == null) continue;
-        await txn.delete(
-          'offline_order_items',
-          where: 'local_order_id = ?',
-          whereArgs: [localId],
-        );
-      }
 
       await txn.delete(
         'offline_orders',
@@ -217,12 +220,24 @@ class OfflineOrderDao {
     });
   }
 
-  /// Rows of offline_orders -> orders with their lines.
+  /// Rows of offline_orders -> orders with their lines. The lines come in
+  /// one query per 500 orders (not one per order), grouped here.
   Future<List<Order>> mapOrders(List<Map<String, dynamic>> rows) async {
+    final db = await AppDatabase.database;
+    final ids = [for (final r in rows) r['local_order_id'] as String];
+    final linesOf = <String, List<Map<String, dynamic>>>{};
+    for (var i = 0; i < ids.length; i += 500) { // under SQLite's 999 bound parameters
+      final chunk = ids.sublist(i, i + 500 > ids.length ? ids.length : i + 500);
+      final lines = await db.query('offline_order_items',
+          where: 'local_order_id IN (${List.filled(chunk.length, '?').join(',')})', whereArgs: chunk, orderBy: 'rowid');
+      for (final l in lines) {
+        (linesOf[l['local_order_id'] as String] ??= []).add(l);
+      }
+    }
     final result = <Order>[];
     for (final row in rows) {
       final localOrderId = row['local_order_id'] as String;
-      final itemRows = await fetchItems(localOrderId);
+      final itemRows = linesOf[localOrderId] ?? const <Map<String, dynamic>>[];
       result.add(
         Order(
           localOrderId: localOrderId,
@@ -248,6 +263,7 @@ class OfflineOrderDao {
           status: row['order_status'] as String?,
           cancelReason: row['cancel_reason'] as String?,
           invoiceId: row['invoice_id'] as int?,
+          paidAmount: (row['paid_amount'] as num?)?.toDouble(),
         ),
       );
     }
