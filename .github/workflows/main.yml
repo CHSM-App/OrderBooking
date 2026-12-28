@@ -9,17 +9,19 @@ on:
     tags:
       - 'v*'
   # Manual run → build the signed AAB only and publish it to Google Play via
-  # deploy/deploy.js. No APK/IPA and no GitHub Release on this path.
+  # deploy/deploy.js; or, with target apk, a signed APK to download from the
+  # run page. No IPA and no GitHub Release on this path.
   workflow_dispatch:
     inputs:
       target:
-        description: 'Target: sharing (Internal App Sharing link) or production'
+        description: 'Target: sharing (Internal App Sharing link), production, or apk (download only, no Play upload)'
         type: choice
         required: true
         default: sharing
         options:
           - sharing
           - production
+          - apk
       priority:
         description: 'In-app update priority (0-5). 5 = forced full-screen update. Production only.'
         type: string
@@ -144,7 +146,7 @@ jobs:
   # ── MANUAL RUN: build AAB only → Google Play ──────────────────────────────
   playstore:
     name: Publish to Google Play (AAB)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.target != 'apk'
     needs: ci
     # Android only (no iOS build): Linux runners start at once; macOS ones queue
     # and cost 10x the minutes.
@@ -229,3 +231,64 @@ jobs:
           rm -f android/key.properties
           rm -f android/app/upload-keystore.jks
           rm -f ../deploy/service-account.json
+
+  # ── MANUAL RUN, target apk: a signed APK to download from the run page ────
+  apk:
+    name: Build APK (download)
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'apk'
+    needs: ci
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
+
+      - name: Create key.properties
+        env:
+          STORE_PASSWORD: ${{ secrets.STOREPASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEYPASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEYALIAS }}
+        run: |
+          {
+            printf 'storePassword=%s\n' "$STORE_PASSWORD"
+            printf 'keyPassword=%s\n'   "$KEY_PASSWORD"
+            printf 'keyAlias=%s\n'      "$KEY_ALIAS"
+            printf 'storeFile=upload-keystore.jks\n'
+          } > android/key.properties
+
+      # One APK for every phone (no per-ABI split): the easy file to share and install.
+      - name: Build APK (release, signed)
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: retailpulse-apk
+          path: frontend/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
+
+      - name: Clean up secrets
+        if: always()
+        run: |
+          rm -f android/key.properties
+          rm -f android/app/upload-keystore.jks
