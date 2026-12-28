@@ -1,0 +1,52 @@
+[
+  { "name": "full pay",
+    "entries": [{ "no": "INV-1", "date": "2026-01-05", "debit": 100000, "credit": 0 }],
+    "paid": 100000,
+    "expect": { "previous": 100000, "after": 0,
+                "rows": [{ "no": "INV-1", "date": "2026-01-05", "bill": 100000, "paid": 100000, "due": 0 }] } },
+
+  { "name": "an earlier receipt plus a part payment over two bills",
+    "entries": [{ "no": "INV-1", "date": "2026-01-05", "debit": 100000, "credit": 0 },
+                { "no": "INV-2", "date": "2026-01-10", "debit": 200000, "credit": 0 },
+                { "no": "RCT-1", "date": "2026-01-12", "debit": 0, "credit": 50000 }],
+    "paid": 150000,
+    "expect": { "previous": 250000, "after": 100000,
+                "rows": [{ "no": "INV-1", "date": "2026-01-05", "bill": 100000, "paid": 50000, "due": 0 },
+                         { "no": "INV-2", "date": "2026-01-10", "bill": 200000, "paid": 100000, "due": 100000 }] } },
+
+  { "name": "an advance (undated opening credit) pays first",
+    "entries": [{ "no": "Opening balance", "date": null, "debit": 0, "credit": 50000 },
+                { "no": "INV-1", "date": "2026-01-05", "debit": 100000, "credit": 0 }],
+    "paid": 50000,
+    "expect": { "previous": 50000, "after": 0,
+                "rows": [{ "no": "INV-1", "date": "2026-01-05", "bill": 100000, "paid": 50000, "due": 0 }] } },
+
+  { "name": "an overpayment leaves an advance",
+    "entries": [{ "no": "INV-1", "date": "2026-01-05", "debit": 100000, "credit": 0 }],
+    "paid": 150000,
+    "expect": { "previous": 100000, "after": -50000,
+                "rows": [{ "no": "INV-1", "date": "2026-01-05", "bill": 100000, "paid": 100000, "due": 0 }] } },
+
+  { "name": "an opening balance owed is paid before the bills",
+    "entries": [{ "no": "Opening balance", "date": null, "debit": 80000, "credit": 0 },
+                { "no": "INV-1", "date": "2026-01-05", "debit": 100000, "credit": 0 }],
+    "paid": 100000,
+    "expect": { "previous": 180000, "after": 80000,
+                "rows": [{ "no": "Opening balance", "date": null, "bill": 80000, "paid": 80000, "due": 0 },
+                         { "no": "INV-1", "date": "2026-01-05", "bill": 100000, "paid": 20000, "due": 80000 }] } },
+
+  { "name": "a credit note plus a zero invoice (skipped)",
+    "entries": [{ "no": "INV-1", "date": "2026-01-05", "debit": 100000, "credit": 0 },
+                { "no": "CN-1", "date": "2026-01-06", "debit": 0, "credit": 30000 },
+                { "no": "INV-2", "date": "2026-01-07", "debit": 0, "credit": 0 },
+                { "no": "INV-3", "date": "2026-01-08", "debit": 50000, "credit": 0 }],
+    "paid": 80000,
+    "expect": { "previous": 120000, "after": 40000,
+                "rows": [{ "no": "INV-1", "date": "2026-01-05", "bill": 100000, "paid": 70000, "due": 0 },
+                         { "no": "INV-3", "date": "2026-01-08", "bill": 50000, "paid": 10000, "due": 40000 }] } },
+
+  { "name": "nothing owed: the whole payment is an advance",
+    "entries": [],
+    "paid": 50000,
+    "expect": { "previous": 0, "after": -50000, "rows": [] } }
+]

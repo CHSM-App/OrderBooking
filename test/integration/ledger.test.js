@@ -122,3 +122,39 @@ test('returns: never more than invoiced; adjust lowers the balance, refund does 
   const rc = (await request(app).get('/api/receipts').set(bearer(emp.accessToken))).body[0];
   assert.match((await request(app).get(`/r/${rc.receipt_token}?p=a5`).expect(200)).text, /Payment Receipt/);
 });
+
+test('a receipt: the balance before and after it, and the bills it settled, oldest first after earlier payments', async () => {
+  const shop = (await q(`INSERT INTO dbo.shop_details (shop_name, region_id, company_id, active_status, type)
+    OUTPUT inserted.shop_id SELECT N'FIFO Shop', region_id, company_id, 0, type FROM dbo.shop_details WHERE shop_id = ${id.shopA}`))
+    .recordset[0].shop_id;
+  const bill = async qty => {
+    const o = (await request(app).post('/api/orders').set(bearer(emp.accessToken))
+      .send({ shop_id: shop, items: [{ product_id: id.productA, sub_item_id: id.subA, quantity: qty, price: 100 }] }).expect(201)).body;
+    const inv = (await request(app).post('/api/invoices').set(bearer(admin.accessToken)).send({ order_id: o.order_id }).expect(201)).body;
+    return (await request(app).get(`/api/invoices/${inv.invoice_id}`).set(bearer(admin.accessToken))).body.invoice_no;
+  };
+  const a = await bill(3); // 300
+  const b = await bill(2); // 200
+  const pay = async amount => (await request(app).post('/api/receipts').set(bearer(admin.accessToken))
+    .send({ shop_id: shop, tenders: [{ mode: 'cash', amount }] }).expect(201)).body.receipt_id;
+  const get = async rid => (await request(app).get(`/api/receipts/${rid}`).set(bearer(admin.accessToken)).expect(200)).body;
+
+  const first = await get(await pay(100));
+  assert.deepEqual([first.previous_balance, first.balance_after], [500, 400]);
+  assert.deepEqual(first.settled, [{ no: a, date: today(), bill: 300, paid: 100, due: 200 }]);
+
+  // The earlier 100 already paid the first bill in part: this one finishes it, then pays into the next.
+  const second = await get(await pay(300));
+  assert.deepEqual([second.previous_balance, second.balance_after], [400, 100]);
+  assert.deepEqual(second.settled, [
+    { no: a, date: today(), bill: 300, paid: 200, due: 0 },
+    { no: b, date: today(), bill: 200, paid: 100, due: 100 },
+  ]);
+
+  const page = (await request(app).get(`/r/${second.receipt_token}`).expect(200)).text;
+  assert.match(page, /Previous balance<\/span><span>Rs\.400\.00/);
+  assert.match(page, /Paid \(Cash\)<\/span><span>- Rs\.300\.00/);
+  assert.match(page, /Balance after<\/span><span>Rs\.100\.00/);
+  assert.match(page, /Settled invoices/);
+  for (const no of [a, b]) assert.ok(page.includes(`<td>${no}</td>`), `${no} in the settled table`);
+});

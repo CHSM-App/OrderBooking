@@ -19,6 +19,7 @@ const numbering = require('../lib/numbering');
 const { assertShopFor, assertOwned } = require('./scope');
 const orders = require('./orders');
 const stock = require('./stock');
+const vanStock = require('./vanStock');
 const { notify } = require('../lib/notify');
 const live = require('../lib/live');
 
@@ -246,9 +247,9 @@ async function findByClientId(requester, companyId, clientInvoiceId) {
 
 // Van sale (offline safe). b: { client_invoice_id, invoice_no, invoice_date,
 // sold_at, device_id, shop_id, items, discount_pct, discount_amount, notes,
-// client_total, close_order_ids? }. close_order_ids: the SO's booked orders
-// for this shop whose held items this sale delivered; they are closed with
-// it. Returns { invoiceId, created, total, totalMismatch }.
+// client_total, price_list_id, close_order_ids? }. close_order_ids: the SO's
+// booked orders for this shop whose held items this sale delivered; they are
+// closed with it. Returns { invoiceId, created, total, totalMismatch }.
 async function createVanSale(user, b) {
   const pool = await getPool();
   const existing = await findByClientId(pool, user.company_id, b.client_invoice_id);
@@ -267,11 +268,11 @@ async function createVanSale(user, b) {
       const lockedCo = await companyFor(tx, user.company_id, true);
       await assertShopFor(tx, user, b.shop_id);
       const shop = await shopFor(tx, user.company_id, b.shop_id);
-      const { lines, cats, priced, orderDiscount } = await orders.priceLines(tx, user, b.shop_id, b.items,
-        await orders.catalogueFor(tx, user.company_id, b.items), b, { taxFromLine: true, date: b.invoice_date });
+      const { lines, cats, priced, orderDiscount, priceListId } = await orders.priceLines(tx, user, b.shop_id, b.items,
+        await orders.catalogueFor(tx, user.company_id, b.items), b, { taxFromLine: true, date: b.invoice_date, priceListId: b.price_list_id });
       const orderId = await orders.insertOrder(tx, user, {
         employeeId: user.id, shopId: b.shop_id, orderDate: b.sold_at, clientOrderId: b.client_invoice_id,
-        notes: b.notes, lines, cats, priced, orderDiscount, delivered: true,
+        notes: b.notes, lines, cats, priced, orderDiscount, delivered: true, priceListId,
       });
       const invLines = lines.map((l, i) => ({
         ...l, product_name: cats[i].product_name, measuring_unit: cats[i].measuring_unit,
@@ -285,6 +286,8 @@ async function createVanSale(user, b) {
         // Offline: never refused for stock (it may go negative; GET /api/stock/low shows it).
         allowNegative: true,
       });
+      // Off the seller's van too, once their van is loaded (migration 039).
+      await vanStock.sell(tx, user, inv.invoiceId, invLines, b.invoice_date);
       // Held items delivered with this sale: their booked orders close. One no
       // longer open (the office invoiced it meanwhile) never refuses the sale,
       // the goods already went; the admin is told to check for a double delivery.
@@ -334,7 +337,8 @@ async function series(user, deviceId) {
           INSERT INTO order_book.invoice_series (company_id, employee_id, device_id) VALUES (@cid, @emp, @dev);
       SELECT device_id FROM order_book.invoice_series WHERE company_id = @cid AND employee_id = @emp;`);
   if (bound.recordset[0].device_id !== deviceId) {
-    throw forbidden('Van sales on this account are tied to another phone. Ask your admin to release it.', 'SERIES_OTHER_DEVICE');
+    throw forbidden('Bill and receipt numbers on this account are tied to another phone. Choose "Use this phone" '
+      + 'when the app asks, or ask your admin to release it.', 'SERIES_OTHER_DEVICE');
   }
   const fy = numbering.fyOf(todayIst());
   const lastOf = async (kind, table) => {
@@ -368,6 +372,25 @@ async function releaseSeries(user, employeeId) {
   await pool.request().input('cid', sql.NVarChar(30), user.company_id).input('emp', sql.Int, employeeId)
     .query('DELETE FROM order_book.invoice_series WHERE company_id = @cid AND employee_id = @emp');
   await audit(user, 'invoice.series_release', { entityId: employeeId });
+}
+
+// A field user moves their own series to this phone (a new phone, or the app
+// reinstalled), confirming on the phone, as the admin's release asks, that
+// the old one has synced. The admins are told, as for a release they'd make.
+async function claimSeries(user, deviceId) {
+  const pool = await getPool();
+  const r = await pool.request().input('cid', sql.NVarChar(30), user.company_id).input('emp', sql.Int, user.id)
+    .input('dev', sql.NVarChar(64), deviceId).query(`
+      UPDATE order_book.invoice_series SET device_id = @dev, bound_at = SYSUTCDATETIME()
+      WHERE company_id = @cid AND employee_id = @emp AND device_id <> @dev;
+      IF NOT EXISTS (SELECT 1 FROM order_book.invoice_series WHERE company_id = @cid AND employee_id = @emp)
+          INSERT INTO order_book.invoice_series (company_id, employee_id, device_id) VALUES (@cid, @emp, @dev);
+      SELECT emp_name FROM dbo.employee_login WHERE emp_id = @emp;`);
+  const name = r.recordset[0]?.emp_name;
+  await audit(user, 'invoice.series_release', { entityId: user.id, newValues: { moved_to_device: deviceId } });
+  await notify({ company_id: user.company_id, to: 'admin', type: 'series.moved', ref_type: 'employee', ref_id: user.id,
+    title: `${name ?? 'A field user'} moved bill numbers to another phone`,
+    body: 'If the old phone still had unsynced van sales or payments, their numbers may repeat: check Needs attention.' });
 }
 
 const LIST_SQL = `
@@ -405,6 +428,10 @@ async function list(user, q) {
   return r.recordset;
 }
 
+// An invoice's lines, with the scheme that gave each (a price-0 line: "Offer: <name>", else "Free").
+const ITEMS_SQL = `SELECT ii.*, sc.name AS scheme_name FROM order_book.invoice_items ii
+  LEFT JOIN order_book.schemes sc ON sc.scheme_id = ii.scheme_id`;
+
 // One invoice with its lines and what printing needs (company and buyer), and
 // the payments taken for its order (receipts naming its client_order_id;
 // migration 035), for what is still due.
@@ -418,12 +445,12 @@ async function get(user, invoiceId) {
             SELECT @found = i.invoice_id, @co = o.client_order_id
             FROM order_book.invoices i LEFT JOIN order_book.orders o ON o.order_id = i.order_id
             WHERE i.invoice_id = @id AND i.company_id = @cid AND (@emp IS NULL OR i.employee_id = @emp);
-            SELECT i.*, s.owner_name, s.mobile_no AS buyer_mobile, e.emp_name, @co AS client_order_id
+            SELECT i.*, s.owner_name, s.mobile_no AS buyer_mobile, s.whatsapp_no AS buyer_whatsapp, e.emp_name, @co AS client_order_id
             FROM order_book.invoices i
             LEFT JOIN dbo.shop_details s ON s.shop_id = i.shop_id
             LEFT JOIN dbo.employee_login e ON e.emp_id = i.employee_id
             WHERE i.invoice_id = @found;
-            SELECT * FROM order_book.invoice_items WHERE invoice_id = @found ORDER BY invoice_item_id;
+            ${ITEMS_SQL} WHERE ii.invoice_id = @found ORDER BY ii.invoice_item_id;
             SELECT r.receipt_id, r.receipt_no, r.receipt_date, r.shop_id, r.total, r.status,
               (SELECT t.mode, t.amount, t.reference, t.cheque_date FROM order_book.shop_receipt_tenders t
                WHERE t.receipt_id = r.receipt_id ORDER BY t.tender_id FOR JSON PATH) AS tenders
@@ -462,6 +489,7 @@ async function cancel(user, invoiceId, reason) {
           cancel_reason = CASE WHEN @van = 1 THEN @reason ELSE cancel_reason END
         WHERE order_id = @order`);
     await stock.putBackAll(tx, user, 'invoice', invoiceId);
+    await vanStock.reverse(tx, user, 'invoice', invoiceId);
   });
   await audit(user, 'invoice.cancel', { entityId: invoiceId, newValues: { reason } });
 }
@@ -481,7 +509,7 @@ async function byToken(token) {
   const row = r.recordset[0];
   if (!row) return null;
   const items = await pool.request().input('id', sql.Int, row.invoice_id)
-    .query('SELECT * FROM order_book.invoice_items WHERE invoice_id = @id ORDER BY invoice_item_id');
+    .query(`${ITEMS_SQL} WHERE ii.invoice_id = @id ORDER BY ii.invoice_item_id`);
   return {
     inv: { ...row, charges: row.charges ? JSON.parse(row.charges) : [], items: items.recordset },
     co: {
@@ -502,6 +530,6 @@ async function markPrinted(user, invoiceId) {
 }
 
 module.exports = {
-  createFromOrder, createVanSale, series, releaseSeries, list, get, cancel, markPrinted, receiptToken, byToken,
+  createFromOrder, createVanSale, series, releaseSeries, claimSeries, list, get, cancel, markPrinted, receiptToken, byToken,
   companyFor, shopFor, nextOfficeSeq, isDuplicate, todayIst, units,
 };

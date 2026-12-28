@@ -70,21 +70,33 @@ async function catalogueFor(tx, companyId, items) {
 // taxFromLine from each line's own tax_rate/hsn_code (a van sale keeps the
 // rate the SO printed). Trade schemes live on `date` (default today, IST)
 // then set line and order discounts and add free lines (lib/schemes.js).
-// Returns { lines, cats, orderDiscount, priced, gst, schemes }: lines and
-// cats carry the free lines at the end.
-async function priceLines(tx, user, shopId, items, cats, discount, { taxFromLine = false, date } = {}) {
-  const co = (await tx.request().input('cid', sql.NVarChar(30), user.company_id)
-    .query('SELECT gst_enabled, staff_can_edit_price FROM order_book.company WHERE company_id = @cid')).recordset[0];
-  const listPrices = await priceLists.unitPrices(tx, user.company_id, shopId, items.map(it => it.sub_item_id).filter(Boolean));
+// priceListId (the order's price_list_id): absent the shop's list, 0 unit
+// prices, else that list when it is an active one of the company, else
+// quietly the shop's (never a 4xx: an offline sync would drop the order).
+// A price-0 line is a free one (manual, or a scheme's): never re-priced, no discounts.
+// Returns { lines, cats, orderDiscount, priced, gst, schemes, priceListId
+// (null: unit prices) }: lines and cats carry the free lines at the end.
+async function priceLines(tx, user, shopId, items, cats, discount, { taxFromLine = false, date, priceListId = null } = {}) {
+  const co = (await tx.request().input('cid', sql.NVarChar(30), user.company_id).input('shop', sql.Int, shopId)
+    .input('list', sql.Int, priceListId).query(`
+      SELECT c.gst_enabled, c.staff_can_edit_price,
+             CASE WHEN @list = 0 THEN NULL ELSE COALESCE(
+               (SELECT price_list_id FROM order_book.price_lists WHERE price_list_id = @list AND company_id = @cid AND is_active = 1),
+               (SELECT pl.price_list_id FROM dbo.shop_details s JOIN order_book.price_lists pl
+                  ON pl.price_list_id = s.price_list_id AND pl.is_active = 1 WHERE s.shop_id = @shop AND s.company_id = @cid)) END AS price_list_id
+      FROM order_book.company c WHERE c.company_id = @cid`)).recordset[0];
+  const listPrices = await priceLists.unitPrices(tx, user.company_id, shopId, items.map(it => it.sub_item_id).filter(Boolean),
+    co.price_list_id ?? 0);
   const fixed = user.kind === 'employee' && !co.staff_can_edit_price;
   const lines = items.map((item, i) => {
     const list = item.sub_item_id ? listPrices.get(item.sub_item_id) ?? null : null;
+    const free = Number(item.price) === 0;
     return {
       ...item,
-      price: fixed && list != null ? list : item.price,
+      price: fixed && list != null && !free ? list : item.price,
       list_price: list,
-      discount_pct: fixed ? 0 : item.discount_pct || 0,
-      discount_amount: fixed ? 0 : item.discount_amount || 0,
+      discount_pct: fixed || free ? 0 : item.discount_pct || 0,
+      discount_amount: fixed || free ? 0 : item.discount_amount || 0,
       qty_per_box: cats[i].qpb,
       tax_rate: !co.gst_enabled ? null : taxFromLine ? item.tax_rate ?? null : cats[i].tax_rate,
       hsn_code: taxFromLine ? item.hsn_code ?? cats[i].hsn_code : cats[i].hsn_code,
@@ -106,13 +118,13 @@ async function priceLines(tx, user, shopId, items, cats, discount, { taxFromLine
   }))];
   return {
     lines: all, cats: [...cats, ...freeCats], orderDiscount: s.order, schemes: s.applied,
-    priced: priceOrder(all, { gst: co.gst_enabled, ...s.order }), gst: co.gst_enabled,
+    priced: priceOrder(all, { gst: co.gst_enabled, ...s.order }), gst: co.gst_enabled, priceListId: co.price_list_id,
   };
 }
 
 // Writes a priced order and its lines; returns the order id. o: { employeeId,
 // shopId, orderDate, clientOrderId, notes, lines, cats, priced, orderDiscount,
-// delivered, source }.
+// delivered, source, priceListId }.
 async function insertOrder(tx, user, o) {
   const r = await tx.request()
     .input('emp', sql.Int, o.employeeId).input('shop', sql.Int, o.shopId)
@@ -127,12 +139,13 @@ async function insertOrder(tx, user, o) {
     .input('delivered', sql.Int, o.delivered ? 1 : 0)
     .input('cid', sql.NVarChar(30), user.company_id).input('co', sql.NVarChar(64), o.clientOrderId ?? null)
     .input('now', sql.DateTime, nowIst()).input('source', sql.NVarChar(10), o.source ?? 'field')
+    .input('list', sql.Int, o.priceListId ?? null)
     .query(`INSERT INTO order_book.orders (employee_id, shop_id, order_date, total_price, company_id, is_delivered,
               delivered_on, client_order_id, created_at, subtotal, discount_amount, tax_amount, notes,
-              order_discount_pct, order_discount_amount, source)
+              order_discount_pct, order_discount_amount, source, price_list_id)
             OUTPUT inserted.order_id
             VALUES (@emp, @shop, @date, @total, @cid, @delivered, CASE WHEN @delivered = 1 THEN @now END,
-              @co, @now, @subtotal, @disc, @tax, @notes, @odpct, @odamt, @source)`);
+              @co, @now, @subtotal, @disc, @tax, @notes, @odpct, @odamt, @source, @list)`);
   const id = r.recordset[0].order_id;
   await insertRows(tx, 'order_book.order_items', ORDER_ITEM_COLUMNS, o.lines.map((l, i) => {
     const p = o.priced.lines[i];
@@ -188,11 +201,13 @@ async function create(user, b, { source = 'field' } = {}) {
     const orderId = await withTransaction(async tx => {
       if (user.kind === 'admin') await assertOwned(tx, 'employee', employeeId, user.company_id, 'employee');
       await assertShopFor(tx, user, b.shop_id);
-      const { lines, cats, priced, orderDiscount } = await priceLines(tx, user, b.shop_id, b.items,
-        await catalogueFor(tx, user.company_id, b.items), b, { date: clientTimeIst(b.order_date).toISOString().slice(0, 10) });
+      const { lines, cats, priced, orderDiscount, priceListId } = await priceLines(tx, user, b.shop_id, b.items,
+        await catalogueFor(tx, user.company_id, b.items), b, {
+          date: clientTimeIst(b.order_date).toISOString().slice(0, 10), priceListId: b.price_list_id,
+        });
       const id = await insertOrder(tx, user, {
         employeeId, shopId: b.shop_id, orderDate: b.order_date, clientOrderId: b.client_order_id,
-        notes: b.notes, lines, cats, priced, orderDiscount, source,
+        notes: b.notes, lines, cats, priced, orderDiscount, source, priceListId,
       });
       // An admin's own order (or an accepted online one) needs no approval.
       const why = user.kind === 'admin' ? null : await approvalReason(tx, user.company_id, b.shop_id, priced.total);
@@ -229,7 +244,7 @@ const LINES_SQL = `
          e.emp_name, o.company_id, s.address, s.owner_name, s.mobile_no, s.type, rg.region_name,
          o.is_delivered, o.delivered_on, o.client_order_id,
          o.subtotal, o.discount_amount AS order_discount_amount, o.tax_amount AS order_tax_amount, o.notes,
-         o.cancelled_at, o.cancel_reason, o.invoice_id, o.source, o.approval_status, o.approval_reason,
+         o.cancelled_at, o.cancel_reason, o.invoice_id, o.source, o.approval_status, o.approval_reason, o.price_list_id,
          oi.order_item_id, oi.product_id, COALESCE(oi.product_name, p.product_name) AS product_name, p.product_type,
          oi.sub_item_id, oi.quantity, oi.price AS product_price, oi.total_price AS item_total_price,
          COALESCE(oi.measuring_unit, ps.measuring_unit) AS measuring_unit, COALESCE(oi.available_unit, ps.available_unit) AS available_unit,
@@ -262,7 +277,7 @@ function group(rows) {
         is_delivered: r.is_delivered, delivered_on: r.delivered_on, localOrderId: r.client_order_id,
         status: statusOf(r), subtotal: r.subtotal, discount_total: r.order_discount_amount, tax_amount: r.order_tax_amount,
         notes: r.notes, cancelled_at: r.cancelled_at, cancel_reason: r.cancel_reason, invoice_id: r.invoice_id,
-        source: r.source, approval_status: r.approval_status, approval_reason: r.approval_reason,
+        source: r.source, approval_status: r.approval_status, approval_reason: r.approval_reason, price_list_id: r.price_list_id,
         paid_amount: Number(r.paid_amount), items: [],
       });
     }
@@ -272,7 +287,7 @@ function group(rows) {
       measuring_unit: r.measuring_unit, available_unit: r.available_unit,
       loose_qty: r.loose_qty, qty_per_box: r.qty_per_box, list_price: r.list_price, discount_pct: r.discount_pct,
       discount_total: r.discount_amount, tax_rate: r.tax_rate, hsn_code: r.hsn_code,
-      taxable_amount: r.taxable_amount, tax_amount: r.tax_amount,
+      taxable_amount: r.taxable_amount, tax_amount: r.tax_amount, scheme_id: r.scheme_id,
     });
   }
   return [...orders.values()];

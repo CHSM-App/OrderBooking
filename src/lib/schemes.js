@@ -13,7 +13,8 @@
 //   (a tie: the lower scheme_id) and replaces any typed line discount, so the
 //   SO cannot change it.
 // - free: the first free scheme on a unit that earns something adds one
-//   price-0 line: every whole buy_qty earns free_qty of the free unit.
+//   price-0 line: every whole buy_qty earns free_qty of the free unit. A
+//   price-0 line (one given free by hand) earns nothing.
 // - value_pct: the highest % reached by the order's gross value (before any
 //   discount) is the order discount, replacing a typed one.
 
@@ -79,6 +80,7 @@ function applySchemes(lines, schemes, { date, shop, units = new Map() }, order =
 
   const free = [];
   for (const l of lines) {
+    if (toPaise(l.price) === 0) continue; // free goods earn no more free goods
     for (const s of live) {
       if (s.kind !== 'free' || s.sub_item_id !== l.sub_item_id) continue;
       const sets = Math.floor(wholeBoxes(l) / s.buy_qty);

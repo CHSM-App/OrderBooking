@@ -18,7 +18,7 @@ const iso = d => (d instanceof Date ? d.toISOString().slice(0, 10) : d ? String(
 
 async function switchesOf(requester, companyId) {
   const r = await requester.request().input('cid', sql.NVarChar(30), companyId)
-    .query('SELECT inventory_enabled, batch_tracking_enabled FROM order_book.company WHERE company_id = @cid');
+    .query('SELECT inventory_enabled, batch_tracking_enabled, van_sales_enabled FROM order_book.company WHERE company_id = @cid');
   return r.recordset[0] || {};
 }
 
@@ -131,6 +131,20 @@ async function lockUnits(tx, companyId, ids) {
   return new Map(r.recordset.map(u => [u.sub_item_id, u.stock_qty == null ? null : Number(u.stock_qty)]));
 }
 
+// What the vans hold of each unit (migration 039): Map sub_item_id -> pieces.
+// Only positive balances: a van sold below zero offline holds nothing.
+// The godown has the unit's stock_qty less this.
+const VAN_HELD_SQL = `SELECT sub_item_id, SUM(qty) AS qty FROM order_book.van_stock_movements
+  WHERE company_id = @cid GROUP BY employee_id, sub_item_id HAVING SUM(qty) > 0`;
+async function vanHeld(tx, companyId, ids) {
+  if (!ids.length) return new Map();
+  const req = tx.request().input('cid', sql.NVarChar(30), companyId);
+  ids.forEach((id, i) => req.input(`s${i}`, sql.Int, id));
+  const r = await req.query(`SELECT sub_item_id, SUM(qty) AS qty FROM (${VAN_HELD_SQL}) v
+    WHERE sub_item_id IN (${ids.map((_, i) => `@s${i}`).join(', ')}) GROUP BY sub_item_id`);
+  return new Map(r.recordset.map(v => [v.sub_item_id, Number(v.qty)]));
+}
+
 /**
  * Stock out for a sale. lines: [{ sub_item_id, units, ref_line_id, name }].
  * Without allowNegative, a line short of stock throws 409 STOCK_SHORT with
@@ -146,10 +160,13 @@ async function out(tx, user, refType, refId, lines, { allowNegative = false, dat
   const tracked = lines.filter(l => l.sub_item_id && stock.get(l.sub_item_id) != null && l.units > 0);
 
   if (!allowNegative) {
+    // The office sells from the godown: what the vans hold is not available.
     const need = new Map();
     for (const l of tracked) need.set(l.sub_item_id, (need.get(l.sub_item_id) || 0) + l.units);
-    const shorts = [...need].filter(([sid, n]) => stock.get(sid) < n).map(([sid, n]) => ({
-      sub_item_id: sid, name: tracked.find(l => l.sub_item_id === sid).name, available: stock.get(sid), needed: n,
+    const onVans = await vanHeld(tx, user.company_id, [...need.keys()]);
+    const godown = sid => stock.get(sid) - (onVans.get(sid) ?? 0);
+    const shorts = [...need].filter(([sid, n]) => godown(sid) < n).map(([sid, n]) => ({
+      sub_item_id: sid, name: tracked.find(l => l.sub_item_id === sid).name, available: godown(sid), needed: n,
     }));
     if (shorts.length) {
       throw conflict(`Not enough stock: ${shorts.map(s => `${s.name} (${s.available} of ${s.needed})`).join(', ')}`,
@@ -351,7 +368,9 @@ async function adjust(user, b) {
       if (current != null) throw badRequest('This unit already has stock. Use a count to correct it.', 'STOCK_TRACKED');
       await move(tx, user, { ...base, batch_id: null, qty: b.qty, type: 'opening' });
     } else if (b.mode === 'count') {
-      const diff = b.qty - (batch ? Number(batch.qty_remaining) : current ?? 0);
+      // A unit count is of the godown shelf; what the vans hold stays in the total.
+      const onVans = batch ? 0 : (await vanHeld(tx, user.company_id, [b.sub_item_id])).get(b.sub_item_id) ?? 0;
+      const diff = b.qty - (batch ? Number(batch.qty_remaining) : (current ?? 0) - onVans);
       if (diff !== 0) await move(tx, user, { ...base, qty: diff, type: 'adjust' });
     } else {
       await move(tx, user, { ...base, qty: -b.qty, type: 'damage' });
@@ -370,7 +389,8 @@ const UNITS_SQL = `
                               + pi.free_qty), 0)
           FROM order_book.purchase_bill_items pi JOIN order_book.purchase_bills pb ON pb.purchase_id = pi.purchase_id
           WHERE pb.deleted_at IS NULL AND pi.sub_item_id = ps.sub_item_id) AS avg_cost,
-         (SELECT MIN(expiry_date) FROM order_book.stock_batches b WHERE b.sub_item_id = ps.sub_item_id AND b.qty_remaining > 0) AS next_expiry
+         (SELECT MIN(expiry_date) FROM order_book.stock_batches b WHERE b.sub_item_id = ps.sub_item_id AND b.qty_remaining > 0) AS next_expiry,
+         (SELECT SUM(v.qty) FROM (${VAN_HELD_SQL}) v WHERE v.sub_item_id = ps.sub_item_id) AS van_qty
   FROM dbo.product_subitems ps JOIN dbo.products p ON p.product_id = ps.product_id
   WHERE p.company_id = @cid AND ISNULL(p.is_active, 1) = 1`;
 
@@ -381,6 +401,7 @@ const shapeUnit = u => ({
   avg_cost: u.avg_cost == null ? null : Math.round(Number(u.avg_cost) * 100) / 100,
   value: u.stock_qty == null || u.avg_cost == null ? null : Math.round(Math.max(Number(u.stock_qty), 0) * Number(u.avg_cost) * 100) / 100,
   next_expiry: iso(u.next_expiry),
+  van_qty: u.van_qty == null ? 0 : Number(u.van_qty),
 });
 
 // GET /api/stock: every unit; tracked ones with their stock and value.
@@ -452,6 +473,7 @@ async function batches(user, { sub_item_id, days }) {
 }
 
 module.exports = {
+  todayIst, switchesOf, move, vanHeld,
   units, fefoPlan, out, outForOrder, hasMoved, putBackAll, returnToStock, reverse, receive, assertUnsold, retireBatches,
   adjust, summary, low, movements, batches,
 };

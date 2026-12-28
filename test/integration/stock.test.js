@@ -143,3 +143,116 @@ test('batches: first expiry first out, cost on the invoice, returns go back, sol
   assert.equal(u.opening + u.qty_in - u.qty_out, u.closing);
   assert.equal(u.closing, 12);
 });
+
+test('van stock: loads come from the godown, van sales and returns move the van, what is left carries over', async () => {
+  await setCompany('batch_tracking_enabled = 0');
+  await adjust({ mode: 'count', qty: 60 }).expect(200);
+  const vanMove = (mode, qty) => request(app).post(`/api/van-stock/${id.empA}`).set(bearer(admin.accessToken))
+    .send({ mode, lines: [{ sub_item_id: id.subA, qty }] });
+  const vanOf = async (date = today(), token = admin.accessToken) => (await request(app)
+    .get(`/api/van-stock/${id.empA}?date=${date}`).set(bearer(token)).expect(200)).body.units.find(u => u.sub_item_id === id.subA);
+  const unitOf = async () => {
+    const u = (await request(app).get('/api/stock').set(bearer(admin.accessToken)).expect(200)).body.units.find(x => x.sub_item_id === id.subA);
+    return [u.stock_qty, u.van_qty];
+  };
+
+  await vanMove('load', 61).expect(409, /godown/);
+  await vanMove('load', 36).expect(200);
+  assert.deepEqual(await unitOf(), [60, 36]);
+  // The office sells from the godown only (24 there).
+  assert.equal((await invoiceOrder(3)).status, 409);
+
+  // A van sale leaves the van and the total; the SO's catalogue shows the van.
+  const saleId = (await request(app).post('/api/invoices/van').set(bearer(emp.accessToken)).send({
+    client_invoice_id: 'van-load-1', invoice_no: `V${id.empA}/${yy()}/0002`, invoice_date: today(), device_id: 'phone-1',
+    shop_id: id.shopA, items: [{ product_id: id.productA, sub_item_id: id.subA, quantity: 1, price: 100 }],
+  }).expect(201)).body.invoice_id;
+  assert.equal((await vanOf()).closing, 24);
+  assert.deepEqual(await unitOf(), [48, 24]);
+  const catalogue = (await request(app).get('/api/products').set(bearer(emp.accessToken)).expect(200)).body;
+  assert.equal(Number(catalogue.flatMap(p => p.subtypes).find(s => s.sub_item_id === id.subA).stock_qty), 24);
+
+  // A return at the shop goes onto the van; cancelling the note, or the sale, undoes it.
+  const item = (await request(app).get(`/api/invoices/${saleId}`).set(bearer(admin.accessToken))).body.items[0];
+  const cn = await request(app).post('/api/credit-notes').set(bearer(emp.accessToken)).send({
+    client_cn_id: 'van-cn-1', cn_no: `C${id.empA}/${yy()}/0001`, cn_date: today(), invoice_id: saleId, device_id: 'phone-1',
+    reason: 'unsold', settle_mode: 'adjust', lines: [{ invoice_item_id: item.invoice_item_id, quantity: 0, loose_qty: 2, restock: true }],
+  }).expect(201);
+  assert.equal((await vanOf()).closing, 26);
+  await request(app).post(`/api/credit-notes/${cn.body.cn_id}/cancel`).set(bearer(admin.accessToken)).send({ reason: 'x' }).expect(200);
+  assert.equal((await vanOf()).closing, 24);
+  await request(app).post(`/api/invoices/${saleId}/cancel`).set(bearer(admin.accessToken)).send({ reason: 'x' }).expect(200);
+  assert.deepEqual(await unitOf(), [60, 36]);
+
+  // Unload goes back to the godown; a van count corrects the van and the total.
+  await vanMove('unload', 37).expect(400, /only 36/);
+  await vanMove('unload', 6).expect(200);
+  assert.deepEqual(await unitOf(), [60, 30]);
+  await vanMove('count', 28).expect(200);
+  assert.deepEqual(await unitOf(), [58, 28]);
+  // A godown count keeps the van's share in the total.
+  await adjust({ mode: 'count', qty: 30 }).expect(200);
+  assert.deepEqual(await unitOf(), [58, 28]);
+
+  // The day adds up, and what is left opens the next day (the SO reads their own van).
+  const day = await vanOf();
+  assert.deepEqual([day.opening, day.qty_in, day.qty_out, day.closing], [0, 50, 22, 28]);
+  const tomorrow = new Date(Date.parse(`${today()}T00:00:00Z`) + 864e5).toISOString().slice(0, 10);
+  const next = await vanOf(tomorrow, emp.accessToken);
+  assert.deepEqual([next.opening, next.qty_in, next.qty_out, next.closing], [28, 0, 0, 28]);
+
+  const vans = (await request(app).get('/api/van-stock').set(bearer(admin.accessToken)).expect(200)).body;
+  assert.deepEqual(vans.map(v => [v.employee_id, v.units, v.last_load]), [[id.empA, 1, today()]]);
+  await request(app).get('/api/van-stock').set(bearer(emp.accessToken)).expect(403);
+  await vanMove('load', 0).expect(400);
+});
+
+test('van stock only: with the godown off, vans still load, sell and count; the company stock never moves', async () => {
+  await setCompany('inventory_enabled = 0');
+  // Never stocked in the godown: it can still go on a van.
+  await q(`UPDATE dbo.product_subitems SET stock_qty = NULL WHERE sub_item_id = ${id.subA}`);
+  const vanMove = (mode, qty) => request(app).post(`/api/van-stock/${id.empA}`).set(bearer(admin.accessToken))
+    .send({ mode, lines: [{ sub_item_id: id.subA, qty }] });
+  const vanOf = async () => (await request(app).get(`/api/van-stock/${id.empA}`).set(bearer(admin.accessToken)).expect(200))
+    .body.units.find(u => u.sub_item_id === id.subA).closing;
+  const moved = async () => (await q('SELECT COUNT(*) AS n FROM order_book.stock_movements')).recordset[0].n;
+  const unitQty = async () => (await q(`SELECT stock_qty FROM dbo.product_subitems WHERE sub_item_id = ${id.subA}`)).recordset[0].stock_qty;
+  const shown = async token => (await request(app).get('/api/products').set(bearer(token)).expect(200)).body
+    .flatMap(p => p.subtypes).find(s => s.sub_item_id === id.subA).stock_qty;
+  const left = await vanOf(); // what the test above left on the van
+  const before = await moved();
+
+  // No godown to take from: any quantity loads.
+  await vanMove('load', 100).expect(200);
+  assert.equal(await vanOf(), left + 100);
+  // The SO sees their van; nobody sees a godown figure.
+  assert.equal(Number(await shown(emp.accessToken)), left + 100);
+  assert.equal(await shown(admin.accessToken), null);
+
+  // A van sale leaves the van only (2 boxes = 24 pieces); an office invoice moves nothing.
+  await request(app).post('/api/invoices/van').set(bearer(emp.accessToken)).send({
+    client_invoice_id: 'van-only-1', invoice_no: `V${id.empA}/${yy()}/0003`, invoice_date: today(), device_id: 'phone-1',
+    shop_id: id.shopA, items: [{ product_id: id.productA, sub_item_id: id.subA, quantity: 2, price: 100 }],
+  }).expect(201);
+  assert.equal(await vanOf(), left + 100 - 24);
+  assert.equal((await invoiceOrder(1)).status, 201);
+
+  // Count and unload touch the van only.
+  await vanMove('count', 50).expect(200);
+  await vanMove('unload', 10).expect(200);
+  assert.equal(await vanOf(), 40);
+  assert.equal(await moved(), before);
+  assert.equal(await unitQty(), null);
+
+  // The SO keeps their own van too, never another's.
+  const own = empId => request(app).post(`/api/van-stock/${empId}`).set(bearer(emp.accessToken))
+    .send({ mode: 'load', lines: [{ sub_item_id: id.subA, qty: 5 }] });
+  await own(id.empA).expect(200);
+  assert.equal(await vanOf(), 45);
+  await own(id.empB).expect(404);
+
+  // Vans need van sales.
+  await setCompany('van_sales_enabled = 0');
+  await vanMove('load', 1).expect(409, /Van sales are off/);
+  await setCompany('van_sales_enabled = 1');
+});

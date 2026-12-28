@@ -9,6 +9,7 @@ const { nowIst } = require('../../src/lib/dates');
 let id;
 let admin;
 let emp;
+let schemeOrder; // the order the schemes test placed (a % line and a free line)
 const q = sql => getPool().then(p => p.request().query(sql));
 const today = () => nowIst().toISOString().slice(0, 10);
 
@@ -40,6 +41,7 @@ test('schemes: a % slab and free goods are applied by the server; the SO cannot 
   const o = (await request(app).post('/api/orders').set(bearer(emp.accessToken)).send({
     shop_id: id.shopA, items: [{ product_id: id.productA, sub_item_id: id.subA, quantity: 10, price: 100, discount_pct: 50 }],
   }).expect(201)).body.order_id;
+  schemeOrder = o;
   const l = await lines(o);
   assert.equal(l.length, 2);
   assert.deepEqual([Number(l[0].discount_pct), l[0].scheme_id, Number(l[0].total_price)], [2, pct, 980]);
@@ -136,4 +138,13 @@ test('distributor sales: shops grouped by the distributor that supplies them', a
   assert.equal(rep.rows[0].distributor_id, dist);
   assert.equal(rep.rows[0].distributor_name, 'Dist A');
   await request(app).get('/api/reports/distributors').set(bearer(emp.accessToken)).expect(403);
+});
+
+test('schemes on the bill: each line names its scheme, a free one prints its offer (switched off since)', async () => {
+  const invId = (await request(app).post('/api/invoices').set(bearer(admin.accessToken)).send({ order_id: schemeOrder }).expect(201)).body.invoice_id;
+  const inv = (await request(app).get(`/api/invoices/${invId}`).set(bearer(admin.accessToken)).expect(200)).body;
+  assert.deepEqual(inv.items.map(i => i.scheme_name), ['2% on 10 boxes', 'Buy 10 get 1']);
+  const page = (await request(app).get(`/i/${inv.receipt_token}`).expect(200)).text;
+  assert.match(page, /<small>Offer: Buy 10 get 1<\/small>/);
+  assert.match(page, />FREE</);
 });

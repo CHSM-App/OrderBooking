@@ -17,7 +17,8 @@ const { receiptToken, todayIst, isDuplicate } = require('./invoices');
 const LABEL = 'QT';
 const urlOf = token => `${config.publicBaseUrl}/q/${token}`;
 
-// b: { shop_id, employee_id (admin), items, discount_pct, discount_amount, notes, valid_until }.
+// b: { shop_id, employee_id (admin), items, discount_pct, discount_amount, notes, valid_until,
+// price_list_id }.
 async function create(user, b) {
   const employeeId = user.kind === 'employee' ? user.id : b.employee_id;
   if (!employeeId) throw badRequest('employee_id is required');
@@ -30,7 +31,7 @@ async function create(user, b) {
         if (user.kind === 'admin') await assertOwned(tx, 'employee', employeeId, user.company_id, 'employee');
         await assertShopFor(tx, user, b.shop_id);
         const { lines, cats, priced } = await orders.priceLines(tx, user, b.shop_id, b.items,
-          await orders.catalogueFor(tx, user.company_id, b.items), b);
+          await orders.catalogueFor(tx, user.company_id, b.items), b, { priceListId: b.price_list_id });
         const body = {
           // What was asked for: converting places it again, so today's list
           // prices and schemes (and the free lines they earn) apply then.
@@ -38,6 +39,7 @@ async function create(user, b) {
           discount_pct: b.discount_pct || 0,
           discount_amount: b.discount_amount || 0,
           notes: b.notes ?? null,
+          price_list_id: b.price_list_id ?? null, // as picked (null: the shop's list when converting)
           // What the page and the app show; the order is priced again on converting.
           lines: lines.map((l, i) => ({
             product_name: cats[i].product_name, measuring_unit: cats[i].measuring_unit, available_unit: cats[i].available_unit,
@@ -82,11 +84,11 @@ const LIST_SQL = `
   LEFT JOIN dbo.shop_details s ON s.shop_id = q.shop_id
   LEFT JOIN dbo.employee_login e ON e.emp_id = q.employee_id`;
 
-// The row as the app and page read it: the body's notes and lines, the link
-// instead of its key.
+// The row as the app and page read it: the body's notes, price list (as
+// picked) and lines, the link instead of its key.
 function shape({ body, share_token: token, ...rest }) {
   const b = JSON.parse(body);
-  return { ...rest, notes: b.notes, lines: b.lines, url: urlOf(token) };
+  return { ...rest, notes: b.notes, price_list_id: b.price_list_id ?? null, lines: b.lines, url: urlOf(token) };
 }
 
 // q: { status, shop_id }. Employees see the ones in their name.
@@ -123,7 +125,7 @@ async function convert(user, id) {
   const b = JSON.parse(q.body);
   const { orderId, created } = await orders.create(user, {
     shop_id: q.shop_id, employee_id: q.employee_id, items: b.items, discount_pct: b.discount_pct,
-    discount_amount: b.discount_amount, notes: b.notes, client_order_id: `qt-${id}`,
+    discount_amount: b.discount_amount, notes: b.notes, price_list_id: b.price_list_id, client_order_id: `qt-${id}`,
   }, { source: 'quotation' });
   await pool.request().input('id', sql.Int, id).input('o', sql.Int, orderId)
     .query(`UPDATE order_book.quotations SET status = 'converted', order_id = @o WHERE quotation_id = @id AND status = 'open'`);

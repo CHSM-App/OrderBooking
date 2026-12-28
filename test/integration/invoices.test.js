@@ -101,6 +101,13 @@ describe('van sales', () => {
     });
     const other = await request(app).get('/api/invoices/series?device_id=phone-2').set(bearer(emp.accessToken)).expect(403);
     assert.equal(other.body.code, 'SERIES_OTHER_DEVICE');
+    // The SO moves it to the new phone themselves; the old phone is then refused. And back.
+    const claim = dev => request(app).post('/api/invoices/series/claim').set(bearer(emp.accessToken)).send({ device_id: dev });
+    await claim('phone-2').expect(200);
+    await request(app).get('/api/invoices/series?device_id=phone-2').set(bearer(emp.accessToken)).expect(200);
+    await request(app).get('/api/invoices/series?device_id=phone-1').set(bearer(emp.accessToken)).expect(403);
+    await claim('phone-1').expect(200);
+    await claim('').expect(400);
 
     const first = await sale(`V${id.empA}/${yy()}/0001`, 'van-1').expect(201);
     assert.equal(first.body.total_mismatch, false);

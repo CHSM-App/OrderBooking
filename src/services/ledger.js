@@ -8,6 +8,7 @@ const { notFound } = require('../lib/errors');
 const { toPaise, toRupees } = require('../lib/money');
 const { nowIst } = require('../lib/dates');
 const { age } = require('../lib/ageing');
+const { settle } = require('../lib/settle');
 const { assertOutletType } = require('./scope');
 
 const todayIst = () => nowIst().toISOString().slice(0, 10);
@@ -26,7 +27,7 @@ const ENTRIES_SQL = `
     AND (@shop IS NULL OR shop_id = @shop)
   UNION ALL
   SELECT o.shop_id, 'order', o.order_id, CONCAT(N'Order ', o.order_id), CAST(COALESCE(o.delivered_on, o.order_date) AS DATE),
-         o.total_price, 0, o.created_at
+         o.total_price, 0, DATEADD(minute, -330, o.created_at) -- India time; the others are UTC
   FROM order_book.orders o JOIN order_book.company c ON c.company_id = o.company_id
   WHERE o.company_id = @cid AND c.invoicing_enabled = 0 AND o.is_delivered = 1 AND o.cancelled_at IS NULL
     AND o.invoice_id IS NULL AND (@shop IS NULL OR o.shop_id = @shop)`;
@@ -122,6 +123,34 @@ async function outstanding(user, { region_id, employee_id }) {
     .sort((x, y) => (x.oldest_due ?? '9999').localeCompare(y.oldest_due ?? '9999') || y.balance - x.balance);
 }
 
+// What a receipt settled, for its print and page (computed on read): the
+// shop's entries before it (by date, then entry time) through lib/settle.js.
+// receipt: { receipt_id, shop_id, total }. Rupees: { previous_balance,
+// balance_after, settled: [{ no, date, bill, paid, due }] }.
+async function settlement(requester, companyId, receipt) {
+  const r = await requester.request().input('cid', sql.NVarChar(30), companyId).input('shop', sql.Int, receipt.shop_id)
+    .input('id', sql.Int, receipt.receipt_id)
+    .query(`DECLARE @date DATE, @at DATETIME2;
+            SELECT @date = receipt_date, @at = created_at FROM order_book.shop_receipts WHERE receipt_id = @id AND company_id = @cid;
+            SELECT opening_balance, opening_balance_date FROM dbo.shop_details WHERE shop_id = @shop AND company_id = @cid;
+            SELECT no, doc_date, debit, credit FROM (${ENTRIES_SQL}) e
+            WHERE doc_date < @date OR (doc_date = @date AND created_at < @at)
+            ORDER BY doc_date, created_at OPTION (RECOMPILE);`);
+  const [[shop], rows] = r.recordsets;
+  // The opening balance is the oldest entry: owed (a debit) or an advance (a credit).
+  const opening = toPaise(shop?.opening_balance ?? 0);
+  const entries = [
+    ...(opening ? [{ no: 'Opening balance', date: iso(shop.opening_balance_date),
+      debit: Math.max(opening, 0), credit: Math.max(-opening, 0) }] : []),
+    ...rows.map(e => ({ no: e.no, date: iso(e.doc_date), debit: toPaise(e.debit), credit: toPaise(e.credit) })),
+  ];
+  const s = settle(entries, toPaise(receipt.total));
+  return {
+    previous_balance: toRupees(s.previous), balance_after: toRupees(s.after),
+    settled: s.rows.map(x => ({ ...x, bill: toRupees(x.bill), paid: toRupees(x.paid), due: toRupees(x.due) })),
+  };
+}
+
 // POST /api/orders: ['CREDIT_LIMIT'] when the shop's balance plus this order
 // is over its credit limit. A warning only; it never blocks (Phase 9 approvals).
 async function orderWarnings(companyId, orderId) {
@@ -134,4 +163,4 @@ async function orderWarnings(companyId, orderId) {
   return balance + toPaise(o.total_price) > toPaise(o.credit_limit) ? ['CREDIT_LIMIT'] : [];
 }
 
-module.exports = { balanceOf, statement, outstanding, orderWarnings };
+module.exports = { balanceOf, statement, outstanding, settlement, orderWarnings };
