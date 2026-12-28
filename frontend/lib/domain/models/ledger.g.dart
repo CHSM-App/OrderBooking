@@ -22,12 +22,31 @@ Map<String, dynamic> _$ReceiptTenderToJson(ReceiptTender instance) =>
       'cheque_date': instance.chequeDate,
     };
 
+SettledBill _$SettledBillFromJson(Map<String, dynamic> json) => SettledBill(
+  no: json['no'] as String,
+  date: json['date'] as String?,
+  bill: (json['bill'] as num).toDouble(),
+  paid: (json['paid'] as num).toDouble(),
+  due: (json['due'] as num).toDouble(),
+);
+
+Map<String, dynamic> _$SettledBillToJson(SettledBill instance) =>
+    <String, dynamic>{
+      'no': instance.no,
+      'date': instance.date,
+      'bill': instance.bill,
+      'paid': instance.paid,
+      'due': instance.due,
+    };
+
 Receipt _$ReceiptFromJson(Map<String, dynamic> json) => Receipt(
   receiptId: (json['receipt_id'] as num).toInt(),
   receiptNo: json['receipt_no'] as String,
   receiptDate: json['receipt_date'] as String,
   shopId: (json['shop_id'] as num).toInt(),
   shopName: json['shop_name'] as String?,
+  shopMobile: json['shop_mobile'] as String?,
+  shopWhatsapp: json['shop_whatsapp'] as String?,
   empName: json['emp_name'] as String?,
   total: (json['total'] as num).toDouble(),
   notes: json['notes'] as String?,
@@ -37,6 +56,13 @@ Receipt _$ReceiptFromJson(Map<String, dynamic> json) => Receipt(
   tenders:
       (json['tenders'] as List<dynamic>?)
           ?.map((e) => ReceiptTender.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      [],
+  previousBalance: (json['previous_balance'] as num?)?.toDouble(),
+  balanceAfter: (json['balance_after'] as num?)?.toDouble(),
+  settled:
+      (json['settled'] as List<dynamic>?)
+          ?.map((e) => SettledBill.fromJson(e as Map<String, dynamic>))
           .toList() ??
       [],
 );
@@ -54,6 +80,9 @@ Map<String, dynamic> _$ReceiptToJson(Receipt instance) => <String, dynamic>{
   'cancel_reason': instance.cancelReason,
   'receipt_token': instance.receiptToken,
   'tenders': instance.tenders.map((e) => e.toJson()).toList(),
+  'previous_balance': instance.previousBalance,
+  'balance_after': instance.balanceAfter,
+  'settled': instance.settled.map((e) => e.toJson()).toList(),
 };
 
 CreditNoteItem _$CreditNoteItemFromJson(Map<String, dynamic> json) =>

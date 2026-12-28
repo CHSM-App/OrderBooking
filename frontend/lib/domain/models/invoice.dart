@@ -65,6 +65,9 @@ class Invoice {
   final String? buyerAddress;
   @JsonKey(name: 'buyer_mobile')
   final String? buyerMobile;
+  /// The shop's WhatsApp number, when it has its own (GET api/invoices/:id).
+  @JsonKey(name: 'buyer_whatsapp', includeToJson: false)
+  final String? buyerWhatsapp;
   @JsonKey(defaultValue: <InvoiceItem>[])
   final List<InvoiceItem> items;
   @JsonKey(defaultValue: <InvoiceCharge>[])
@@ -107,6 +110,7 @@ class Invoice {
     this.buyerGstin,
     this.buyerAddress,
     this.buyerMobile,
+    this.buyerWhatsapp,
     this.items = const [],
     this.charges = const [],
     this.clientOrderId,
@@ -210,6 +214,9 @@ class InvoiceItem {
   final double taxAmount;
   @JsonKey(name: 'total_price')
   final double totalPrice;
+  /// The line's trade scheme, when it has one.
+  @JsonKey(name: 'scheme_name')
+  final String? schemeName;
 
   const InvoiceItem({
     this.invoiceItemId,
@@ -227,7 +234,13 @@ class InvoiceItem {
     required this.taxableAmount,
     required this.taxAmount,
     required this.totalPrice,
+    this.schemeName,
   });
+
+  /// A free line (a scheme's or given by hand) is price 0.
+  bool get isFree => price == 0;
+  /// What a bill prints for a free line.
+  String get freeLabel => schemeName != null ? 'Offer: $schemeName' : 'Free';
 
   /// "2 box + 3 pcs", "2 box", or "2" without a box size.
   String get quantityLabel {

@@ -181,6 +181,7 @@ SchemeResult applySchemes(
 
   final free = <SchemeLine>[];
   for (final l in lines) {
+    if (toPaise(l.price) == 0) continue; // free goods earn no more free goods
     for (final s in live) {
       if (s.kind != 'free' || s.subItemId != l.subItemId) continue;
       final sets = _wholeBoxes(l) ~/ (s.buyQty ?? 1);

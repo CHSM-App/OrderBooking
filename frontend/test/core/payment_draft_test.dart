@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:order_booking_app/domain/models/invoice.dart';
 import 'package:order_booking_app/domain/models/ledger.dart';
 import 'package:order_booking_app/screens/payment_sheet.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   test('credit: nothing to send, nothing to check', () {
@@ -68,5 +69,14 @@ void main() {
     expect(inv([400.05, 600.05]).due, 0, reason: 'paid to the paisa');
     expect(inv([1200]).due, 0, reason: 'overpaid: nothing due');
     expect(inv([400]).payments.single.tenders.single, isA<ReceiptTender>());
+  });
+
+  test('modes: most used first, unused keep their order, zero rows not counted', () async {
+    SharedPreferences.setMockInitialValues({});
+    await ModeUsage.record([TenderDraft('upi')..amount.text = '10', TenderDraft('card')]);
+    await ModeUsage.record([TenderDraft('upi')..amount.text = '5']);
+    await ModeUsage.record([TenderDraft('credit')]);
+    expect(ModeUsage.sorted({'credit': 'Credit', ...tenderModes}).map((e) => e.key),
+        ['upi', 'credit', 'cash', 'card', 'cheque', 'bank', 'other']);
   });
 }

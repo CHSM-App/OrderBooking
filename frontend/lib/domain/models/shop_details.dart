@@ -88,7 +88,21 @@ class ShopDetails {
   @JsonKey(name: 'distributor_id')
   final int? distributorId;
 
+  // Optional (backend migration 038). whatsapp_no is apart from mobile_no,
+  // the calling number.
+  @JsonKey(name: 'whatsapp_no')
+  final String? whatsappNo;
+
+  @JsonKey(name: 'fssai_no')
+  final String? fssaiNo;
+
+  @JsonKey(name: 'licence_no')
+  final String? licenceNo;
+
   ShopDetails({
+    this.whatsappNo,
+    this.fssaiNo,
+    this.licenceNo,
     this.priceListId,
     this.distributorId,
     this.gstin,
@@ -174,6 +188,9 @@ class ShopDetails {
       openingBalanceDate: openingBalanceDate,
       priceListId: priceListId,
       distributorId: distributorId,
+      whatsappNo: whatsappNo,
+      fssaiNo: fssaiNo,
+      licenceNo: licenceNo,
     );
   }
 }

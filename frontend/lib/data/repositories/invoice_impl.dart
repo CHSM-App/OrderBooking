@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/core/numbering.dart';
 import 'package:order_booking_app/data/api/api_service.dart';
@@ -38,14 +40,29 @@ class InvoiceImpl implements InvoiceRepository {
   @override
   Future<void> releaseSeries(int employeeId) => api.releaseVanSeries({'employee_id': employeeId});
 
-  /// This phone's id for the series binding: made once, kept.
+  /// This phone's id for the series binding: made once, kept. On Android it is
+  /// the app's id on this phone (ANDROID_ID), which outlives a reinstall or
+  /// cleared data, so those keep the phone's numbers. A phone that already has
+  /// an id keeps it (its series is bound to that one).
   static Future<String> deviceId() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_deviceKey) ?? await () async {
-      final id = const Uuid().v4();
-      await prefs.setString(_deviceKey, id);
-      return id;
-    }();
+    final kept = prefs.getString(_deviceKey);
+    if (kept != null) return kept;
+    String? android;
+    if (Platform.isAndroid) {
+      try {
+        android = await const MethodChannel('retailpulse/native').invokeMethod<String>('deviceId');
+      } catch (_) {}
+    }
+    final id = (android ?? '').isEmpty ? const Uuid().v4() : 'android:$android';
+    await prefs.setString(_deviceKey, id);
+    return id;
+  }
+
+  @override
+  Future<void> claimSeries() async {
+    await api.claimVanSeries({'device_id': await deviceId()});
+    await refreshSeries();
   }
 
   Future<VanSeries?> _stored(String kind) async {
@@ -88,8 +105,22 @@ class InvoiceImpl implements InvoiceRepository {
 
   @override
   Future<String> takeNextNumber([String kind = 'invoice']) async {
-    final s = await _stored(kind);
-    if (s == null) throw StateError('This phone\'s number series is not loaded yet. Connect to the internet once, then try again.');
+    var s = await _stored(kind);
+    if (s == null) {
+      // The start-up fetch failed or never ran: fetch now, and say why if it can't.
+      try {
+        await refreshSeries();
+      } catch (e) {
+        final err = toAppException(e);
+        // On another phone: the caller may move it here (claimSeries).
+        if (err is ApiException && err.code == 'SERIES_OTHER_DEVICE') throw err;
+        throw StateError(err is NetworkException
+            ? 'This phone\'s number series is not loaded yet. Connect to the internet once, then try again.'
+            : errorMessage(e));
+      }
+      s = await _stored(kind);
+      if (s == null) throw StateError('The server did not send this phone\'s $kind series. Update the server, then try again.');
+    }
     final (no, after) = s.next(nowIst());
     await _store(kind, after);
     return no;

@@ -1,7 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
-import 'package:order_booking_app/screens/admin_screen/product_report.dart';
+import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
+import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
+import 'package:order_booking_app/screens/admin_screen/online_orders_screen.dart';
+import 'package:order_booking_app/screens/admin_screen/staff_attendance_screen.dart';
+import 'package:order_booking_app/screens/admin_screen/stock_screens.dart';
+import 'package:order_booking_app/screens/dispatch_screens.dart';
+import 'package:order_booking_app/screens/field_mode.dart';
+import 'package:order_booking_app/screens/quick_actions.dart';
+import 'package:order_booking_app/screens/shop_account.dart';
 import 'admin_addProduct.dart';
 import 'live_locations_screen.dart';
 import 'admin_regionDetails.dart';
@@ -111,12 +120,12 @@ class _AdminHomePageState extends ConsumerState<AdminHomePage>
                     delegate: SliverChildListDelegate([
                       _buildLoadErrorBanner(),
                       _buildWelcomeSection(),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 20),
+                      _buildQuickActions(context),
+                      const SizedBox(height: 20),
                       const TodayCard(),
                       const SizedBox(height: 24),
                       _buildStatsOverview(),
-                      const SizedBox(height: 24),
-                      _buildQuickActions(context),
                       const SizedBox(height: 20),
                     ]),
                   ),
@@ -434,115 +443,40 @@ class _AdminHomePageState extends ConsumerState<AdminHomePage>
   }
 
   // ── Quick Actions ─────────────────────────────────────────────────────────────
+  // The office's day, most used first; each shows only while its feature is
+  // on (the same switches as the profile's cards).
   Widget _buildQuickActions(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF57C00).withOpacity(0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(
-                Icons.flash_on_rounded,
-                color: Color(0xFFF57C00),
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Text(
-              'Quick Actions',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF2D3142),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: _QuickActionButton(
-                icon: Icons.add_box_outlined,
-                label: 'Add Product',
-                backgroundColor: const Color(0xFFFFECDC),
-                iconColor: const Color(0xFFF57C00),
-                onTap: () {
-                  final adminId = ref.read(adminloginViewModelProvider).userId;
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => AddProductPage(adminId: adminId),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _QuickActionButton(
-                icon: Icons.bar_chart_outlined,
-                label: 'Reports',
-                backgroundColor: const Color(0xFFD4F4EE),
-                iconColor: const Color(0xFF00897B),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => ReportPage(
-                        companyId:
-                            ref.read(adminloginViewModelProvider).companyId ??
-                                '',
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _QuickActionButton(
-                icon: Icons.location_on_outlined,
-                label: 'View Regions',
-                backgroundColor: const Color(0xFFFFE5DC),
-                iconColor: const Color(0xFFE64A19),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const RegionDetailsPage()),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _QuickActionButton(
-                icon: Icons.store_outlined,
-                label: 'View Shops/Distributors',
-                backgroundColor: const Color(0xFFEDE7F6),
-                iconColor: const Color(0xFF5E35B1),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const ShopListPage()),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
+    final s = ref.watch(settingsProvider);
+    final login = ref.read(adminloginViewModelProvider);
+    void open(Widget screen) => Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+
+    return QuickActionsGrid(accent: const Color(0xFFF57C00), actions: [
+      QuickAction(Icons.today_outlined, "Today's orders", const Color(0xFF6C63FF), () => widget.onNavigate(2, ordersTab: 1)),
+      if (s.vanSalesEnabled)
+        QuickAction(Icons.airport_shuttle_outlined, 'Load a van', const Color(0xFFF57C00), () => open(const VansScreen())),
+      if (s.invoicingEnabled)
+        QuickAction(Icons.receipt_long_outlined, 'Invoices', const Color(0xFF1E88E5), () => open(const InvoicesScreen())),
+      if (s.invoicingEnabled)
+        QuickAction(Icons.account_balance_wallet_outlined, 'Outstanding', const Color(0xFF00897B),
+            () => open(const OutstandingScreen())),
+      if (s.approvalOverAmount != null)
+        QuickAction(Icons.approval_outlined, 'Orders to approve', const Color(0xFFE53935), () => open(const ApprovalsScreen())),
+      if (s.portalEnabled)
+        QuickAction(Icons.shopping_cart_checkout_outlined, 'Online orders', const Color(0xFF5E35B1),
+            () => open(const OnlineOrdersScreen())),
+      if (s.inventoryEnabled)
+        QuickAction(Icons.add_shopping_cart_outlined, 'Purchase entry', const Color(0xFF43A047), () => open(const PurchaseFormScreen())),
+      if (s.inventoryEnabled)
+        QuickAction(Icons.inventory_2_outlined, 'Stock', const Color(0xFF6D4C41), () => open(const StockScreen())),
+      if (showUnfinishedFeatures && s.invoicingEnabled)
+        QuickAction(Icons.local_shipping_outlined, 'Dispatch', const Color(0xFF546E7A), () => open(const DispatchesScreen())),
+      QuickAction(Icons.storefront_outlined, 'Take order', const Color(0xFF00ACC1), () => startFieldWork(context, ref)),
+      QuickAction(Icons.how_to_reg_outlined, 'Staff attendance', const Color(0xFF8E24AA), () => open(const StaffAttendanceScreen())),
+      QuickAction(Icons.my_location_outlined, 'Live locations', const Color(0xFFD81B60), () => open(const LiveLocationsScreen())),
+      QuickAction(Icons.add_box_outlined, 'Add product', const Color(0xFFF57C00), () => open(AddProductPage(adminId: login.userId))),
+      QuickAction(Icons.location_on_outlined, 'Regions', const Color(0xFFE64A19), () => open(const RegionDetailsPage())),
+      QuickAction(Icons.store_outlined, 'Shops', const Color(0xFF5E35B1), () => open(const ShopListPage())),
+    ]);
   }
 }
 
@@ -683,71 +617,6 @@ class _OverviewPage extends StatelessWidget {
           ],
         ),
       ],
-    );
-  }
-}
-
-// ── Quick Action Button ───────────────────────────────────────────────────────
-class _QuickActionButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color backgroundColor;
-  final Color iconColor;
-  final VoidCallback onTap;
-
-  const _QuickActionButton({
-    required this.icon,
-    required this.label,
-    required this.backgroundColor,
-    required this.iconColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: iconColor.withOpacity(0.15), width: 1),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-                boxShadow: [
-                  BoxShadow(
-                    color: iconColor.withOpacity(0.15),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Icon(icon, color: iconColor, size: 20),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              style: TextStyle(
-                color: iconColor,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                height: 1.2,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

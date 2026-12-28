@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { renderInvoice, renderQuotation, amountToWords } = require('../../src/lib/invoiceHtml');
+const { renderInvoice, renderReceipt, renderQuotation, amountToWords } = require('../../src/lib/invoiceHtml');
 const { splitTax, splitRows } = require('../../src/lib/gst');
 const printSettings = require('../../src/lib/printSettings');
 
@@ -68,6 +68,37 @@ test('invoice page: A4 and A5, GST and not, escaped', () => {
   assert.doesNotMatch(igst, /CGST/);
 
   assert.match(renderInvoice({ paper: 'a4', co, inv: invoice({ status: 'cancelled', cancel_reason: 'wrong shop' }) }), /CANCELLED: wrong shop/);
+});
+
+test('invoice page: free lines show FREE and their offer (a scheme) or Free (by hand)', () => {
+  const free = { price: 0, discount_amount: 0, taxable_amount: 0, tax_amount: 0, total_price: 0 };
+  const html = renderInvoice({ paper: 'a5', co, logo: null, inv: invoice({ items: [line(),
+    line({ ...free, product_name: 'Tea', scheme_name: 'Buy 10 <get> 1' }), line({ ...free, product_name: 'Rusk' })] }) });
+  assert.equal(html.match(/>FREE</g).length, 2);
+  assert.match(html, /Tea 200 g<br\/><small>Offer: Buy 10 &lt;get&gt; 1<\/small>/);
+  assert.match(html, /Rusk 200 g<br\/><small>Free<\/small>/);
+  assert.match(html, />240\.00</, 'a paid line keeps its rate');
+});
+
+test('receipt page: previous balance, paid by mode, balance after, settled invoices; none without a settlement', () => {
+  const rc = {
+    receipt_no: 'RCPT/26/0001', receipt_date: '2026-12-24', status: 'active', shop_name: 'Shop A', total: 1500, notes: null,
+    tenders: [{ mode: 'cash', amount: 1000 }, { mode: 'card', amount: 500 }],
+  };
+  const plain = renderReceipt({ paper: 'a4', co, logo: null, rc });
+  assert.match(plain, /Total received/);
+  assert.match(plain, /<td>Card<\/td>/);
+  assert.doesNotMatch(plain, /Previous balance|Settled invoices/);
+
+  const html = renderReceipt({ paper: 'a4', co, logo: null, rc: { ...rc, previous_balance: 2500, balance_after: 1000,
+    settled: [{ no: 'INV/26/0001', date: '2026-12-01', bill: 1000, paid: 500, due: 0 },
+      { no: 'Opening balance', date: null, bill: 2000, paid: 1000, due: 1000 }] } });
+  assert.match(html, /Previous balance<\/span><span>Rs\.2500\.00/);
+  assert.match(html, /Paid \(Cash, Card\)<\/span><span>- Rs\.1500\.00/);
+  assert.match(html, /Balance after<\/span><span>Rs\.1000\.00/);
+  assert.match(html, /Settled invoices/);
+  assert.match(html, /<td>INV\/26\/0001<\/td><td>01-12-2026<\/td><td class="r">1000\.00<\/td>/);
+  assert.match(html, /<td>Opening balance<\/td><td><\/td>/);
 });
 
 test('quotation page: lines, validity, GST column only when taxed, escaped, status stamp', () => {

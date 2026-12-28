@@ -13,20 +13,25 @@ const SHOP_TYPES = [1, 2]; // 1 = shop, 2 = distributor/godown
 
 // Billing fields (migration 016). GSTIN and pincode come from anyone who adds
 // a shop; credit limit and opening balance are the admin's, so an employee's
-// values are ignored. state_code always comes from the GSTIN.
+// values are ignored. state_code always comes from the GSTIN. WhatsApp, FSSAI
+// and licence numbers (migration 038) are optional, like the GSTIN.
 function billingFields(b, { admin }) {
   const gstin = v.isBlank(b.gstin) ? null : String(b.gstin).trim().toUpperCase();
   v.assert(
     v.str(b.gstin, 'gstin', { max: 15 }),
     gstin && !gstinValid(gstin) && 'Invalid GSTIN. Check the 15 characters.',
     v.str(b.pincode, 'pincode', { pattern: /^\d{6}$/, patternMsg: 'pincode must be 6 digits' }),
+    v.mobile(b.whatsapp_no, 'whatsapp_no'),
+    v.str(b.fssai_no, 'fssai_no', { pattern: /^\d{14}$/, patternMsg: 'fssai_no must be 14 digits' }),
+    v.str(b.licence_no, 'licence_no', { max: 50 }),
     ...(admin ? [
       v.money(b.credit_limit, 'credit_limit'),
       v.num(b.opening_balance, 'opening_balance', { min: -99999999.99, max: 99999999.99, decimals: 2 }),
       v.str(b.opening_balance_date, 'opening_balance_date', { pattern: /^\d{4}-\d{2}-\d{2}$/, patternMsg: 'opening_balance_date must be YYYY-MM-DD' }),
     ] : []),
   );
-  const out = { gstin, state_code: gstin ? stateOfGstin(gstin) : null, pincode: v.blankToNull(b.pincode) };
+  const out = { gstin, state_code: gstin ? stateOfGstin(gstin) : null, pincode: v.blankToNull(b.pincode),
+    whatsapp_no: v.blankToNull(b.whatsapp_no), fssai_no: v.blankToNull(b.fssai_no), licence_no: v.blankToNull(b.licence_no) };
   if (admin) {
     out.credit_limit = v.isBlank(b.credit_limit) ? null : Number(b.credit_limit);
     out.opening_balance = v.isBlank(b.opening_balance) ? 0 : Number(b.opening_balance);

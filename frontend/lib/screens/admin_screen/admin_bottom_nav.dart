@@ -168,6 +168,7 @@ final adminName = ref.watch(
         ),
         // The inbox, and stock alerts while stock is on.
         actions: [
+          const UpiQrButton(),
           InboxBell(
             onTap: () => Navigator.push(
               context,

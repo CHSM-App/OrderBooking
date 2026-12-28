@@ -178,6 +178,9 @@ abstract class ApiService {
     @Part(name: "type") int? type,
     @Part(name: "gstin") String? gstin,
     @Part(name: "pincode") String? pincode,
+    @Part(name: "whatsapp_no") String? whatsappNo,
+    @Part(name: "fssai_no") String? fssaiNo,
+    @Part(name: "licence_no") String? licenceNo,
     @Part(name: "image") File? image,
   );
 
@@ -263,6 +266,10 @@ abstract class ApiService {
   @POST("api/invoices/series/release")
   Future<dynamic> releaseVanSeries(@Body() Map<String, dynamic> body);
 
+  /// A field user moves their own series to this phone. Body: { device_id }.
+  @POST("api/invoices/series/claim")
+  Future<dynamic> claimVanSeries(@Body() Map<String, dynamic> body);
+
   // ── Shop accounts (FEATURE_PLAN Phase 4) ─────────────────────────────────
   /// Query: shop_id, employee_id, from, to, status. Employees get their own.
   @GET("api/receipts")
@@ -317,6 +324,19 @@ abstract class ApiService {
   /// Body: { sub_item_id, mode: opening | count | damage, qty, batch_id?, note? }.
   @POST("api/stock/adjust")
   Future<dynamic> adjustStock(@Body() Map<String, dynamic> body);
+
+  // ── Van stock (migration 039) ────────────────────────────────────────────
+  /// Admin: every van ever loaded.
+  @GET("api/van-stock")
+  Future<dynamic> getVans();
+
+  /// One van's day (admin, or the field user for their own). Query: date.
+  @GET("api/van-stock/{empId}")
+  Future<StockBook> getVanBook(@Path("empId") int empId, @Queries() Map<String, dynamic> query);
+
+  /// Admin. Body: { mode: load | unload | count, lines: [{ sub_item_id, qty }], note? }.
+  @POST("api/van-stock/{empId}")
+  Future<dynamic> moveVanStock(@Path("empId") int empId, @Body() Map<String, dynamic> body);
 
   @GET("api/purchases")
   Future<List<Purchase>> getPurchases(@Queries() Map<String, dynamic> query);

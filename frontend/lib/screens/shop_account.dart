@@ -7,6 +7,7 @@ import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/core/numbering.dart';
 import 'package:order_booking_app/data/local/offline_invoice_dao.dart';
+import 'package:order_booking_app/domain/models/company_settings.dart';
 import 'package:order_booking_app/domain/models/invoice.dart';
 import 'package:order_booking_app/domain/models/ledger.dart';
 import 'package:order_booking_app/domain/models/shop_details.dart';
@@ -16,6 +17,8 @@ import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
 import 'package:order_booking_app/screens/payment_sheet.dart';
 import 'package:order_booking_app/screens/print_preview_screen.dart';
 import 'package:order_booking_app/services/print/invoice_pdf.dart';
+import 'package:order_booking_app/services/print/thermal_pdf.dart';
+import 'package:order_booking_app/services/whatsapp.dart';
 import 'package:pdf/pdf.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
@@ -72,17 +75,51 @@ Future<String?> _askReason(BuildContext context, String title, String hint) asyn
   return ok == true && text.isNotEmpty ? text : null;
 }
 
-Future<void> _printReceipt(BuildContext context, WidgetRef ref, Receipt r) => Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => PrintPreviewScreen(
-          title: r.receiptNo,
-          fileName: '${r.receiptNo.replaceAll('/', '-')}.pdf',
-          build: (f, logo) => InvoicePdf.receipt(r, ref.read(settingsProvider), f, logo: logo),
-          shareLink: r.receiptToken == null ? null : '${baseUrl}r/${r.receiptToken}',
-        ),
+String _receiptFile(Receipt r) => '${r.receiptNo.replaceAll('/', '-')}.pdf';
+String? _receiptLink(Receipt r) => r.receiptToken == null ? null : '${baseUrl}r/${r.receiptToken}';
+
+// The WhatsApp message with a receipt (after Vittam's settlement message).
+String _receiptText(CompanySettings co, Receipt r) => [
+      'Payment received at ${co.companyName ?? ''}. Thank you!',
+      'Receipt ${r.receiptNo}: ${InvoicePdf.money(r.total)} (${r.modes})',
+      if (r.balanceAfter != null) 'Balance: ${InvoicePdf.money(r.balanceAfter!)}',
+    ].join('\n');
+
+/// The receipt's preview, with the thermal roll and, given [whatsapp], the
+/// WhatsApp action. [direct]: straight to this device's thermal printer when
+/// one is saved, else the preview.
+Future<void> _printReceipt(BuildContext context, WidgetRef ref, Receipt r, {bool direct = false, String? whatsapp}) {
+  final co = ref.read(settingsProvider);
+  Future<Uint8List> build(PdfPageFormat f, Uint8List? logo) => InvoicePdf.receipt(r, co, f, logo: logo);
+  Future<Uint8List> thermal(PdfPageFormat roll) => ThermalPdf.receipt(r, co, roll);
+  if (direct) {
+    return printOrPreview(context, title: r.receiptNo, fileName: _receiptFile(r), build: build, thermal: thermal,
+        shareLink: _receiptLink(r));
+  }
+  return Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => PrintPreviewScreen(
+        title: r.receiptNo,
+        fileName: _receiptFile(r),
+        build: build,
+        thermal: thermal,
+        shareLink: _receiptLink(r),
+        whatsappPhone: whatsapp,
+        whatsappText: _receiptText(co, r),
       ),
-    );
+    ),
+  );
+}
+
+/// The receipt PDF (the company's paper) into the shop's WhatsApp chat.
+Future<void> _whatsAppReceipt(BuildContext context, WidgetRef ref, Receipt r, String phone) async {
+  final co = ref.read(settingsProvider);
+  final pdf = await InvoicePdf.receipt(r, co, co.printSettings.defaultPaper == 'a5' ? PdfPageFormat.a5 : PdfPageFormat.a4);
+  final sent = await sendPdfToWhatsApp(
+      pdf: pdf, fileName: _receiptFile(r), phone: phone, text: _receiptText(co, r), link: _receiptLink(r));
+  if (!sent && context.mounted) _snack(context, 'WhatsApp could not be opened', error: true);
+}
 
 Future<void> _printCreditNote(BuildContext context, WidgetRef ref, CreditNote cn) => Navigator.push(
       context,
@@ -163,7 +200,7 @@ class _ShopAccountCardState extends ConsumerState<ShopAccountCard> {
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: _kOrange),
-              onPressed: () => _open(CollectPaymentScreen(shop: widget.shop)),
+              onPressed: () => _open(CollectPaymentScreen(shop: widget.shop, statement: _statement)),
               icon: const Icon(Icons.payments_outlined, size: 18),
               label: const Text('Collect payment'),
             ),
@@ -191,7 +228,11 @@ class _ShopAccountCardState extends ConsumerState<ShopAccountCard> {
 /// staff can collect offline: the number comes from the phone and it syncs later.
 class CollectPaymentScreen extends ConsumerStatefulWidget {
   final ShopDetails shop;
-  const CollectPaymentScreen({super.key, required this.shop});
+  /// The shop's statement loaded before this payment: the receipt's previous
+  /// and after balance and settled bills. Without it (offline) the receipt
+  /// prints without them.
+  final Future<ShopStatement>? statement;
+  const CollectPaymentScreen({super.key, required this.shop, this.statement});
 
   @override
   ConsumerState<CollectPaymentScreen> createState() => _CollectPaymentScreenState();
@@ -207,11 +248,22 @@ class _CollectPaymentScreenState extends ConsumerState<CollectPaymentScreen> {
     if (tenders.isEmpty) return _snack(context, 'Enter an amount.', error: true);
     setState(() => _saving = true);
     try {
-      final receipt = await recordPayment(ref,
+      var receipt = await recordPayment(ref,
           shopId: widget.shop.shopId!, shopName: widget.shop.shopName, tenders: tenders, notes: _notes.text.trim());
+      ModeUsage.record(_tenders);
+      // The server's reply (or a queued receipt) has no settlement: work it
+      // out from the statement, if it loaded.
+      if (receipt.previousBalance == null && widget.statement != null) {
+        try {
+          receipt = receipt.withSettlement(await widget.statement!.timeout(const Duration(seconds: 3)));
+        } catch (_) {}
+      }
       if (!mounted) return;
       _snack(context, 'Payment ${receipt.receiptNo} recorded');
-      await _printReceipt(context, ref, receipt);
+      // Print (thermal when set up), then the receipt into the shop's WhatsApp chat.
+      await _printReceipt(context, ref, receipt, direct: true);
+      final phone = whatsappPhone(widget.shop.whatsappNo, widget.shop.mobileNo);
+      if (phone != null && mounted) await _whatsAppReceipt(context, ref, receipt, phone);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) _snack(context, e is StateError ? e.message : errorMessage(e), error: true);
@@ -410,7 +462,11 @@ class _ReceiptDetailScreenState extends ConsumerState<ReceiptDetailScreen> {
               backgroundColor: _kOrange,
               foregroundColor: Colors.white,
               actions: [
-                if (r != null) IconButton(icon: const Icon(Icons.print), onPressed: () => _printReceipt(context, ref, r)),
+                if (r != null)
+                  IconButton(
+                    icon: const Icon(Icons.print),
+                    onPressed: () => _printReceipt(context, ref, r, whatsapp: whatsappPhone(r.shopWhatsapp, r.shopMobile)),
+                  ),
                 if (r != null && _office(ref) && !r.isCancelled)
                   IconButton(tooltip: 'Cancel receipt', icon: const Icon(Icons.cancel_outlined), onPressed: () => _cancel(r)),
               ],

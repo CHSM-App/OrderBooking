@@ -100,6 +100,13 @@ void main() {
     expect(run([line(quantity: 10)], [other]).lines.length, 1);
   });
 
+  test('free goods: a price-0 line (given free by hand) earns nothing', () {
+    final same = scheme('free', buyQty: 10, freeQty: 1);
+    final r = run([line(quantity: 25, price: 0)], [same]);
+    expect(r.lines.length, 1);
+    expect(r.applied, isEmpty);
+  });
+
   test('order value slab: on gross before discounts, replaces the typed order discount', () {
     final s = scheme('value_pct', subItemId: null, slabs: const [SchemeSlab(1000, 1), SchemeSlab(5000, 2.5)]);
     final r = run([line(quantity: 60, discountPct: 10)], [s], orderAmount: 100);

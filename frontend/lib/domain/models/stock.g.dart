@@ -18,6 +18,7 @@ StockUnit _$StockUnitFromJson(Map<String, dynamic> json) => StockUnit(
   avgCost: (json['avg_cost'] as num?)?.toDouble(),
   value: (json['value'] as num?)?.toDouble(),
   nextExpiry: json['next_expiry'] as String?,
+  vanQty: (json['van_qty'] as num?)?.toDouble() ?? 0,
 );
 
 Map<String, dynamic> _$StockUnitToJson(StockUnit instance) => <String, dynamic>{
@@ -32,6 +33,7 @@ Map<String, dynamic> _$StockUnitToJson(StockUnit instance) => <String, dynamic>{
   'avg_cost': instance.avgCost,
   'value': instance.value,
   'next_expiry': instance.nextExpiry,
+  'van_qty': instance.vanQty,
 };
 
 StockSummary _$StockSummaryFromJson(Map<String, dynamic> json) => StockSummary(

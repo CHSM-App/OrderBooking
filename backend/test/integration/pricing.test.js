@@ -110,6 +110,69 @@ describe('order pricing', () => {
   });
 });
 
+describe('price list per order (staff may not edit prices)', () => {
+  let retailId;
+  let foreignId;
+  const staffPrices = on => getPool().then(p => p.request()
+    .query(`UPDATE order_book.company SET staff_can_edit_price = ${on ? 1 : 0} WHERE company_id = 'C00001'`));
+  before(async () => {
+    retailId = (await request(app).post('/api/price-lists').set(bearer(admin.accessToken))
+      .send({ name: 'Retail', adjust_pct: 20 }).expect(201)).body.price_list_id;
+    foreignId = (await (await getPool()).request().query(`INSERT INTO order_book.price_lists (company_id, name, adjust_pct)
+      OUTPUT inserted.price_list_id VALUES ('C00002', N'Foreign', 50)`)).recordset[0].price_list_id;
+    await staffPrices(false);
+  });
+  after(() => staffPrices(true));
+
+  test('a picked list prices the order and is stored; none: the shop\'s list; 0: unit prices', async () => {
+    const picked = await mine((await order({ price_list_id: retailId }).expect(201)).body.order_id);
+    assert.equal(picked.price_list_id, retailId);
+    assert.deepEqual(picked.items.map(i => i.price), [150, 276], 'unit prices + 20%');
+    const own = await mine((await order().expect(201)).body.order_id);
+    assert.equal(own.price_list_id, listId);
+    assert.deepEqual(own.items.map(i => i.price), [112.5, 200]);
+    const plain = await mine((await order({ price_list_id: 0 }).expect(201)).body.order_id);
+    assert.equal(plain.price_list_id, null);
+    assert.deepEqual(plain.items.map(i => i.price), [125, 230]);
+    await order({ price_list_id: -1 }).expect(400);
+  });
+
+  test('another company\'s list falls back to the shop\'s, never a 4xx (offline sync)', async () => {
+    const o = await mine((await order({ price_list_id: foreignId }).expect(201)).body.order_id);
+    assert.equal(o.price_list_id, listId);
+    assert.deepEqual(o.items.map(i => i.price), [112.5, 200]);
+  });
+
+  test('a line given free stays at 0 with no discount', async () => {
+    const r = await request(app).post('/api/orders').set(bearer(emp.accessToken)).send({ shop_id: shopId,
+      items: [{ product_id: productId, sub_item_id: u250, quantity: 1, price: 0, discount_pct: 5 },
+        { product_id: productId, sub_item_id: u500, quantity: 1, price: 999 }] }).expect(201);
+    const [free, paid] = (await mine(r.body.order_id)).items;
+    assert.deepEqual([free.price, free.discount_pct, free.total_price, free.scheme_id], [0, 0, 0, null]);
+    assert.equal(free.list_price, 112.5, 'what it would have cost');
+    assert.equal(paid.price, 200, 'a paid line is still re-priced');
+  });
+
+  test('a quotation keeps its list, and converting uses it', async () => {
+    const qt = (await request(app).post('/api/quotations').set(bearer(emp.accessToken)).send({ shop_id: shopId, price_list_id: retailId,
+      items: [{ product_id: productId, sub_item_id: u500, quantity: 1, price: 230 }] }).expect(201)).body;
+    const got = (await request(app).get(`/api/quotations/${qt.quotation_id}`).set(bearer(emp.accessToken)).expect(200)).body;
+    assert.equal(got.price_list_id, retailId);
+    assert.equal(got.lines[0].price, 276);
+    const conv = (await request(app).post(`/api/quotations/${qt.quotation_id}/convert`).set(bearer(emp.accessToken)).expect(201)).body;
+    const o = await mine(conv.order_id);
+    assert.equal(o.price_list_id, retailId);
+    assert.equal(o.items[0].price, 276);
+  });
+
+  test('a deleted list falls back to the shop\'s', async () => {
+    await request(app).delete(`/api/price-lists/${retailId}`).set(bearer(admin.accessToken)).expect(200);
+    const o = await mine((await order({ price_list_id: retailId }).expect(201)).body.order_id);
+    assert.equal(o.price_list_id, listId);
+    assert.deepEqual(o.items.map(i => i.price), [112.5, 200]);
+  });
+});
+
 describe('cancelling', () => {
   test('cancel, then delivery is refused; a delivered order cannot be cancelled', async () => {
     const a = (await order()).body.order_id;

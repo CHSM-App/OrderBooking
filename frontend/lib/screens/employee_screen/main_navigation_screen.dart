@@ -33,12 +33,12 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
   bool _isLocating = false;
   static const int _profileIndex = 4;
 
-  final List<Widget> _pages = const [
-    HomePage(),
-    ShopListPage(),
-    OrdersListPage(),
-    CatalogPage(),
-    ProfilePage(),
+  late final List<Widget> _pages = [
+    HomePage(onOpenTab: _onTabTapped),
+    const ShopListPage(),
+    const OrdersListPage(),
+    const CatalogPage(),
+    const ProfilePage(),
   ];
 
   List<_NavItem> _navItems(int roleId) {
@@ -323,6 +323,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
               ),
 
               actions: [
+                const UpiQrButton(),
                 InboxBell(
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InboxPage()))
                       .then((_) => refreshUnread(ref)),

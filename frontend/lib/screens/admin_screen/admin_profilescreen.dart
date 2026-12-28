@@ -386,6 +386,18 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
               ),
             ),
             const SizedBox(height: 16),
+          ] else if (ref.watch(settingsProvider).vanSalesEnabled) ...[
+            // Godown stock off: van stock only.
+            _buildSupportCard(
+              icon: Icons.airport_shuttle_outlined,
+              title: 'Van stock',
+              subtitle: 'Load, unload and count each van',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const VansScreen()),
+              ),
+            ),
+            const SizedBox(height: 16),
           ],
 
           // Distribution (Phase 9).

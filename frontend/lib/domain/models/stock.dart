@@ -27,6 +27,9 @@ class StockUnit {
   final double? value;
   @JsonKey(name: 'next_expiry')
   final String? nextExpiry;
+  /// Pieces on the vans (migration 039); the godown has [stockQty] less this.
+  @JsonKey(name: 'van_qty', defaultValue: 0)
+  final double vanQty;
 
   const StockUnit({
     required this.subItemId,
@@ -40,6 +43,7 @@ class StockUnit {
     this.avgCost,
     this.value,
     this.nextExpiry,
+    this.vanQty = 0,
   });
 
   String get label {

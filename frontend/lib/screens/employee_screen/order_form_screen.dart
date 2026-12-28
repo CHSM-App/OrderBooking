@@ -11,6 +11,7 @@ import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/domain/models/product.dart';
 import 'package:order_booking_app/domain/models/order_item.dart';
+import 'package:order_booking_app/domain/models/price_list.dart';
 import 'package:order_booking_app/domain/models/shop_details.dart';
 import 'package:order_booking_app/domain/models/visite.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
@@ -62,10 +63,14 @@ enum _Part { all, now, held }
 /// adds pieces, price, discount and, on a van sale, what is given now.
 class _TempOrderItem {
   final _ProductVariant variant;
-  /// The shop's price for the unit (price list, else unit price); null = none.
-  final double? listPrice;
-  /// The count box of the product's row (boxes, or pieces without a box size).
+  /// The order's price for the unit (its price list, else unit price); null
+  /// = none. Changes with the order's price list.
+  double? listPrice;
+  /// The count box of the product's row (boxes, or pieces without a box size);
+  /// a free line's own.
   final TextEditingController quantityController;
+  /// Given free by hand ("Add free item"): price 0, no discount.
+  final bool free;
   final priceController = TextEditingController();
   final looseController = TextEditingController();
   final discountController = TextEditingController();
@@ -74,7 +79,7 @@ class _TempOrderItem {
   final giveLooseController = TextEditingController();
   bool discountIsPct = true;
 
-  _TempOrderItem(this.variant, this.listPrice, this.quantityController) {
+  _TempOrderItem(this.variant, this.listPrice, this.quantityController, {this.free = false}) {
     if (listPrice != null) priceController.text = listPrice!.toStringAsFixed(2);
   }
 
@@ -119,14 +124,14 @@ class _TempOrderItem {
   MoneyLine toMoneyLine({required bool fixedPrice, _Part part = _Part.all}) {
     final q = _of(part);
     return MoneyLine(
-      price: fixedPrice && listPrice != null ? listPrice! : price,
+      price: free ? 0 : (fixedPrice && listPrice != null ? listPrice! : price),
       quantity: q.quantity,
       looseQty: q.loose,
       qtyPerBox: variant.quantityPerBox,
-      discountPct: fixedPrice || !discountIsPct ? 0 : discount,
+      discountPct: free || fixedPrice || !discountIsPct ? 0 : discount,
       // ponytail: a ₹ discount stays on what is given now, so a split line is
       // never discounted twice; share it out if held lines must carry a part.
-      discountAmount: fixedPrice || discountIsPct || part == _Part.held ? 0 : discount,
+      discountAmount: free || fixedPrice || discountIsPct || part == _Part.held ? 0 : discount,
       taxRate: variant.product.taxRate,
       inclusive: variant.product.priceInclusiveTax,
     );
@@ -135,7 +140,7 @@ class _TempOrderItem {
   /// Null when the line can be ordered, else why not.
   String? problem({required bool fixedPrice}) {
     final p = fixedPrice && listPrice != null ? listPrice! : price;
-    if (p <= 0) return 'Set a price for ${variant.displayLabel}';
+    if (!free && p <= 0) return 'Set a price for ${variant.displayLabel}';
     if (!inSale) return 'Set a quantity for ${variant.displayLabel}';
     final qpb = variant.quantityPerBox;
     if (qpb != null && (looseQty >= qpb || now.loose >= qpb)) {
@@ -145,11 +150,13 @@ class _TempOrderItem {
     return null;
   }
 
-  /// The count box belongs to the product's row and is disposed with the form.
+  /// The count box belongs to the product's row and is disposed with the
+  /// form; a free line's is its own.
   void dispose() {
     for (final c in [priceController, looseController, discountController, giveController, giveLooseController]) {
       c.dispose();
     }
+    if (free) quantityController.dispose();
   }
 }
 
@@ -190,6 +197,9 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   /// sale to close.
   List<Order> _held = [];
   List<Order> _closing = [];
+  /// The order's price list (sent as price_list_id; 0 = unit prices).
+  /// Starts as the shop's; any user may pick another for this order.
+  late int _priceListId = widget.shop.priceListId ?? 0;
 
   @override
   void initState() {
@@ -261,12 +271,80 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
     ];
   }
 
-  /// The shop's price for a unit: its price list's, else the unit's own.
+  /// The order's price for a unit: its price list's, else the unit's own.
   double? _listPriceFor(_ProductVariant v) {
     final unit = v.unit;
     if (unit == null) return null;
-    final list = ref.read(priceListProvider.notifier).byId(widget.shop.priceListId);
+    final list = ref.read(priceListProvider.notifier).byId(_priceListId);
     return list == null ? unit.price : list.priceFor(unit.subItemId, unit.price);
+  }
+
+  /// Another price list for this order: every priced line takes its price.
+  void _setPriceList(int id) {
+    setState(() {
+      _priceListId = id;
+      for (final i in _orderItems.values) {
+        if (i.free || i.variant.unit == null) continue;
+        i.listPrice = _listPriceFor(i.variant);
+        if (i.listPrice != null) i.priceController.text = i.listPrice!.toStringAsFixed(2);
+      }
+    });
+  }
+
+  /// The unit's free line (its own key, so a unit can have a paid and a free
+  /// line), made on first use.
+  _TempOrderItem _freeLine(_ProductVariant v) =>
+      _orderItems.putIfAbsent('free:${v.uniqueKey}', () => _TempOrderItem(v, null, TextEditingController(), free: true));
+
+  /// "Add free item": pick any unit; it goes into the sale at price 0.
+  Future<void> _pickFreeItem() async {
+    var query = '';
+    final v = await showModalBottomSheet<_ProductVariant>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setSheet) {
+          final q = query.toLowerCase();
+          final shown = [for (final v in _allVariants) if (v.displayLabel.toLowerCase().contains(q)) v];
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(c).viewInsets.bottom),
+            child: SizedBox(
+              height: MediaQuery.of(c).size.height * 0.7,
+              child: Column(children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: TextField(
+                    autofocus: true,
+                    onChanged: (s) => setSheet(() => query = s),
+                    decoration: InputDecoration(
+                      hintText: 'Search the free item...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20, color: _AppColors.iconGray),
+                      isDense: true,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: shown.length,
+                    itemBuilder: (_, i) => ListTile(
+                      dense: true,
+                      title: Text(shown[i].displayLabel, style: const TextStyle(fontSize: 14)),
+                      onTap: () => Navigator.pop(c, shown[i]),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+    if (v == null || !mounted) return;
+    setState(() {
+      final line = _freeLine(v);
+      if (line.quantity == 0) line.quantityController.text = '1';
+    });
   }
 
   /// [part] of the lines after trade schemes (core/schemes.dart mirrors the
@@ -349,26 +427,33 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
     });
   }
 
+  /// A held line this sale takes over: not a scheme's free line (the sale's
+  /// own schemes add those again).
+  static bool _takesOver(OrderItem i) => !(i.isFree && i.schemeId != null);
+
   /// The held items go into this sale at the price they were held at, added
-  /// to any count already typed. Free lines are skipped: the sale's own
-  /// schemes add them again. This sale then closes those orders.
+  /// to any count already typed; one given free by hand stays free. This
+  /// sale then closes those orders.
   void _addHeld() {
     var missing = 0;
     for (final o in _held) {
       for (final h in o.items) {
-        if (h.price <= 0) continue;
+        if (!_takesOver(h)) continue;
         // Orders queued before the units fix stored 0 for "no unit".
         final v = _variant(h.productId, h.subItemId == 0 ? null : h.subItemId);
         if (v == null) {
           missing++;
           continue;
         }
-        final c = _countFor(v);
-        final item = _orderItems.putIfAbsent(v.uniqueKey, () => _TempOrderItem(v, _listPriceFor(v), c));
+        final item = h.isFree
+            ? _freeLine(v)
+            : _orderItems.putIfAbsent(v.uniqueKey, () => _TempOrderItem(v, _listPriceFor(v), _countFor(v)));
+        final c = item.quantityController;
         final qpb = v.quantityPerBox;
         final units = unitsOf(item.quantity, item._loose, qpb) + unitsOf(h.quantity, qpb == null ? 0 : h.looseQty, qpb);
         c.text = '${qpb == null ? units : units ~/ qpb}';
         item.looseController.text = qpb == null || units % qpb == 0 ? '' : '${units % qpb}';
+        if (item.free) continue;
         item.priceController.text = h.price.toStringAsFixed(2);
         if (h.discountPct > 0) {
           item.discountIsPct = true;
@@ -472,6 +557,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
       'shop_id': widget.shop.shopId,
       'discount_pct': fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
       'discount_amount': fixed || _orderDiscountIsPct ? 0 : orderDiscount,
+      'price_list_id': _priceListId,
       if (notes.isNotEmpty) 'notes': notes,
       'client_total': toRupees(total),
       if (closing.serverIds.isNotEmpty) 'close_order_ids': closing.serverIds,
@@ -496,8 +582,11 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
     }
 
     // Printed at the shop from the phone's figures (the server's will match),
-    // with any free lines the schemes add (the server adds the same).
-    final freeLines = _schemed(_Part.now).lines.where((l) => l.free).toList();
+    // with any free lines the schemes add (the server adds the same),
+    // labelled with their scheme.
+    final schemed = _schemed(_Part.now);
+    final freeLines = schemed.lines.where((l) => l.free).toList();
+    String? schemeName(SchemeLine l) => schemed.applied.where((a) => a.schemeId == l.schemeId).firstOrNull?.name;
     final invoice = Invoice.fromPriced(
       invoiceNo: invoiceNo,
       invoiceDate: date,
@@ -534,7 +623,8 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
           }(),
         for (final f in freeLines)
           InvoiceItem(
-            productName: '${_variantOf(f)?.product.productName ?? 'Free'} (free)',
+            productName: _variantOf(f)?.product.productName ?? 'Free item',
+            schemeName: schemeName(f),
             measuringUnit: _variantOf(f)?.unit?.measuringUnit,
             availableUnit: _variantOf(f)?.unit?.availableUnit,
             quantity: f.quantity,
@@ -550,7 +640,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
           ),
       ],
     );
-    if (mounted) await openInvoicePrint(context, ref, invoice);
+    if (mounted) await openInvoicePrint(context, ref, invoice, direct: true, whatsappNo: widget.shop.whatsappNo);
     await _finish(toRupees(total), invoiceNo: invoiceNo);
   }
 
@@ -569,6 +659,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
       'shop_id': widget.shop.shopId,
       'discount_pct': fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
       'discount_amount': fixed || _orderDiscountIsPct ? 0 : orderDiscount,
+      'price_list_id': _priceListId,
       if (notes.isNotEmpty) 'notes': notes,
       'items': [for (final l in _lines) _itemJson(l, _Part.all)],
     });
@@ -641,6 +732,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
       taxAmount: toRupees(priced.tax),
       discountPct: fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
       discountAmount: fixed || _orderDiscountIsPct || part == _Part.held ? 0 : orderDiscount,
+      priceListId: _priceListId,
       notes: notes == null || notes.isEmpty ? null : notes,
     );
   }
@@ -714,6 +806,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(productViewModelProvider);
     ref.watch(settingsProvider);
+    final priceLists = ref.watch(priceListProvider);
     final count = _lines.length;
     return PopScope(
       // Typed counts would be lost: ask first.
@@ -789,7 +882,8 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
                   }
                   final priced = _priced(_shown);
                   return Column(children: [
-                    if (_held.any((o) => o.items.any((i) => i.price > 0))) _buildHeldBanner(),
+                    if (_held.any((o) => o.items.any(_takesOver))) _buildHeldBanner(),
+                    if (priceLists.isNotEmpty) _buildPriceLists(priceLists),
                     Expanded(child: _showProductList ? _buildProducts() : _buildSale(priced)),
                     _buildBottomBar(priced),
                   ]);
@@ -804,7 +898,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   // ── Held for this shop ─────────────────────────────────────────────────────
 
   Widget _buildHeldBanner() {
-    final items = [for (final o in _held) for (final i in o.items) if (i.price > 0) i];
+    final items = [for (final o in _held) for (final i in o.items) if (_takesOver(i)) i];
     return Container(
       width: double.infinity,
       color: _AppColors.orangeLight,
@@ -826,10 +920,39 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
     );
   }
 
+  // ── The order's price list (shown also when staff may not edit prices) ────
+
+  Widget _buildPriceLists(List<PriceList> lists) {
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+        children: [
+          const Center(child: Text('Price list  ', style: TextStyle(fontSize: 12, color: _AppColors.textGray))),
+          for (final (id, name) in [(0, 'Unit price'), for (final l in lists) (l.priceListId ?? 0, l.name)])
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                label: Text(name, style: const TextStyle(fontSize: 12)),
+                selected: _priceListId == id,
+                onSelected: (_) => _setPriceList(id),
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                selectedColor: _AppColors.orangeLight,
+                side: BorderSide(color: _priceListId == id ? _AppColors.orange : _AppColors.border),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   // ── Products: a count box in every row ─────────────────────────────────────
 
   Widget _buildProducts() {
-    final showStock = ref.watch(settingsProvider).inventoryEnabled;
+    // Godown stock, or (godown off) a loaded van's; untracked units have no figure.
+    final showStock = ref.watch(settingsProvider).inventoryEnabled || ref.watch(settingsProvider).vanSalesEnabled;
     return Column(
       children: [
         Container(
@@ -946,6 +1069,16 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
                 onChanged: () => setState(() {}),
               );
             }(),
+          // An extra item given free on this sale (billed as "Free", price 0).
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _pickFreeItem,
+              style: TextButton.styleFrom(foregroundColor: _AppColors.orange),
+              icon: const Icon(Icons.card_giftcard_outlined, size: 18),
+              label: const Text('Add free item'),
+            ),
+          ),
           const SizedBox(height: 8),
           if (!fixed) _buildOrderDiscount(),
           const SizedBox(height: 12),
@@ -1034,8 +1167,8 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
         row(van ? 'Invoice now' : 'Total', money(p.total + ro), bold: true),
         if (held.isNotEmpty)
           row('Held for the next visit (${held.length})', money(_priced(_Part.held).total), color: _AppColors.orange),
-        // Stock on: lines asking for more than the (cached) stock. A warning only.
-        if (settings.inventoryEnabled)
+        // Stock on (godown or van): lines asking for more than the (cached) stock. A warning only.
+        if (settings.inventoryEnabled || settings.vanSalesEnabled)
           for (final i in _linesOf(_shown))
             if (i.variant.unit?.stockQty != null &&
                 () {
@@ -1309,7 +1442,7 @@ class _EditableOrderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qpb = item.variant.quantityPerBox;
-    final priceLocked = fixedPrice && item.listPrice != null;
+    final priceLocked = item.free || (fixedPrice && item.listPrice != null);
     final held = item.held;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -1339,8 +1472,10 @@ class _EditableOrderRow extends StatelessWidget {
             priceLocked
                 ? Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Text('₹${item.listPrice!.toStringAsFixed(2)}',
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    child: item.free
+                        ? const Text('FREE', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _AppColors.green))
+                        : Text('₹${item.listPrice!.toStringAsFixed(2)}',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                   )
                 : _CompactInputField(
                     controller: item.priceController,
@@ -1426,7 +1561,7 @@ class _EditableOrderRow extends StatelessWidget {
               ),
             ),
         ],
-        if (!fixedPrice) ...[
+        if (!fixedPrice && !item.free) ...[
           const SizedBox(height: 8),
           Row(children: [
             const Text('Discount', style: TextStyle(fontSize: 12, color: _AppColors.textGray)),

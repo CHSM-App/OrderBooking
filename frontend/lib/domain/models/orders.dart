@@ -69,6 +69,11 @@ class Order {
   @JsonKey(name: 'discount_amount', defaultValue: 0)
   final double discountAmount;
 
+  /// The price list it is priced on. Sent: null = the shop's, 0 = unit
+  /// prices. From the server: the list used, null = unit prices.
+  @JsonKey(name: 'price_list_id')
+  final int? priceListId;
+
   // ── From the server only ──────────────────────────────────────────────────
   /// Before discounts and tax.
   @JsonKey(includeToJson: false)
@@ -106,6 +111,7 @@ class Order {
     this.notes,
     this.discountPct = 0,
     this.discountAmount = 0,
+    this.priceListId,
     this.subtotal,
     this.discountTotal,
     this.taxAmount,

@@ -9,11 +9,13 @@ import 'package:order_booking_app/screens/employee_screen/edit_profile.dart';
 import 'package:order_booking_app/screens/employee_screen/emp_help_center.dart';
 import 'package:order_booking_app/screens/field_mode.dart';
 import 'package:order_booking_app/screens/login_screen.dart';
+import 'package:order_booking_app/screens/printer_settings_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:order_booking_app/screens/employee_screen/expenses_screen.dart';
 import 'package:order_booking_app/screens/quotations_screen.dart';
 import 'package:order_booking_app/screens/dispatch_screens.dart';
 import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
+import 'package:order_booking_app/screens/admin_screen/stock_screens.dart';
 
 class ProfileTheme {
   static const primaryPink = Color(0xFFE8720C);
@@ -404,6 +406,31 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                           //   onTap: () {},
                           // ),
                           _buildDivider(),
+                          // This phone's thermal printer (Bluetooth, LAN or USB).
+                          _ModernSettingTile(
+                            icon: Icons.print_outlined,
+                            title: 'Printer',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const PrinterSettingsScreen()),
+                            ),
+                          ),
+                          _buildDivider(),
+                          // Van stock (migration 039): what is on this user's vehicle today.
+                          if (ref.watch(settingsProvider).vanSalesEnabled) ...[
+                            _ModernSettingTile(
+                              icon: Icons.airport_shuttle_outlined,
+                              title: 'My van stock',
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => VanBookScreen(
+                                      empId: ref.read(adminloginViewModelProvider).userId, title: 'My van stock', canEdit: true),
+                                ),
+                              ),
+                            ),
+                            _buildDivider(),
+                          ],
                           if (showUnfinishedFeatures) ...[
                             _ModernSettingTile(
                               icon: Icons.receipt_outlined,

@@ -24,6 +24,7 @@ OrderItem _$OrderItemFromJson(Map<String, dynamic> json) => OrderItem(
   taxAmount: (json['tax_amount'] as num?)?.toDouble(),
   hsnCode: json['hsn_code'] as String?,
   listPrice: (json['list_price'] as num?)?.toDouble(),
+  schemeId: (json['scheme_id'] as num?)?.toInt(),
   totalPrice: (json['total_price'] as num?)?.toDouble(),
 );
 

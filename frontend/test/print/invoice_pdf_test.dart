@@ -10,11 +10,13 @@ import 'package:order_booking_app/services/print/invoice_pdf.dart';
 import 'package:pdf/pdf.dart';
 
 // A van sale as the order form builds it (Invoice.fromPriced).
-Invoice vanSale(int lineCount, {required bool gst, required bool interstate}) {
+Invoice vanSale(int lineCount, {required bool gst, required bool interstate, bool free = false}) {
   final lines = [
     for (var i = 0; i < lineCount; i++)
       MoneyLine(price: 120 + i, quantity: 1 + i % 3, looseQty: i % 2, qtyPerBox: 12, discountPct: i % 4 == 0 ? 5 : 0,
           taxRate: gst ? [5, 12, 18][i % 3] : null),
+    // A scheme's free line, then one given by hand.
+    if (free) for (var i = 0; i < 2; i++) MoneyLine(price: 0, quantity: 1, qtyPerBox: 12, taxRate: gst ? 5 : null),
   ];
   final priced = priceOrder(lines, gst: gst, discountAmount: 37);
   return Invoice.fromPriced(
@@ -28,7 +30,7 @@ Invoice vanSale(int lineCount, {required bool gst, required bool interstate}) {
     interstate: interstate,
     roundOffEnabled: true,
     items: [
-      for (var i = 0; i < lineCount; i++)
+      for (var i = 0; i < lines.length; i++)
         InvoiceItem(
           productName: 'Item $i',
           quantity: lines[i].quantity,
@@ -40,6 +42,7 @@ Invoice vanSale(int lineCount, {required bool gst, required bool interstate}) {
           taxableAmount: toRupees(priced.lines[i].taxable),
           taxAmount: toRupees(priced.lines[i].tax),
           totalPrice: toRupees(priced.lines[i].total),
+          schemeName: i == lineCount ? 'Buy 10 get 1' : null,
         ),
     ],
   );
@@ -147,8 +150,12 @@ void main() {
         closing: 350,
         balance: -20,
       );
+      // Previous / Paid / After and the settled bills, as from the statement.
+      final settled = receipt.withSettlement(statement);
+      expect([settled.previousBalance, settled.balanceAfter, settled.settled.length], [350, 200, 2]);
       for (final pdf in [
         await InvoicePdf.receipt(receipt, co, format),
+        await InvoicePdf.receipt(settled, co, format),
         await InvoicePdf.creditNote(cn, co, format),
         await InvoicePdf.statement(statement, co, format),
       ]) {
@@ -172,6 +179,16 @@ void main() {
       }
     }
 
+    for (final gst in [true, false]) {
+      test('invoice with a scheme and a hand-given free line builds: ${format.key}, gst $gst', () async {
+        final inv = vanSale(3, gst: gst, interstate: false, free: true);
+        expect([for (final i in inv.items.skip(3)) (i.isFree, i.freeLabel, i.totalPrice)],
+            [(true, 'Offer: Buy 10 get 1', 0), (true, 'Free', 0)]);
+        final pdf = await InvoicePdf.invoice(inv, co, format.value);
+        expect(String.fromCharCodes(pdf.take(4)), '%PDF');
+      });
+    }
+
     test('order slips build: ${format.key}', () async {
       final order = Order(
         shopId: 1,
@@ -182,6 +199,7 @@ void main() {
         items: [
           for (var i = 0; i < 45; i++)
             OrderItem(productId: i, productName: 'Item $i', productUnit: '', price: 10, quantity: 2, taxAmount: 1.8, totalPrice: 21.8),
+          OrderItem(productId: 99, productName: 'Free item', productUnit: '', price: 0, quantity: 1, schemeId: 3),
         ],
       );
       final pdf = await InvoicePdf.orderSlips([order, order], [1, 2], co, format.value);

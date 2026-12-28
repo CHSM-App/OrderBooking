@@ -98,16 +98,19 @@ async function assertActive(requester, companyId, listId) {
 }
 
 // The price of each unit for a shop: Map(sub_item_id -> rupees | null).
-async function unitPrices(requester, companyId, shopId, subItemIds) {
+// listId: the list to use instead of the shop's (0: unit prices).
+async function unitPrices(requester, companyId, shopId, subItemIds, listId = null) {
   if (!subItemIds.length) return new Map();
-  const req = requester.request().input('cid', sql.NVarChar(30), companyId).input('shop', sql.Int, shopId);
+  const req = requester.request().input('cid', sql.NVarChar(30), companyId).input('shop', sql.Int, shopId)
+    .input('list', sql.Int, listId);
   const names = subItemIds.map((id, i) => { req.input(`u${i}`, sql.Int, id); return `@u${i}`; });
   const r = await req.query(`
     SELECT ps.sub_item_id, ps.price, pl.adjust_pct, pli.price AS fixed_price
     FROM dbo.product_subitems ps
     JOIN dbo.products p ON p.product_id = ps.product_id AND p.company_id = @cid
     LEFT JOIN dbo.shop_details s ON s.shop_id = @shop AND s.company_id = @cid
-    LEFT JOIN order_book.price_lists pl ON pl.price_list_id = s.price_list_id AND pl.is_active = 1
+    LEFT JOIN order_book.price_lists pl ON pl.price_list_id = COALESCE(@list, s.price_list_id)
+      AND pl.company_id = @cid AND pl.is_active = 1
     LEFT JOIN order_book.price_list_items pli ON pli.price_list_id = pl.price_list_id AND pli.sub_item_id = ps.sub_item_id
     WHERE ps.sub_item_id IN (${names.join(',')})`);
   return new Map(r.recordset.map(u => [u.sub_item_id, listPrice(u.price, u.adjust_pct, u.fixed_price)]));

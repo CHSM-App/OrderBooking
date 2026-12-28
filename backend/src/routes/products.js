@@ -7,7 +7,7 @@ const { GST_RATES } = require('../lib/money');
 const router = express.Router();
 
 router.get('/', async (req, res) => {
-  res.json(await products.list(req.user.company_id));
+  res.json(await products.list(req.user.company_id, req.user.kind === 'employee' ? req.user.id : null));
 });
 
 router.get('/report', requireRole('admin'), async (req, res) => {

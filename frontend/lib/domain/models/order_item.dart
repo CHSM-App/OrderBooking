@@ -69,6 +69,11 @@ class OrderItem {
   @JsonKey(name: 'list_price', includeToJson: false)
   final double? listPrice;
 
+  /// The trade scheme that set this line (its free goods or its discount).
+  /// A price-0 line without one was given free by hand.
+  @JsonKey(name: 'scheme_id', includeToJson: false)
+  final int? schemeId;
+
   OrderItem({
     this.productName,
     this.measuringUnit,
@@ -87,8 +92,12 @@ class OrderItem {
     this.taxAmount,
     this.hsnCode,
     this.listPrice,
+    this.schemeId,
     double? totalPrice,
   }) : totalPrice = totalPrice ?? price * quantity;
+
+  /// A free line (a scheme's or given by hand) is price 0.
+  bool get isFree => price == 0;
 
   /// "2 box + 3 pcs", "2 box", "5 pcs", or just "2" for a product without a box size.
   String get quantityLabel {

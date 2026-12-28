@@ -51,6 +51,29 @@ void main() {
     expect(got.every((o) => o.items.length == 1), isTrue);
   });
 
+  test('the price list and a line\'s scheme round-trip; a merge takes the server\'s list', () async {
+    final dao = OfflineOrderDao();
+    Order priced(int? listId) => Order(
+          serverOrderId: 900003,
+          employeeId: 1,
+          shopId: 7,
+          orderDate: '2026-12-01T10:00:00',
+          companyId: _company,
+          priceListId: listId,
+          items: [
+            OrderItem(productId: 1, productUnit: 'g', price: 10, quantity: 1),
+            OrderItem(productId: 1, productUnit: 'g', price: 0, quantity: 1, schemeId: 5),
+          ],
+        );
+    await dao.mergeServerOrders([priced(3)]);
+    var o = (await dao.fetchCachedCompanyOrders(_company)).single;
+    expect([o.priceListId, o.items[0].schemeId, o.items[1].schemeId, o.items[1].isFree], [3, null, 5, true]);
+
+    await dao.mergeServerOrders([priced(null)]);
+    o = (await dao.fetchCachedCompanyOrders(_company)).single;
+    expect(o.priceListId, isNull);
+  });
+
   test('replacing the admin cache drops the old orders and their lines', () async {
     final dao = OfflineOrderDao();
     await dao.mergeServerOrders([_order(900001, lines: 2)]);

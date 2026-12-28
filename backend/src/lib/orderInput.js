@@ -1,7 +1,7 @@
 // The order body the app sends (its Order model), checked and normalized.
 // Shared by POST /api/orders and POST /api/quotations. Client totals are
 // ignored: the server prices with src/lib/money.js. New fields (loose_qty,
-// discounts, notes) are optional, so older app versions keep working.
+// discounts, notes, price_list_id) are optional, so older app versions keep working.
 const v = require('./validate');
 
 // A % and a ₹ discount on the same line or order is ambiguous: refuse it.
@@ -18,6 +18,7 @@ function parse(b) {
     v.money(b.discount_amount, 'discount_amount'),
     oneDiscount(b, 'order'),
     v.str(b.notes, 'notes', { max: 500 }),
+    v.int(b.price_list_id, 'price_list_id', { min: 0, max: 2147483647 }),
     v.arr(items, 'items', { min: 1, max: 200 }),
     ...(Array.isArray(items) ? items.flatMap((it, i) => [
       v.id(it.product_id, `items[${i}].product_id`, { required: true }),
@@ -37,6 +38,8 @@ function parse(b) {
     discount_pct: num0(b.discount_pct),
     discount_amount: num0(b.discount_amount),
     notes: v.blankToNull(b.notes),
+    // Absent: the shop's list; 0: unit prices (orders.priceLines).
+    price_list_id: v.isBlank(b.price_list_id) ? null : Number(b.price_list_id),
     items: items.map(it => ({
       product_id: Number(it.product_id),
       sub_item_id: v.isBlank(it.sub_item_id) ? null : Number(it.sub_item_id),

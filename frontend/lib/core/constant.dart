@@ -1,5 +1,5 @@
-const String baseUrl = 'https://retailpulse.vengurlatech.com/';
-// const String baseUrl = 'http://192.168.1.2:8000/';
+// const String baseUrl = 'https://retailpulse.vengurlatech.com/';
+const String baseUrl = 'http://192.168.1.10:8000/';
 
 
 
@@ -12,3 +12,8 @@ const String appVersion = '1.0.3';
 /// quotations, GST returns, expense claims):
 /// their menu entries are hidden while false. The screens and APIs still work.
 const bool showUnfinishedFeatures = false;
+
+
+
+
+

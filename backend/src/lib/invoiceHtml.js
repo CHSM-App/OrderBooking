@@ -54,6 +54,9 @@ const dmy = d => {
   return `${day}-${m}-${y}`;
 };
 const unitLabel = i => (i.available_unit == null ? '' : `${Number(i.available_unit)} ${i.measuring_unit || ''}`.trim());
+// A price-0 line was given free: by a scheme or by hand (the app's InvoiceItem.freeLabel).
+const isFree = i => toPaise(i.price) === 0;
+const freeLabel = i => (i.scheme_name ? `Offer: ${i.scheme_name}` : 'Free');
 function qtyLabel(i) {
   if (!i.qty_per_box) return String(i.quantity);
   if (!i.loose_qty) return `${i.quantity} box`;
@@ -119,11 +122,12 @@ function renderInvoice({ paper, inv, co, logo }) {
   // A5: Item, Qty, Rate, Disc, GST %, Amount.
   const cols = [
     !a5 && ['Sr', (i, n) => n + 1],
-    ['Item', i => esc(`${i.product_name || ''}${unitLabel(i) ? ` ${unitLabel(i)}` : ''}`), 'item'],
+    ['Item', i => esc(`${i.product_name || ''}${unitLabel(i) ? ` ${unitLabel(i)}` : ''}`)
+      + (isFree(i) ? `<br/><small>${esc(freeLabel(i))}</small>` : ''), 'item'],
     !a5 && gst && ['HSN', i => esc(i.hsn_code || '')],
     ['Qty', i => qtyLabel(i), 'r'],
     showMrp && ['MRP', i => (i.mrp == null ? '' : amt(i.mrp)), 'r'],
-    ['Rate', i => amt(i.price), 'r'],
+    ['Rate', i => (isFree(i) ? 'FREE' : amt(i.price)), 'r'],
     anyDisc && ['Disc', i => (Number(i.discount_amount) > 0 ? amt(i.discount_amount) : ''), 'r'],
     !a5 && gst && ['Taxable', i => amt(i.taxable_amount), 'r', 'taxable_amount'],
     gst && ['GST %', i => rate(i.tax_rate), 'r'],
@@ -256,13 +260,20 @@ function shell(paper, title, body) {
 </html>`;
 }
 
-const MODE_LABEL = { cash: 'Cash', upi: 'UPI', cheque: 'Cheque', bank: 'Bank transfer', other: 'Other' };
+const MODE_LABEL = { cash: 'Cash', upi: 'UPI', card: 'Card', cheque: 'Cheque', bank: 'Bank transfer', other: 'Other' };
 
-// GET /r/:token. rc: a receipts row with tenders (services/receipts.js).
+// GET /r/:token. rc: a receipts row with tenders and, when known, the
+// settlement (previous_balance, balance_after, settled; ledger.settlement).
 function renderReceipt({ paper, rc, co, logo }) {
   const cancelled = rc.status === 'cancelled';
   const rows = rc.tenders.map(t => `<tr><td>${MODE_LABEL[t.mode] || esc(t.mode)}</td>
     <td>${esc(t.reference || '')}${t.cheque_date ? ` (${dmy(t.cheque_date)})` : ''}</td><td class="r">${amt(t.amount)}</td></tr>`).join('');
+  const has = rc.previous_balance != null;
+  const modes = [...new Set(rc.tenders.map(t => MODE_LABEL[t.mode] || t.mode))].join(', ');
+  const settled = rc.settled?.length ? `<table class="grid"><thead><tr><th colspan="5">Settled invoices</th></tr>
+    <tr><th>Invoice</th><th>Date</th><th class="r">Bill</th><th class="r">Paid</th><th class="r">Due</th></tr></thead>
+    <tbody>${rc.settled.map(s => `<tr><td>${esc(s.no)}</td><td>${s.date ? dmy(s.date) : ''}</td><td class="r">${amt(s.bill)}</td>
+      <td class="r">${amt(s.paid)}</td><td class="r">${amt(s.due)}</td></tr>`).join('')}</tbody></table>` : '';
   return shell(paper, `Payment Receipt ${rc.receipt_no}`, `
   <h1>Payment Receipt</h1>
   ${cancelled ? `<div class="cancel">CANCELLED${rc.cancel_reason ? `: ${esc(rc.cancel_reason)}` : ''}</div>` : ''}
@@ -273,8 +284,12 @@ function renderReceipt({ paper, rc, co, logo }) {
   <div class="sum">
     <div class="words"><div class="k">Amount in words</div><div class="v">${amountToWords(rc.total)}</div>
       ${rc.notes ? `<div class="k">Notes</div><div>${esc(rc.notes)}</div>` : ''}</div>
-    <div class="tot">${tr('Total received', money(rc.total), true)}</div>
+    <div class="tot">${has ? `
+      ${tr('Previous balance', money(rc.previous_balance))}
+      ${tr(`Paid${modes ? ` (${esc(modes)})` : ''}`, `- ${money(rc.total)}`)}
+      ${tr('Balance after', money(rc.balance_after), true)}` : tr('Total received', money(rc.total), true)}</div>
   </div>
+  ${settled}
   <div class="foot"><div></div>${signature(co)}</div>`);
 }
 

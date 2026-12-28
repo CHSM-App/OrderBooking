@@ -1,4 +1,6 @@
 import 'package:json_annotation/json_annotation.dart';
+import 'package:order_booking_app/core/money.dart' show toPaise, toRupees;
+import 'package:order_booking_app/core/settle.dart';
 
 part 'ledger.g.dart';
 
@@ -20,6 +22,22 @@ class ReceiptTender {
   Map<String, dynamic> toJson() => _$ReceiptTenderToJson(this);
 }
 
+/// A bill a receipt settled (rupees): its amount, what this payment paid and
+/// what is left. [date] is null for an undated opening balance.
+@JsonSerializable()
+class SettledBill {
+  final String no;
+  final String? date;
+  final double bill;
+  final double paid;
+  final double due;
+
+  const SettledBill({required this.no, this.date, required this.bill, required this.paid, required this.due});
+
+  factory SettledBill.fromJson(Map<String, dynamic> json) => _$SettledBillFromJson(json);
+  Map<String, dynamic> toJson() => _$SettledBillToJson(this);
+}
+
 const tenderModes = {'cash': 'Cash', 'upi': 'UPI', 'card': 'Card', 'cheque': 'Cheque', 'bank': 'Bank transfer', 'other': 'Other'};
 
 @JsonSerializable(explicitToJson: true)
@@ -34,6 +52,11 @@ class Receipt {
   final int shopId;
   @JsonKey(name: 'shop_name')
   final String? shopName;
+  /// The shop's numbers, for sending it to WhatsApp (not sent back).
+  @JsonKey(name: 'shop_mobile', includeToJson: false)
+  final String? shopMobile;
+  @JsonKey(name: 'shop_whatsapp', includeToJson: false)
+  final String? shopWhatsapp;
   @JsonKey(name: 'emp_name')
   final String? empName;
   final double total;
@@ -46,6 +69,15 @@ class Receipt {
   final String? receiptToken;
   @JsonKey(defaultValue: <ReceiptTender>[])
   final List<ReceiptTender> tenders;
+  /// What the shop owed before and after this payment (negative: an
+  /// advance), and the bills it settled. From GET api/receipts/:id, or
+  /// [withSettlement]; null when neither had the account.
+  @JsonKey(name: 'previous_balance')
+  final double? previousBalance;
+  @JsonKey(name: 'balance_after')
+  final double? balanceAfter;
+  @JsonKey(defaultValue: <SettledBill>[])
+  final List<SettledBill> settled;
 
   const Receipt({
     required this.receiptId,
@@ -53,6 +85,8 @@ class Receipt {
     required this.receiptDate,
     required this.shopId,
     this.shopName,
+    this.shopMobile,
+    this.shopWhatsapp,
     this.empName,
     required this.total,
     this.notes,
@@ -60,11 +94,54 @@ class Receipt {
     this.cancelReason,
     this.receiptToken,
     this.tenders = const [],
+    this.previousBalance,
+    this.balanceAfter,
+    this.settled = const [],
   });
 
   bool get isCancelled => status == 'cancelled';
   /// Its methods, e.g. "Cash + UPI".
   String get modes => tenders.map((t) => tenderModes[t.mode] ?? t.mode).join(' + ');
+
+  /// This receipt with its settlement worked out from [s], the shop's
+  /// statement loaded before the payment (a field receipt is queued offline,
+  /// so the server can't give it). Entries as the server builds them
+  /// (services/ledger.js): the opening balance first, then the rows.
+  Receipt withSettlement(ShopStatement s) {
+    final opening = toPaise(s.opening);
+    final r = settle([
+      if (opening != 0)
+        SettleEntry(
+          no: 'Opening balance',
+          date: s.shop['opening_balance_date'] as String?,
+          debit: opening > 0 ? opening : 0,
+          credit: opening < 0 ? -opening : 0,
+        ),
+      for (final e in s.rows) SettleEntry(no: e.no, date: e.date, debit: toPaise(e.debit), credit: toPaise(e.credit)),
+    ], toPaise(total));
+    return Receipt(
+      receiptId: receiptId,
+      receiptNo: receiptNo,
+      receiptDate: receiptDate,
+      shopId: shopId,
+      shopName: shopName,
+      shopMobile: shopMobile,
+      shopWhatsapp: shopWhatsapp,
+      empName: empName,
+      total: total,
+      notes: notes,
+      status: status,
+      cancelReason: cancelReason,
+      receiptToken: receiptToken,
+      tenders: tenders,
+      previousBalance: toRupees(r.previous),
+      balanceAfter: toRupees(r.after),
+      settled: [
+        for (final b in r.rows)
+          SettledBill(no: b.no, date: b.date, bill: toRupees(b.bill), paid: toRupees(b.paid), due: toRupees(b.due)),
+      ],
+    );
+  }
 
   factory Receipt.fromJson(Map<String, dynamic> json) => _$ReceiptFromJson(json);
   Map<String, dynamic> toJson() => _$ReceiptToJson(this);

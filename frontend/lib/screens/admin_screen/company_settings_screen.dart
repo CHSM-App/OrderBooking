@@ -7,6 +7,7 @@ import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/domain/models/company_settings.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
+import 'package:order_booking_app/screens/printer_settings_screen.dart';
 
 const _kOrange = Color(0xFFFF8C42);
 
@@ -200,6 +201,10 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
                 _field('email', 'Email', keyboard: TextInputType.emailAddress),
                 _field('fssai', 'FSSAI licence no.', keyboard: TextInputType.number,
                     validator: (v) => v!.isEmpty || RegExp(r'^\d{14}$').hasMatch(v) ? null : '14 digits'),
+                // Also drives the payment QR in the app bar.
+                _field('upi', 'UPI ID', keyboard: TextInputType.emailAddress, validator: (v) => v!.isEmpty
+                    ? (_showUpiQr ? 'Needed for the QR' : null)
+                    : (RegExp(r'^[a-zA-Z0-9._-]{2,64}@[a-zA-Z][a-zA-Z0-9.]{1,30}$').hasMatch(v) ? null : 'e.g. shopname@okhdfcbank')),
               ]),
 
               _Section('GST', [
@@ -228,7 +233,7 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
               ]),
 
               _Section('Stock', [
-                _switch('Track stock', 'Stock goes down when goods are sold.', _inventory,
+                _switch('Godown stock', 'Stock goes down when goods are sold. Off: with van sales on, only van stock is kept.', _inventory,
                     (v) => setState(() { _inventory = v; if (!v) _batches = false; })),
                 _switch('Batches and expiry', 'Sell the batch that expires first.', _batches,
                     _inventory ? (v) => setState(() => _batches = v) : null),
@@ -270,7 +275,6 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
                 _check('Terms', _showTerms, (v) => _showTerms = v),
                 if (_showTerms) _field('terms', 'Terms text', max: 500, lines: 3),
                 _check('UPI payment QR', _showUpiQr, (v) => _showUpiQr = v),
-                _field('upi', 'UPI ID', validator: (v) => _showUpiQr && v!.isEmpty ? 'Needed for the QR' : null),
                 _check('Bank details', _showBank, (v) => _showBank = v),
                 if (_showBank) ...[
                   _field('acName', 'Account name', max: 100),
@@ -279,6 +283,14 @@ class _CompanySettingsScreenState extends ConsumerState<CompanySettingsScreen> {
                   _field('branch', 'Branch', max: 100),
                   _field('ifsc', 'IFSC', caps: true, max: 11),
                 ],
+                // Per device, not saved with the company.
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.print_outlined),
+                  title: const Text('Thermal printer on this device'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrinterSettingsScreen())),
+                ),
               ]),
             ],
           ),

@@ -38,6 +38,7 @@ class EmployeePortalApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: navigatorKey, // the interceptor's sign-out and the phone-numbers prompt use it
       title: 'Order Portal',
       debugShowCheckedModeBanner: false,
           builder: (context, child) {

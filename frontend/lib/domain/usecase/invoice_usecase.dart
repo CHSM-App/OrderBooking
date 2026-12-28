@@ -15,6 +15,7 @@ class InvoiceUsecase {
   Future<void> markPrinted(int invoiceId) => repository.markPrinted(invoiceId);
   Future<void> releaseSeries(int employeeId) => repository.releaseSeries(employeeId);
   Future<VanSeries> refreshSeries() => repository.refreshSeries();
+  Future<void> claimSeries() => repository.claimSeries();
   Future<String> takeNextNumber([String kind = 'invoice']) => repository.takeNextNumber(kind);
   Future<void> queueVanSale(QueuedInvoice invoice) => repository.queueVanSale(invoice);
   Future<int> syncVanSales() => repository.syncVanSales();

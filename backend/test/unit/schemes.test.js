@@ -60,6 +60,13 @@ test('free goods: whole sets, same unit or another; a missing free unit adds not
   assert.equal(run([line({ quantity: 10 })], [other]).lines.length, 1);
 });
 
+test('free goods: a price-0 line (given free by hand) earns nothing', () => {
+  const same = scheme({ kind: 'free', buy_qty: 10, free_qty: 1 });
+  const r = run([line({ quantity: 25, price: 0 })], [same]);
+  assert.equal(r.lines.length, 1);
+  assert.deepEqual(r.applied, []);
+});
+
 test('order value slab: on gross before discounts, replaces the typed order discount', () => {
   const s = scheme({ kind: 'value_pct', sub_item_id: null, slabs: [{ min: 1000, pct: 1 }, { min: 5000, pct: 2.5 }] });
   const r = run([line({ quantity: 60, discount_pct: 10 })], [s], { discount_amount: 100 });

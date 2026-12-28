@@ -37,6 +37,9 @@ class ShopImpl implements ShopRepository {
       'region_id': shop.regionId,
       'gstin': shop.gstin,
       'pincode': shop.pincode,
+      'whatsapp_no': shop.whatsappNo,
+      'fssai_no': shop.fssaiNo,
+      'licence_no': shop.licenceNo,
       'credit_limit': shop.creditLimit,
       'opening_balance': shop.openingBalance,
       'opening_balance_date': shop.openingBalanceDate,
@@ -75,6 +78,9 @@ class ShopImpl implements ShopRepository {
             shop.type,
             shop.gstin,
             shop.pincode,
+            shop.whatsappNo,
+            shop.fssaiNo,
+            shop.licenceNo,
             _fileFromPath(shop.shopSelfie),
           );
 

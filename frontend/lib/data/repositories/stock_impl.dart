@@ -30,6 +30,20 @@ class StockImpl implements StockRepository {
       });
 
   @override
+  Future<List<Map<String, dynamic>>> vans() async =>
+      [for (final v in (await api.getVans()) as List) Map<String, dynamic>.from(v as Map)];
+
+  @override
+  Future<StockBook> vanBook(int empId, String date) => api.getVanBook(empId, {'date': date});
+
+  @override
+  Future<void> vanMove(int empId, String mode, Map<int, int> lines, {String? note}) => api.moveVanStock(empId, {
+        'mode': mode,
+        'lines': [for (final e in lines.entries) {'sub_item_id': e.key, 'qty': e.value}],
+        if (note != null && note.isNotEmpty) 'note': note,
+      });
+
+  @override
   Future<List<Purchase>> purchases(Map<String, dynamic> query) => api.getPurchases(query);
 
   @override

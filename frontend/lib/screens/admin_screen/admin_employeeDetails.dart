@@ -77,13 +77,15 @@ class _EmployeeDetailsPageState extends ConsumerState<EmployeeDetailsPage> {
     }
   }
 
-  // The SO's van series is tied to one phone; a new phone needs it released.
+  // The SO's phone numbering (van sales, and receipts for payments taken in
+  // the field) is tied to one phone; a new phone, or a reinstall, needs it released.
   Future<void> _releaseVanSeries() async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Release van series?'),
-        content: const Text('Do this when the SO changes phone. Make sure the old phone has synced its van sales first.'),
+        title: const Text('Release phone?'),
+        content: const Text('Do this when the SO changes phone or reinstalls the app. Make sure the old phone has '
+            'synced its van sales and payments first, or their numbers can repeat.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Release')),
@@ -94,7 +96,7 @@ class _EmployeeDetailsPageState extends ConsumerState<EmployeeDetailsPage> {
     try {
       await ref.read(invoiceProvider.notifier).releaseSeries(widget.empId);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Van series released'), backgroundColor: MinimalTheme.successGreen));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Phone released: the SO can sign in on the new phone now'), backgroundColor: MinimalTheme.successGreen));
       }
     } catch (e) {
       if (mounted) {
@@ -714,10 +716,10 @@ class _EmployeeDetailsPageState extends ConsumerState<EmployeeDetailsPage> {
     onPressed: _editEmployee,
   ),
 
-  // Van sales: free the SO's series so another phone can use it.
-  if (ref.watch(settingsProvider).vanSalesEnabled)
-    IconButton(
-      tooltip: 'Release van series',
+  // Free the SO's phone numbering so another phone can use it (payments
+  // taken in the field number from the phone even with van sales off).
+  IconButton(
+      tooltip: 'Release phone',
       icon: const Icon(Icons.phonelink_erase_outlined, color: Colors.white),
       onPressed: _releaseVanSeries,
     ),

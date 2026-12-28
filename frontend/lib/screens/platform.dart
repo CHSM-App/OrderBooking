@@ -1,12 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/core/network/dio_provider.dart';
+import 'package:order_booking_app/domain/models/company_settings.dart';
+import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
+import 'package:order_booking_app/services/print/invoice_pdf.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 // Platform pieces (FEATURE_PLAN Phase 7): the update gate, terms acceptance,
@@ -204,6 +213,89 @@ class InboxBell extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// The app bar's payment QR; shows once the company has a UPI ID.
+class UpiQrButton extends ConsumerWidget {
+  const UpiQrButton({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final co = ref.watch(settingsProvider);
+    if ((co.upiId ?? '').isEmpty) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: 'Payment QR',
+      icon: const Icon(Icons.qr_code_2_rounded, size: 26, color: Colors.white),
+      onPressed: () => showModalBottomSheet(context: context, builder: (_) => _UpiQrSheet(co)),
+    );
+  }
+}
+
+class _UpiQrSheet extends StatefulWidget {
+  final CompanySettings co;
+  const _UpiQrSheet(this.co);
+
+  @override
+  State<_UpiQrSheet> createState() => _UpiQrSheetState();
+}
+
+class _UpiQrSheetState extends State<_UpiQrSheet> {
+  late final Future<Uint8List> _png = InvoicePdf.upiQrPng(widget.co);
+
+  Future<void> _share() async {
+    final file = File(p.join((await getTemporaryDirectory()).path, 'upi-qr.png'));
+    await file.writeAsBytes(await _png, flush: true);
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile(file.path, mimeType: 'image/png')],
+      text: 'Pay ${widget.co.companyName ?? ''} by UPI: ${widget.co.upiId}',
+    ));
+  }
+
+  Future<void> _download() async {
+    final png = await _png;
+    final path = await FilePicker.platform.saveFile(fileName: 'upi-qr.png', type: FileType.image, bytes: png);
+    if (path == null) return;
+    // Mobile writes the bytes itself; desktop only picks the path.
+    if (!File(path).existsSync()) await File(path).writeAsBytes(png);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('QR saved')));
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: FutureBuilder<Uint8List>(
+            future: _png,
+            builder: (_, snap) => Column(mainAxisSize: MainAxisSize.min, children: [
+              if (snap.hasError)
+                const Padding(padding: EdgeInsets.all(32), child: Text('Could not make the QR'))
+              else if (!snap.hasData)
+                const Padding(padding: EdgeInsets.all(48), child: CircularProgressIndicator())
+              else
+                ConstrainedBox(constraints: const BoxConstraints(maxHeight: 360), child: Image.memory(snap.data!)),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: snap.hasData ? _download : null,
+                    icon: const Icon(Icons.download_rounded),
+                    label: const Text('Download'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: _kOrange),
+                    onPressed: snap.hasData ? _share : null,
+                    icon: const Icon(Icons.share_rounded),
+                    label: const Text('Share'),
+                  ),
+                ),
+              ]),
+            ]),
+          ),
+        ),
+      );
 }
 
 /// The SO's and ASM's inbox page.

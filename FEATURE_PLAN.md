@@ -626,6 +626,62 @@ The CGST/SGST vs IGST split happens at invoice time (Phase 2).
   - A waiting order cannot be invoiced or delivered (`APPROVAL_PENDING`). Rejecting cancels it.
   - Admin orders and accepted online orders skip approval, and so do van sales, which are invoiced at the shop.
   - App: "Orders to approve", plus Approve and Reject on the order screen. The SO is told through the inbox. No push (see Phase 7).
+- Van stock (migration `039_van_stock`, `services/vanStock.js`, `/api/van-stock`):
+  - What is on each field user's vehicle, as an append-only `van_stock_movements` ledger. A van's stock is `SUM(qty)`, so what is left carries into the next day with no closing step; the admin only adds the top-up.
+  - Part of the company stock: `stock_qty` stays the total and the godown holds the total less the vans' positive balances. Office invoices and a godown count see only the godown. A van sold below zero (offline) holds nothing.
+  - The admin loads (refused with `STOCK_SHORT` when the godown has less), unloads and counts a van. A van count also corrects the company stock, since goods missing from a van are gone.
+  - A van is tracked from its first load. After that its van sales take from it, restocked returns at the shop go back on it, and cancelling either reverses its rows. Office credit notes and dispatch short deliveries go to the godown.
+  - The SO's catalogue (`GET /api/products`) reports their van's stock as `stock_qty`, so the order form's "In stock" and over-stock warning are about the van.
+  - App: a Vans icon on the Stock screen (vans list, a day sheet with Opening / In / Out / Closing, and Load / Unload / Count for many units at once); "My van stock" in the SO profile. Stock rows show what is on vans.
+  - Not built: the phone does not lower its cached van stock after each sale (it refreshes with the catalogue), batches are not tracked per van, and there is no vehicle number on the stock.
+
+## Phase 10: Free items, receipt settlement, WhatsApp, thermal printing, price list per order
+
+**As built:**
+- **Free items by hand:**
+  - Anyone booking an order (admin or field staff) can "Add free item" on the order form. It becomes its own line, with price 0 and no discounts.
+  - **A price-0 line is a free line.** There is no `is_free` column. `scheme_id` set means it came from a scheme; null means it was added by hand.
+  - The server never re-prices a price-0 line, even when staff can't edit prices, and a free line earns no scheme free goods (`lib/schemes.js`, `core/schemes.dart`).
+  - App DB v19 marks old cached price-0 lines as scheme lines (`scheme_id = 0`), so a held line isn't doubled.
+- **How free lines print:** every bill (A4/A5, the `/i/:token` page, thermal) shows `FREE` in the Rate column and `Offer: <scheme>` or `Free` under the item.
+- **Price list per order:**
+  - The order form and van sale have a price-list chip ("Unit price" plus the company's lists). It defaults to the shop's list and also shows when staff can't edit prices.
+  - `price_list_id` is sent on orders, quotations and van sales. Absent means the shop's list, 0 means unit prices, and an id must be an active list of the company. A bad id quietly falls back and is never a 4xx.
+  - It is stored as `orders.price_list_id` (migration `040_order_price_list`).
+- **Receipt settlement:**
+  - `lib/settle.js` is mirrored in `core/settle.dart`, and both run `test/unit/settle_cases.json`.
+  - It pays the shop's earlier credits oldest first, then this payment. The result is Previous balance, Paid and Balance after, plus a "Settled invoices" table (Invoice, Date, Bill, Paid, Due).
+  - It is computed on read for `GET /api/receipts/:id` and `/r/:token` (`ledger.settlement`). A field receipt queued offline works it out from the shop's statement when that has loaded, and prints without the block otherwise.
+  - Orders' `created_at` is in India time while the other documents' is UTC, so `ENTRIES_SQL` shifts orders by −330 minutes.
+- **WhatsApp:**
+  - **Android:** the PDF goes straight into the shop's chat. The `retailpulse/native` channel `sendPdf` uses `ACTION_SEND` to com.whatsapp, then com.whatsapp.w4b, with the `jid` extra, through the existing FileProvider. If WhatsApp ignores the jid, it opens its own chat picker.
+  - **Elsewhere, or when that fails:** wa.me with the message and the public link.
+  - **Phone:** `whatsapp_no`, else `mobile_no` (`services/whatsapp.dart`). Invoices return `buyer_whatsapp` and receipts `shop_mobile` / `shop_whatsapp` for this.
+- **After Collect payment:** the receipt prints (straight to the saved thermal printer, else the preview), then goes to the shop's WhatsApp. A van sale prints the same way.
+- **Thermal printing (58 / 80 mm):**
+  - The layout is a roll PDF (`services/print/thermal_pdf.dart`, one `pw.Page` with infinite height, after Vittam's bill and settlement layouts). `Printing.raster` renders it at 203 dpi, and it is thresholded to 1-bit and sent as ESC/POS `GS v 0` bands, then feed and cut, never `ESC @` (`services/print/thermal_printer.dart`).
+  - **Connections:** Bluetooth classic (`print_bluetooth_thermal`, Android), LAN `host:9100`, Windows USB (RAW spooler through win32), and Android USB OTG (a Kotlin `UsbManager` bridge on the same channel; the printer is saved as `vendorId:productId`).
+  - The printer is set per device, under Printer in the SO profile and in company settings. The preview offers 58 mm and 80 mm next to A4/A5, plus "Thermal print" and "WhatsApp".
+  - Not built:
+    - the logo on thermal (a colour logo thresholds to a black blob; it needs dithering);
+    - `flutter_thermal_printer` (it clashes with the pinned `pdf`, `printing` and `excel`);
+    - Bluetooth on Windows and iOS.
+
+- **Van stock without the godown** (migration 039 work):
+  - Van stock needs van sales, not the Stock switch (now labelled "Godown stock").
+  - With the godown off, any unit can go on a van, with no opening stock and no godown check. Loads, unloads, counts, van sales and returns at the shop move only the van. Office invoices, purchases and stock counts move nothing, and `stock_qty` stays as it was.
+  - The SO's catalogue shows their loaded van's figure; nobody else sees a stock figure.
+  - In the app, the admin opens "Van stock" from the profile, and the SO opens "My van stock".
+  - A field user can load, unload and count their own van; another van's is a 404. The same godown rules apply.
+    - Their load sheet lists units from their catalogue, because `/api/stock` (costs and values) stays admin-only.
+    - It shows no godown figure.
+    - The audit log records who made each move.
+
+- **Phone numbering without the dead end:**
+  - On Android the phone's id is `android:<ANDROID_ID>`, which outlives a reinstall or cleared data. A phone that already had an id keeps it.
+  - When the series is on another phone, the app asks "Use this phone for bill numbers?" at the moment it needs a number. This applies to a van sale, a payment and a return.
+  - Accepting calls `POST /api/invoices/series/claim`. It is audited as `invoice.series_release`, and the admins get an inbox note. The admin's "Release phone" still works.
+  - `MaterialApp` now gets the global `navigatorKey`. It was never attached, so the interceptor's sign-out on an expired session didn't work either.
 
 **Later, not in this plan:** e-invoice (IRN) and e-way bill. These are needed by distributors with turnover over ₹5 Cr and for goods movements over ₹50k. Start with a JSON export for upload to the government portal; connect a GST provider's API later.
 

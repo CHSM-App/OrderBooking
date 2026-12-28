@@ -32,6 +32,7 @@ class OfflineOrderDao {
         'cancel_reason': o.cancelReason,
         'invoice_id': o.invoiceId,
         'paid_amount': o.paidAmount,
+        'price_list_id': o.priceListId,
         'created_at': DateTime.now().toIso8601String(),
       };
 
@@ -53,6 +54,7 @@ class OfflineOrderDao {
         'tax_rate': i.taxRate,
         'tax_amount': i.taxAmount,
         'order_item_id': i.orderItemId,
+        'scheme_id': i.schemeId,
       };
 
   /// An order taken on this device, queued until it syncs.
@@ -155,6 +157,7 @@ class OfflineOrderDao {
             'subtotal': o.subtotal,
             'discount_total': o.discountTotal,
             'tax_amount': o.taxAmount,
+            'price_list_id': o.priceListId,
           },
           where: 'server_order_id = ?',
           whereArgs: [serverOrderId],
@@ -264,6 +267,7 @@ class OfflineOrderDao {
           cancelReason: row['cancel_reason'] as String?,
           invoiceId: row['invoice_id'] as int?,
           paidAmount: (row['paid_amount'] as num?)?.toDouble(),
+          priceListId: row['price_list_id'] as int?,
         ),
       );
     }
@@ -288,6 +292,7 @@ class OfflineOrderDao {
       taxRate: (row['tax_rate'] as num?)?.toDouble(),
       taxAmount: (row['tax_amount'] as num?)?.toDouble(),
       orderItemId: row['order_item_id'] as int?,
+      schemeId: row['scheme_id'] as int?,
     );
   }
 

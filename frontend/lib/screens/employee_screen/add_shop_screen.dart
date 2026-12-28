@@ -59,6 +59,9 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
   final _otpController = TextEditingController();
   final _pincodeController = TextEditingController();
   final _gstinController = TextEditingController();
+  final _whatsappController = TextEditingController();
+  final _fssaiController = TextEditingController();
+  final _licenceController = TextEditingController();
 
   // ✅ Only store the selected regionId, not the Region object
   bool _isSaving = false;
@@ -96,6 +99,9 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
       _addressController.text = shop.address ?? '';
       _ownerNameController.text = shop.ownerName ?? '';
       _phoneController.text = shop.mobileNo ?? '';
+      _whatsappController.text = shop.whatsappNo ?? '';
+      _fssaiController.text = shop.fssaiNo ?? '';
+      _licenceController.text = shop.licenceNo ?? '';
       _existingSelfiePath = shop.shopSelfie;
       if (_existingSelfiePath != null) {
         _existingSelfieFileAvailable =
@@ -130,15 +136,9 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
       return;
     }
 
+    // Optional: the photo can be added later.
     final selfiePath = _selfieFile?.path ?? _existingSelfiePath;
-    if (selfiePath == null || selfiePath.isEmpty) {
-      if (mounted) {
-        _showErrorSnackbar(
-            '${_entityTitle} selfie is required to save the ${_entityTitleLower}.');
-      }
-      if (mounted) setState(() => _isSaving = false);
-      return;
-    }
+    String? blankToNull(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
 
     final shopName = _capitalizeFirst(_shopNameController.text);
     final ownerName = _capitalizeFirst(_ownerNameController.text);
@@ -160,6 +160,9 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
       // The server checks the GSTIN's checksum and takes the state from it.
       pincode: _pincodeController.text.trim().isEmpty ? null : _pincodeController.text.trim(),
       gstin: _gstinController.text.trim().isEmpty ? null : _gstinController.text.trim().toUpperCase(),
+      whatsappNo: blankToNull(_whatsappController),
+      fssaiNo: blankToNull(_fssaiController),
+      licenceNo: blankToNull(_licenceController),
     );
 
     try {
@@ -604,6 +607,18 @@ Future<void> _pickSelfieFromCamera() async {
                                   : 'Invalid GSTIN. Check the 15 characters.'),
                           const SizedBox(height: 14),
                         ],
+                        _buildTextField(
+                            controller: _fssaiController,
+                            label: "FSSAI Number",
+                            keyboardType: TextInputType.number,
+                            maxLength: 14,
+                            optionalCheck: (v) => RegExp(r'^\d{14}$').hasMatch(v) ? null : 'FSSAI number must be 14 digits'),
+                        const SizedBox(height: 14),
+                        _buildTextField(
+                            controller: _licenceController,
+                            label: "Licence Number",
+                            maxLength: 50,
+                            optionalCheck: (_) => null),
 
                         /// ✅ FIXED REGION DROPDOWN
                         /* regionState.when(
@@ -682,9 +697,17 @@ Future<void> _pickSelfieFromCamera() async {
                         const SizedBox(height: 14),
                         _buildTextField(
                           controller: _phoneController,
-                          label: "Phone Number",
+                          label: "Calling Number",
                           keyboardType: TextInputType.number,
                           maxLength: 10,
+                        ),
+                        const SizedBox(height: 14),
+                        _buildTextField(
+                          controller: _whatsappController,
+                          label: "WhatsApp Number",
+                          keyboardType: TextInputType.number,
+                          maxLength: 10,
+                          optionalCheck: (v) => v.length < 10 ? "Enter valid WhatsApp number" : null,
                         ),
                         // const SizedBox(height: 10),
                         // Align(
@@ -738,7 +761,7 @@ Future<void> _pickSelfieFromCamera() async {
                     const SizedBox(height: 30),
 
                     _buildCard(
-                      title: "$_entityTitle Selfie",
+                      title: "$_entityTitle Selfie (optional)",
                       children: [
                         (_selfieFile == null && !_existingSelfieFileAvailable)
                             ? InkWell(
@@ -963,7 +986,7 @@ Future<void> _pickSelfieFromCamera() async {
       keyboardType: keyboardType,
       maxLength: maxLength,
       textCapitalization: label == "GSTIN" ? TextCapitalization.characters : TextCapitalization.none,
-      inputFormatters: label == "Phone Number"
+      inputFormatters: label == "Calling Number" || label == "WhatsApp Number" || label == "FSSAI Number"
           ? [
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(10),
@@ -977,7 +1000,7 @@ Future<void> _pickSelfieFromCamera() async {
         if (value == null || value.isEmpty) {
           return "$label is required";
         }
-        if (label == "Phone Number" && value.length < 10) {
+        if (label == "Calling Number" && value.length < 10) {
           return "Enter valid phone number";
         }
         return null;
@@ -1010,6 +1033,9 @@ Future<void> _pickSelfieFromCamera() async {
     _ownerNameController.dispose();
     _phoneController.dispose();
     _otpController.dispose();
+    _whatsappController.dispose();
+    _fssaiController.dispose();
+    _licenceController.dispose();
     super.dispose();
   }
 }

@@ -37,6 +37,7 @@ Invoice _$InvoiceFromJson(Map<String, dynamic> json) => Invoice(
   buyerGstin: json['buyer_gstin'] as String?,
   buyerAddress: json['buyer_address'] as String?,
   buyerMobile: json['buyer_mobile'] as String?,
+  buyerWhatsapp: json['buyer_whatsapp'] as String?,
   items:
       (json['items'] as List<dynamic>?)
           ?.map((e) => InvoiceItem.fromJson(e as Map<String, dynamic>))
@@ -108,6 +109,7 @@ InvoiceItem _$InvoiceItemFromJson(Map<String, dynamic> json) => InvoiceItem(
   taxableAmount: (json['taxable_amount'] as num).toDouble(),
   taxAmount: (json['tax_amount'] as num).toDouble(),
   totalPrice: (json['total_price'] as num).toDouble(),
+  schemeName: json['scheme_name'] as String?,
 );
 
 Map<String, dynamic> _$InvoiceItemToJson(InvoiceItem instance) =>
@@ -127,6 +129,7 @@ Map<String, dynamic> _$InvoiceItemToJson(InvoiceItem instance) =>
       'taxable_amount': instance.taxableAmount,
       'tax_amount': instance.taxAmount,
       'total_price': instance.totalPrice,
+      'scheme_name': instance.schemeName,
     };
 
 InvoiceCharge _$InvoiceChargeFromJson(Map<String, dynamic> json) =>

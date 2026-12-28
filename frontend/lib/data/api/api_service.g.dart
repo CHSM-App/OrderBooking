@@ -12,7 +12,7 @@ part of 'api_service.dart';
 
 class _ApiService implements ApiService {
   _ApiService(this._dio, {this.baseUrl, this.errorLogger}) {
-    baseUrl ??= 'https://retailpulse.vengurlatech.com/';
+    baseUrl ??= 'http://192.168.1.10:8000/';
   }
 
   final Dio _dio;
@@ -1038,6 +1038,9 @@ class _ApiService implements ApiService {
     int? type,
     String? gstin,
     String? pincode,
+    String? whatsappNo,
+    String? fssaiNo,
+    String? licenceNo,
     File? image,
   ) async {
     final _extra = <String, dynamic>{};
@@ -1080,6 +1083,15 @@ class _ApiService implements ApiService {
     }
     if (pincode != null) {
       _data.fields.add(MapEntry('pincode', pincode));
+    }
+    if (whatsappNo != null) {
+      _data.fields.add(MapEntry('whatsapp_no', whatsappNo));
+    }
+    if (fssaiNo != null) {
+      _data.fields.add(MapEntry('fssai_no', fssaiNo));
+    }
+    if (licenceNo != null) {
+      _data.fields.add(MapEntry('licence_no', licenceNo));
     }
     if (image != null) {
       _data.files.add(
@@ -1687,6 +1699,28 @@ class _ApiService implements ApiService {
   }
 
   @override
+  Future<dynamic> claimVanSeries(Map<String, dynamic> body) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{};
+    final _headers = <String, dynamic>{};
+    final _data = <String, dynamic>{};
+    _data.addAll(body);
+    final _options = _setStreamType<dynamic>(
+      Options(method: 'POST', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            'api/invoices/series/claim',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch(_options);
+    final _value = _result.data;
+    return _value;
+  }
+
+  @override
   Future<List<Receipt>> getReceipts(Map<String, dynamic> query) async {
     final _extra = <String, dynamic>{};
     final queryParameters = <String, dynamic>{};
@@ -2082,6 +2116,77 @@ class _ApiService implements ApiService {
           .compose(
             _dio.options,
             'api/stock/adjust',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch(_options);
+    final _value = _result.data;
+    return _value;
+  }
+
+  @override
+  Future<dynamic> getVans() async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{};
+    final _headers = <String, dynamic>{};
+    const Map<String, dynamic>? _data = null;
+    final _options = _setStreamType<dynamic>(
+      Options(method: 'GET', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            'api/van-stock',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch(_options);
+    final _value = _result.data;
+    return _value;
+  }
+
+  @override
+  Future<StockBook> getVanBook(int empId, Map<String, dynamic> query) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{};
+    queryParameters.addAll(query);
+    final _headers = <String, dynamic>{};
+    const Map<String, dynamic>? _data = null;
+    final _options = _setStreamType<StockBook>(
+      Options(method: 'GET', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            'api/van-stock/${empId}',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch<Map<String, dynamic>>(_options);
+    late StockBook _value;
+    try {
+      _value = StockBook.fromJson(_result.data!);
+    } on Object catch (e, s) {
+      errorLogger?.logError(e, s, _options, response: _result);
+      rethrow;
+    }
+    return _value;
+  }
+
+  @override
+  Future<dynamic> moveVanStock(int empId, Map<String, dynamic> body) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{};
+    final _headers = <String, dynamic>{};
+    final _data = <String, dynamic>{};
+    _data.addAll(body);
+    final _options = _setStreamType<dynamic>(
+      Options(method: 'POST', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            'api/van-stock/${empId}',
             queryParameters: queryParameters,
             data: _data,
           )

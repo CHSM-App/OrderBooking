@@ -3,8 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/money.dart';
 import 'package:order_booking_app/core/network/api_exception.dart';
+import 'package:order_booking_app/core/network/token_provider.dart';
+import 'package:order_booking_app/domain/models/product.dart';
 import 'package:order_booking_app/core/numbering.dart';
 import 'package:order_booking_app/domain/models/company_settings.dart';
+import 'package:order_booking_app/domain/models/employee.dart';
 import 'package:order_booking_app/domain/models/stock.dart';
 import 'package:order_booking_app/presentation/providers/repository_provider.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
@@ -65,6 +68,15 @@ class _StockScreenState extends ConsumerState<StockScreen> {
           icon: const Icon(Icons.menu_book_outlined),
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StockBookScreen())),
         ),
+        if (ref.watch(settingsProvider).vanSalesEnabled)
+          IconButton(
+            tooltip: 'Vans',
+            icon: const Icon(Icons.airport_shuttle_outlined),
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const VansScreen()));
+              _reload();
+            },
+          ),
         if (ref.watch(settingsProvider).batchTrackingEnabled)
           IconButton(
             tooltip: 'Expiry',
@@ -126,6 +138,7 @@ class _StockScreenState extends ConsumerState<StockScreen> {
                       if (u.avgCost != null) 'cost ${_money(u.avgCost!)}/pc',
                       if (u.nextExpiry != null) 'expires ${_d(u.nextExpiry)}',
                       if (u.lowStockThreshold != null) 'low at ${u.lowStockThreshold!.round()}',
+                      if (u.vanQty > 0) '${piecesLabel(u.vanQty, u.qtyPerBox)} on vans',
                     ].join(' · ')),
                     trailing: Text(
                       u.isTracked ? piecesLabel(u.stockQty!, u.qtyPerBox) : 'Not tracked',
@@ -191,7 +204,11 @@ class _UnitSheetState extends ConsumerState<_UnitSheet> {
       child: SingleChildScrollView(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(u.label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-          Text(u.isTracked ? 'In stock: ${piecesLabel(u.stockQty!, u.qtyPerBox)}' : 'Not tracked yet: enter its opening stock',
+          Text(
+              !u.isTracked
+                  ? 'Not tracked yet: enter its opening stock'
+                  : 'In stock: ${piecesLabel(u.stockQty!, u.qtyPerBox)}'
+                      '${u.vanQty > 0 ? ' (godown ${piecesLabel(u.stockQty! - u.vanQty, u.qtyPerBox)}, vans ${piecesLabel(u.vanQty, u.qtyPerBox)})' : ''}',
               style: const TextStyle(color: Colors.black54)),
           const SizedBox(height: 12),
           SegmentedButton<String>(
@@ -207,7 +224,9 @@ class _UnitSheetState extends ConsumerState<_UnitSheet> {
           Text(
             switch (_mode) {
               'opening' => 'What is on the shelf now. Tracking starts from here.',
-              'count' => 'What you counted; the difference is booked as an adjustment.',
+              'count' => u.vanQty > 0
+                  ? 'What you counted in the godown (the vans\' stock is kept); the difference is booked as an adjustment.'
+                  : 'What you counted; the difference is booked as an adjustment.',
               _ => 'Pieces written off (broken, expired).',
             },
             style: const TextStyle(fontSize: 12, color: Colors.black54),
@@ -369,9 +388,6 @@ class _StockBookScreenState extends ConsumerState<StockBookScreen> {
 
   @override
   Widget build(BuildContext context) {
-    Widget cell(String t, {bool bold = false}) => Expanded(
-          child: Text(t, textAlign: TextAlign.right, style: TextStyle(fontSize: 12, fontWeight: bold ? FontWeight.w700 : null)),
-        );
     return Scaffold(
       appBar: _bar('Stock day book', actions: [IconButton(icon: const Icon(Icons.date_range), onPressed: _pick)]),
       body: FutureBuilder<StockBook>(
@@ -383,28 +399,393 @@ class _StockBookScreenState extends ConsumerState<StockBookScreen> {
           return ListView(padding: const EdgeInsets.all(12), children: [
             Text('${_d(_from)} to ${_d(_to)}', style: const TextStyle(color: Colors.black54)),
             const SizedBox(height: 8),
-            Row(children: [
-              const Expanded(flex: 3, child: Text('Product', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
-              cell('Opening', bold: true),
-              cell('In', bold: true),
-              cell('Out', bold: true),
-              cell('Closing', bold: true),
-            ]),
-            const Divider(),
-            if (b.units.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No stock moved yet'))),
-            for (final u in b.units)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(children: [
-                  Expanded(flex: 3, child: Text(u.productName ?? '', style: const TextStyle(fontSize: 12))),
-                  cell(piecesLabel(u.opening, u.qtyPerBox)),
-                  cell(piecesLabel(u.qtyIn, u.qtyPerBox)),
-                  cell(piecesLabel(u.qtyOut, u.qtyPerBox)),
-                  cell(piecesLabel(u.closing, u.qtyPerBox), bold: true),
-                ]),
+            _BookTable(units: b.units, empty: 'No stock moved yet'),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+/// Opening / In / Out / Closing per unit (the day book, a van's day).
+class _BookTable extends StatelessWidget {
+  final List<StockBookUnit> units;
+  final String empty;
+  const _BookTable({required this.units, required this.empty});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget cell(String t, {bool bold = false, Color? color}) => Expanded(
+          child: Text(t,
+              textAlign: TextAlign.right,
+              style: TextStyle(fontSize: 12, fontWeight: bold ? FontWeight.w700 : null, color: color)),
+        );
+    return Column(children: [
+      Row(children: [
+        const Expanded(flex: 3, child: Text('Product', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+        cell('Opening', bold: true),
+        cell('In', bold: true),
+        cell('Out', bold: true),
+        cell('Closing', bold: true),
+      ]),
+      const Divider(),
+      if (units.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(empty))),
+      for (final u in units)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: [
+            Expanded(flex: 3, child: Text(u.productName ?? '', style: const TextStyle(fontSize: 12))),
+            cell(piecesLabel(u.opening, u.qtyPerBox)),
+            cell(piecesLabel(u.qtyIn, u.qtyPerBox)),
+            cell(piecesLabel(u.qtyOut, u.qtyPerBox)),
+            cell(piecesLabel(u.closing, u.qtyPerBox), bold: true, color: u.closing < 0 ? _kRed : null),
+          ]),
+        ),
+    ]);
+  }
+}
+
+// ── Van stock (migration 039) ────────────────────────────────────────────────
+
+/// Admin: the vans ever loaded; "Load a van" starts one for any field user.
+class VansScreen extends ConsumerStatefulWidget {
+  const VansScreen({super.key});
+
+  @override
+  ConsumerState<VansScreen> createState() => _VansScreenState();
+}
+
+class _VansScreenState extends ConsumerState<VansScreen> {
+  late Future<List<Map<String, dynamic>>> _vans = ref.read(stockRepositoryProvider).vans();
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() => ref.read(employeeloginViewModelProvider.notifier).getEmployeeList(ref.read(adminloginViewModelProvider).companyId ?? ''));
+  }
+
+  Future<void> _open(int empId, String? name) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => VanBookScreen(empId: empId, title: name, canEdit: true)));
+    if (mounted) setState(() { _vans = ref.read(stockRepositoryProvider).vans(); });
+  }
+
+  Future<void> _pick() async {
+    final staff = (ref.read(employeeloginViewModelProvider).employeeList.value ?? const <EmployeeLogin>[])
+        .where((e) => e.activeStatus == 0 && e.empId != null)
+        .toList();
+    final e = await showModalBottomSheet<EmployeeLogin>(
+      context: context,
+      builder: (_) => ListView(shrinkWrap: true, children: [
+        const ListTile(title: Text('Whose van?', style: TextStyle(fontWeight: FontWeight.w700))),
+        if (staff.isEmpty) const ListTile(title: Text('No active field staff')),
+        for (final s in staff) ListTile(title: Text(s.empName ?? ''), onTap: () => Navigator.pop(context, s)),
+      ]),
+    );
+    if (e != null) await _open(e.empId!, e.empName);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: _bar('Vans'),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: _kOrange,
+        foregroundColor: Colors.white,
+        onPressed: _pick,
+        icon: const Icon(Icons.add),
+        label: const Text('Load a van'),
+      ),
+      body: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _vans,
+        builder: (_, snap) {
+          if (snap.hasError) return Center(child: Text(errorMessage(snap.error!)));
+          final list = snap.data;
+          if (list == null) return const Center(child: CircularProgressIndicator());
+          if (list.isEmpty) {
+            return const Center(
+                child: Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Text('No van loaded yet. Load one: its van sales then come off it, and what is left carries to the next day.',
+                        textAlign: TextAlign.center)));
+          }
+          return ListView(padding: const EdgeInsets.only(bottom: 80), children: [
+            for (final v in list)
+              ListTile(
+                leading: const Icon(Icons.airport_shuttle_outlined),
+                title: Text('${v['emp_name'] ?? ''}'),
+                subtitle: Text('${v['units']} products · last loaded ${_d(v['last_load'] as String?)}'
+                    '${(v['short'] as num? ?? 0) > 0 ? ' · ${v['short']} sold short' : ''}'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _open(v['employee_id'] as int, v['emp_name'] as String?),
               ),
           ]);
         },
+      ),
+    );
+  }
+}
+
+/// One van's day: opening (what was left the day before), in, out, closing.
+/// [canEdit]: the admin's Load / Unload / Count.
+class VanBookScreen extends ConsumerStatefulWidget {
+  final int empId;
+  final String? title;
+  final bool canEdit;
+  const VanBookScreen({super.key, required this.empId, this.title, this.canEdit = false});
+
+  @override
+  ConsumerState<VanBookScreen> createState() => _VanBookScreenState();
+}
+
+class _VanBookScreenState extends ConsumerState<VanBookScreen> {
+  String _date = _today();
+  late Future<StockBook> _book = _fetch();
+
+  Future<StockBook> _fetch() => ref.read(stockRepositoryProvider).vanBook(widget.empId, _date);
+  void _reload() => setState(() { _book = _fetch(); });
+
+  Future<void> _pick() async {
+    final d = await showDatePicker(
+        context: context, initialDate: DateTime.parse(_date), firstDate: DateTime(2020), lastDate: DateTime.now());
+    if (d == null) return;
+    _date = d.toIso8601String().substring(0, 10);
+    _reload();
+  }
+
+  Future<void> _move() async {
+    final changed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _VanMoveSheet(empId: widget.empId),
+    );
+    if (changed == true) _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: _bar(widget.title ?? 'Van stock', actions: [IconButton(icon: const Icon(Icons.event), onPressed: _pick)]),
+      floatingActionButton: widget.canEdit
+          ? FloatingActionButton.extended(
+              backgroundColor: _kOrange,
+              foregroundColor: Colors.white,
+              onPressed: _move,
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('Load'),
+            )
+          : null,
+      body: FutureBuilder<StockBook>(
+        future: _book,
+        builder: (_, snap) {
+          if (snap.hasError) return Center(child: Text(errorMessage(snap.error!)));
+          final b = snap.data;
+          if (b == null) return const Center(child: CircularProgressIndicator());
+          return RefreshIndicator(
+            onRefresh: () async => _reload(),
+            child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 80), children: [
+              Text('${_d(_date)} · opening is what was left on the van the day before',
+                  style: const TextStyle(color: Colors.black54)),
+              const SizedBox(height: 8),
+              _BookTable(units: b.units, empty: 'Nothing on this van'),
+            ]),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Load (from the godown), unload (back to it) or count a van, many units at
+/// once: the admin for any van, a field user for their own. With godown stock
+/// off, only the van moves and any unit loads.
+class _VanMoveSheet extends ConsumerStatefulWidget {
+  final int empId;
+  const _VanMoveSheet({required this.empId});
+
+  @override
+  ConsumerState<_VanMoveSheet> createState() => _VanMoveSheetState();
+}
+
+class _VanMoveSheetState extends ConsumerState<_VanMoveSheet> {
+  String _mode = 'load';
+  final _search = TextEditingController();
+  final _note = TextEditingController();
+  // Boxes and pieces typed per unit.
+  final Map<int, (TextEditingController, TextEditingController)> _typed = {};
+  late final bool _godown = ref.read(settingsProvider).inventoryEnabled;
+  /// The admin at the office sees the godown; a field user (no stock screens)
+  /// picks from their catalogue.
+  late final bool _office = ref.read(tokenProvider).roleId == 1 && !ref.read(tokenProvider).fieldMode;
+  /// The units that can go on a van (with the godown on, tracked ones), and
+  /// what this van holds of each now.
+  late final Future<(List<StockUnit>, Map<int, double>)> _data = () async {
+    final repo = ref.read(stockRepositoryProvider);
+    final van = await repo.vanBook(widget.empId, _today());
+    final List<StockUnit> units;
+    if (_office) {
+      units = (await repo.summary()).units;
+    } else {
+      final products = ref.read(productViewModelProvider.notifier);
+      await products.fetchProductList(ref.read(adminloginViewModelProvider).companyId ?? '');
+      units = [
+        for (final p in ref.read(productViewModelProvider).productList?.valueOrNull ?? const <Product>[])
+          for (final u in p.subtypes)
+            if (u.subItemId != null)
+              StockUnit(
+                subItemId: u.subItemId!,
+                productName: p.productName,
+                measuringUnit: u.measuringUnit,
+                availableUnit: u.availableUnit,
+                qtyPerBox: u.quantityPerBox ?? p.quantityPerBox,
+                stockQty: u.stockQty,
+              ),
+      ];
+    }
+    return (
+      units.where((u) => !_godown || u.isTracked).toList(),
+      {for (final u in van.units) u.subItemId: u.closing},
+    );
+  }();
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _note.dispose();
+    for (final (b, p) in _typed.values) {
+      b.dispose();
+      p.dispose();
+    }
+    super.dispose();
+  }
+
+  (TextEditingController, TextEditingController) _of(int sid) =>
+      _typed.putIfAbsent(sid, () => (TextEditingController(), TextEditingController()));
+
+  /// sub_item_id -> pieces, for the units typed in (a count of 0 counts).
+  Map<int, int> _lines(List<StockUnit> units) => {
+        for (final u in units)
+          if (_typed[u.subItemId] case (final b, final p) when b.text.isNotEmpty || p.text.isNotEmpty)
+            if (unitsOf(int.tryParse(b.text) ?? 0, int.tryParse(p.text) ?? 0, u.qtyPerBox) case final n when n > 0 || _mode == 'count')
+              u.subItemId: n,
+      };
+
+  Future<void> _save(List<StockUnit> units) async {
+    final lines = _lines(units);
+    if (lines.isEmpty) return _snack(context, 'Enter the boxes or pieces first.', error: true);
+    setState(() => _saving = true);
+    try {
+      await ref.read(stockRepositoryProvider).vanMove(widget.empId, _mode, lines, note: _note.text.trim());
+      if (!mounted) return;
+      _snack(context, 'Van stock updated');
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) _snack(context, errorMessage(e), error: true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final digits = [FilteringTextInputFormatter.digitsOnly];
+    Widget box(TextEditingController c, String label) => SizedBox(
+          width: 64,
+          child: TextField(
+            controller: c,
+            keyboardType: TextInputType.number,
+            inputFormatters: digits,
+            decoration: InputDecoration(labelText: label, isDense: true, border: const OutlineInputBorder()),
+          ),
+        );
+    return FractionallySizedBox(
+      heightFactor: 0.92,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 16),
+        child: FutureBuilder<(List<StockUnit>, Map<int, double>)>(
+          future: _data,
+          builder: (_, snap) {
+            if (snap.hasError) return Center(child: Text(errorMessage(snap.error!)));
+            final data = snap.data;
+            if (data == null) return const Center(child: CircularProgressIndicator());
+            final (all, van) = data;
+            final q = _search.text.trim().toLowerCase();
+            final units = [
+              for (final u in all)
+                if ((q.isEmpty || u.label.toLowerCase().contains(q)) && (_mode != 'unload' || (van[u.subItemId] ?? 0) > 0)) u,
+            ];
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'load', label: Text('Load')),
+                  ButtonSegment(value: 'unload', label: Text('Unload')),
+                  ButtonSegment(value: 'count', label: Text('Count')),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (v) => setState(() => _mode = v.first),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                switch (_mode) {
+                  'load' when _godown => 'Put on the van from the godown. What is left from earlier days stays on it.',
+                  'load' => 'Put on the van. What is left from earlier days stays on it.',
+                  'unload' when _godown => 'Taken off the van, back into the godown.',
+                  'unload' => 'Taken off the van.',
+                  _ when _godown => 'What is on the van now. A difference also corrects the company stock.',
+                  _ => 'What is on the van now.',
+                },
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                    isDense: true, prefixIcon: Icon(Icons.search), hintText: 'Product', border: OutlineInputBorder()),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: units.length,
+                  itemBuilder: (_, i) {
+                    final u = units[i];
+                    final (b, p) = _of(u.subItemId);
+                    final qpb = u.qtyPerBox ?? 0;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(children: [
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(u.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                            Text(
+                              '${_godown && _office ? 'godown ${piecesLabel(u.stockQty! - u.vanQty, u.qtyPerBox)} · ' : ''}'
+                              'van ${piecesLabel(van[u.subItemId] ?? 0, u.qtyPerBox)}',
+                              style: const TextStyle(fontSize: 12, color: Colors.black54),
+                            ),
+                          ]),
+                        ),
+                        box(b, qpb > 0 ? 'Box' : 'Pcs'),
+                        if (qpb > 0) ...[const SizedBox(width: 6), box(p, 'Pcs')],
+                      ]),
+                    );
+                  },
+                ),
+              ),
+              TextField(
+                controller: _note,
+                maxLength: 200,
+                decoration: const InputDecoration(labelText: 'Note (optional)', isDense: true, border: OutlineInputBorder()),
+              ),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: _kOrange),
+                  onPressed: _saving ? null : () => _save(all),
+                  child: Text(_saving ? 'Saving…' : 'Save'),
+                ),
+              ),
+            ]);
+          },
+        ),
       ),
     );
   }

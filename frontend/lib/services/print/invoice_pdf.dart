@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'package:order_booking_app/core/amount_words.dart';
 import 'package:order_booking_app/core/money.dart';
 import 'package:order_booking_app/domain/models/company_settings.dart';
@@ -22,7 +23,7 @@ import 'package:order_booking_app/domain/models/orders.dart';
 class InvoicePdf {
   static pw.Font? _devanagari;
 
-  static Future<pw.ThemeData> _theme() async {
+  static Future<pw.ThemeData> theme() async {
     _devanagari ??= pw.Font.ttf(await rootBundle.load('asset/fonts/NotoSansDevanagari-Regular.ttf'));
     return pw.ThemeData.withFont(
       base: pw.Font.helvetica(),
@@ -37,7 +38,7 @@ class InvoicePdf {
   static String money(num v) => 'Rs.${v.toStringAsFixed(2)}';
   static String _amt(num v) => v.toStringAsFixed(2);
   static String _rate(num? r) => r == null ? '' : (r % 1 == 0 ? '${r.toInt()}' : '$r');
-  static String _date(String iso) {
+  static String dmy(String iso) {
     final d = DateTime.tryParse(iso);
     if (d == null) return iso;
     String two(int n) => n.toString().padLeft(2, '0');
@@ -195,9 +196,32 @@ class InvoicePdf {
     }).toString();
   }
 
+  /// The app bar's payment QR as a PNG card: company name, QR (no amount), UPI ID.
+  static Future<Uint8List> upiQrPng(CompanySettings co) async {
+    final link = Uri(scheme: 'upi', host: 'pay', queryParameters: {
+      'pa': co.upiId!,
+      'pn': co.companyName ?? '',
+      'cu': 'INR',
+    }).toString();
+    final doc = pw.Document(theme: await theme());
+    doc.addPage(pw.Page(
+      pageFormat: const PdfPageFormat(260, 330, marginAll: 20),
+      build: (_) => pw.Column(children: [
+        pw.Text(co.companyName ?? '', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
+        pw.SizedBox(height: 12),
+        pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: link, width: 200, height: 200),
+        pw.SizedBox(height: 12),
+        pw.Text(co.upiId!, style: const pw.TextStyle(fontSize: 11)),
+        pw.Text('Scan with any UPI app', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
+      ]),
+    ));
+    final page = await Printing.raster(await doc.save(), dpi: 216).first;
+    return page.toPng();
+  }
+
   static Future<Uint8List> invoice(Invoice inv, CompanySettings co, PdfPageFormat format, {Uint8List? logo}) async {
     final doc = pw.Document(title: inv.invoiceNo);
-    doc.addPage(_page(format, await _theme(), inv.invoiceNo, _invoiceBody(inv, co, isA5(format), logo)));
+    doc.addPage(_page(format, await theme(), inv.invoiceNo, _invoiceBody(inv, co, isA5(format), logo)));
     return doc.save();
   }
 
@@ -206,7 +230,9 @@ class InvoicePdf {
     final gst = inv.gstApplied;
     final showMrp = ps.showMrp && !a5 && inv.items.any((i) => i.mrp != null);
     final anyDisc = inv.items.any((i) => i.discountAmount > 0);
-    String name(InvoiceItem i) => '${i.productName ?? ''}${i.unitLabel.isEmpty ? '' : ' ${i.unitLabel}'}';
+    // A free line says why: "Offer: <scheme>" or "Free".
+    String name(InvoiceItem i) =>
+        '${i.productName ?? ''}${i.unitLabel.isEmpty ? '' : ' ${i.unitLabel}'}${i.isFree ? '\n${i.freeLabel}' : ''}';
 
     // A4: Sr, Item, HSN, Qty, MRP, Rate, Disc, Taxable, GST %, Tax, Amount.
     // A5: Item, Qty, Rate, Disc, GST %, Amount (HSN goes to the summary).
@@ -216,7 +242,7 @@ class InvoicePdf {
       if (!a5 && gst) ('HSN', (_, i) => i.hsnCode ?? '', false),
       ('Qty', (_, i) => i.quantityLabel, true),
       if (showMrp) ('MRP', (_, i) => i.mrp == null ? '' : _amt(i.mrp!), true),
-      ('Rate', (_, i) => _amt(i.price), true),
+      ('Rate', (_, i) => i.isFree ? 'FREE' : _amt(i.price), true),
       if (anyDisc) ('Disc', (_, i) => i.discountAmount > 0 ? _amt(i.discountAmount) : '', true),
       if (!a5 && gst) ('Taxable', (_, i) => _amt(i.taxableAmount), true),
       if (gst) ('GST %', (_, i) => _rate(i.taxRate), true),
@@ -253,7 +279,7 @@ class InvoicePdf {
       pw.SizedBox(height: 6),
       header(co, [
         ('Invoice No.', inv.invoiceNo),
-        ('Date', _date(inv.invoiceDate)),
+        ('Date', dmy(inv.invoiceDate)),
         if (gst && inv.placeOfSupply != null) ('Place of supply', '${gstStates[inv.placeOfSupply] ?? ''} (${inv.placeOfSupply})'),
       ], logo: logo),
       partyBox('Bill To', [
@@ -408,7 +434,7 @@ class InvoicePdf {
 
   static Future<Uint8List> _one(String title, PdfPageFormat format, List<pw.Widget> body) async {
     final doc = pw.Document(title: title);
-    doc.addPage(_page(format, await _theme(), title, body));
+    doc.addPage(_page(format, await theme(), title, body));
     return doc.save();
   }
 
@@ -421,7 +447,7 @@ class InvoicePdf {
           pw.SizedBox(height: 6),
           header(co, [
             ('Receipt No.', r.receiptNo),
-            ('Date', _date(r.receiptDate)),
+            ('Date', dmy(r.receiptDate)),
             if (r.empName != null) ('Collected by', r.empName!),
           ], logo: logo),
           partyBox('Received from', [r.shopName]),
@@ -432,7 +458,7 @@ class InvoicePdf {
               for (final t in r.tenders)
                 [
                   tenderModes[t.mode] ?? t.mode,
-                  '${t.reference ?? ''}${t.chequeDate != null ? ' (${_date(t.chequeDate!)})' : ''}',
+                  '${t.reference ?? ''}${t.chequeDate != null ? ' (${dmy(t.chequeDate!)})' : ''}',
                   _amt(t.amount),
                 ],
             ],
@@ -440,9 +466,37 @@ class InvoicePdf {
             foot: ['Total', '', _amt(r.total)],
           ),
           pw.SizedBox(height: 8),
-          pw.Text('Amount in words', style: const pw.TextStyle(fontSize: 8)),
-          pw.Text(amountToWords(r.total), style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
-          if ((r.notes ?? '').isNotEmpty) pw.Text('Notes: ${r.notes}', style: const pw.TextStyle(fontSize: 9)),
+          pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+            pw.Expanded(
+              child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                pw.Text('Amount in words', style: const pw.TextStyle(fontSize: 8)),
+                pw.Text(amountToWords(r.total), style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
+                if ((r.notes ?? '').isNotEmpty) pw.Text('Notes: ${r.notes}', style: const pw.TextStyle(fontSize: 9)),
+              ]),
+            ),
+            // The shop's account around this payment, when known (as /r/:token).
+            if (r.previousBalance != null && r.balanceAfter != null) ...[
+              pw.SizedBox(width: 10),
+              _totals([
+                ('Previous balance', money(r.previousBalance!)),
+                ('Paid${r.tenders.isEmpty ? '' : ' (${r.modes})'}', '- ${money(r.total)}'),
+                ('Balance after', money(r.balanceAfter!)),
+              ]),
+            ],
+          ]),
+          if (r.settled.isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            pw.Text('Settled invoices', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 2),
+            grid(
+              ['Invoice', 'Date', 'Bill', 'Paid', 'Due'],
+              [
+                for (final b in r.settled) [b.no, b.date == null ? '' : dmy(b.date!), _amt(b.bill), _amt(b.paid), _amt(b.due)],
+              ],
+              right: {2, 3, 4},
+              flexColumn: 0,
+            ),
+          ],
           pw.SizedBox(height: 14),
           _signature(co, isA5(format)),
         ],
@@ -456,8 +510,8 @@ class InvoicePdf {
       pw.SizedBox(height: 6),
       header(co, [
         ('Credit Note No.', cn.cnNo),
-        ('Date', _date(cn.cnDate)),
-        if (cn.invoiceNo != null) ('Against invoice', '${cn.invoiceNo}${cn.invoiceDate != null ? ' (${_date(cn.invoiceDate!)})' : ''}'),
+        ('Date', dmy(cn.cnDate)),
+        if (cn.invoiceNo != null) ('Against invoice', '${cn.invoiceNo}${cn.invoiceDate != null ? ' (${dmy(cn.invoiceDate!)})' : ''}'),
       ], logo: logo),
       partyBox('Issued to', [cn.shopName, cn.buyerAddress, if ((cn.buyerGstin ?? '').isNotEmpty) 'GSTIN: ${cn.buyerGstin}']),
       pw.SizedBox(height: 6),
@@ -512,7 +566,7 @@ class InvoicePdf {
     String bal(double v) => v < 0 ? '${_amt(-v)} Cr' : _amt(v);
     final period = s.from == null && s.to == null
         ? 'All entries'
-        : '${s.from != null ? _date(s.from!) : 'Start'} to ${s.to != null ? _date(s.to!) : 'today'}';
+        : '${s.from != null ? dmy(s.from!) : 'Start'} to ${s.to != null ? dmy(s.to!) : 'today'}';
     return _one('Statement ${s.shopName}', format, [
       pw.Center(child: pw.Text('Statement of Account', style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold))),
       pw.SizedBox(height: 6),
@@ -530,7 +584,7 @@ class InvoicePdf {
           ['', 'Opening balance', '', '', '', bal(s.opening)],
           for (final r in s.rows)
             [
-              _date(r.date),
+              dmy(r.date),
               _kindLabel[r.kind] ?? r.kind,
               r.no,
               r.debit > 0 ? _amt(r.debit) : '',
@@ -559,9 +613,9 @@ class InvoicePdf {
   static Future<Uint8List> orderSlips(List<Order> orders, List<int> numbers, CompanySettings co, PdfPageFormat format,
       {Uint8List? logo}) async {
     final doc = pw.Document(title: 'Orders');
-    final theme = await _theme();
+    final t = await theme();
     for (var n = 0; n < orders.length; n++) {
-      doc.addPage(_page(format, theme, 'Order #${numbers[n]}', _orderBody(orders[n], numbers[n], co, logo)));
+      doc.addPage(_page(format, t, 'Order #${numbers[n]}', _orderBody(orders[n], numbers[n], co, logo)));
     }
     return doc.save();
   }
@@ -574,7 +628,7 @@ class InvoicePdf {
       pw.SizedBox(height: 6),
       header(co, [
         ('Order No.', '#$number'),
-        ('Date', _date(o.orderDate)),
+        ('Date', dmy(o.orderDate)),
         if (o.empName != null) ('Salesperson', o.empName!),
       ], logo: logo),
       partyBox('Shop', [o.shopNamep, o.ownerName, o.address, if ((o.mobileNo ?? '').isNotEmpty) 'Contact No.: ${o.mobileNo}']),
@@ -587,7 +641,7 @@ class InvoicePdf {
               '${n + 1}',
               o.items[n].productName ?? '',
               o.items[n].quantityLabel,
-              _amt(o.items[n].price),
+              o.items[n].isFree ? 'FREE' : _amt(o.items[n].price),
               if (anyDisc) (o.items[n].discountTotal ?? 0) > 0 ? _amt(o.items[n].discountTotal!) : '',
               if (gst) _amt(o.items[n].taxAmount ?? 0),
               _amt(o.items[n].totalPrice),

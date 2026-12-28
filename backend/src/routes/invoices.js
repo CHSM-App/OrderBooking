@@ -32,6 +32,14 @@ router.get('/series', requireField, async (req, res) => {
   res.json(await invoices.series(req.user, req.query.device_id));
 });
 
+// A field user moves their own series to this phone (they confirm the old one
+// has synced). Body: { device_id }.
+router.post('/series/claim', requireField, async (req, res) => {
+  v.assert(v.str(req.body.device_id, 'device_id', { required: true, max: 64 }));
+  await invoices.claimSeries(req.user, req.body.device_id);
+  res.json({ success: true, message: 'Numbers moved to this phone' });
+});
+
 // Admin: free an SO's series for another phone. Body: { employee_id }.
 router.post('/series/release', requireRole('admin'), async (req, res) => {
   v.assert(v.id(req.body.employee_id, 'employee_id', { required: true }));
@@ -106,6 +114,7 @@ router.post('/van', requireField, async (req, res) => {
     oneDiscount(b, 'invoice'),
     v.str(b.notes, 'notes', { max: 500 }),
     v.money(b.client_total, 'client_total'),
+    v.int(b.price_list_id, 'price_list_id', { min: 0, max: 2147483647 }), // as on an order (lib/orderInput.js)
     // The SO's booked orders whose held items this sale delivers.
     v.arr(b.close_order_ids ?? [], 'close_order_ids', { max: 20 }),
     ...(Array.isArray(b.close_order_ids)
@@ -134,6 +143,7 @@ router.post('/van', requireField, async (req, res) => {
     sold_at: v.blankToNull(b.sold_at), device_id: v.blankToNull(b.device_id), shop_id: Number(b.shop_id),
     discount_pct: num0(b.discount_pct), discount_amount: num0(b.discount_amount), notes: v.blankToNull(b.notes),
     client_total: v.isBlank(b.client_total) ? null : Number(b.client_total),
+    price_list_id: v.isBlank(b.price_list_id) ? null : Number(b.price_list_id),
     close_order_ids: [...new Set((b.close_order_ids ?? []).map(Number))],
     items: items.map(it => ({
       product_id: Number(it.product_id), sub_item_id: v.isBlank(it.sub_item_id) ? null : Number(it.sub_item_id),

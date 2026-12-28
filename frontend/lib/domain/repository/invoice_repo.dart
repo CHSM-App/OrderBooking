@@ -21,7 +21,11 @@ abstract class InvoiceRepository {
   /// tied to another phone. Returns the invoice series.
   Future<VanSeries> refreshSeries();
 
+  /// Moves this user's series to this phone (a new phone, or a reinstall).
+  Future<void> claimSeries();
+
   /// The next number of [kind] (invoice | receipt | credit_note); marks it used on this phone.
+  /// Throws ApiException SERIES_OTHER_DEVICE when the series is on another phone.
   Future<String> takeNextNumber([String kind = 'invoice']);
 
   /// Queues a printed document; it syncs with [syncVanSales].

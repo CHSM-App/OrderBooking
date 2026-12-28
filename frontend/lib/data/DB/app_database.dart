@@ -35,7 +35,7 @@ class AppDatabase {
     );
   }
 
-  static const _version = 17;
+  static const _version = 19;
 
   // One step per version; add new columns here, never in the CREATE TABLEs.
   static Future<void> _upgrade(Database db, int from) async {
@@ -110,6 +110,19 @@ class AppDatabase {
       await db.execute('CREATE INDEX IF NOT EXISTS idx_oo_server_order_id ON offline_orders(server_order_id)');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_oo_company_status ON offline_orders(company_id, status)');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_oo_shop_id ON offline_orders(shop_id)');
+    }
+    // 18: shop WhatsApp number (apart from the calling number), FSSAI and licence numbers.
+    if (from < 18) {
+      await add('shops', ['whatsapp_no TEXT', 'fssai_no TEXT', 'licence_no TEXT']);
+    }
+    // 19: the order's price list (0 = unit prices), and the scheme of a line
+    // (a price-0 line without one was given free by hand).
+    if (from < 19) {
+      await add('offline_orders', ['price_list_id INTEGER']);
+      await add('offline_order_items', ['scheme_id INTEGER']);
+      // Until now every price-0 line was a scheme's (the form refused 0); mark
+      // them so a held one is not taken for a free item added by hand.
+      await db.execute('UPDATE offline_order_items SET scheme_id = 0 WHERE price <= 0');
     }
   }
 

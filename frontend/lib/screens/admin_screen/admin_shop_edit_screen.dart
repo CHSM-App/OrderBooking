@@ -27,6 +27,9 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
   late final _email = TextEditingController(text: widget.shop.email);
   late final _pincode = TextEditingController(text: widget.shop.pincode);
   late final _gstin = TextEditingController(text: widget.shop.gstin);
+  late final _whatsapp = TextEditingController(text: widget.shop.whatsappNo);
+  late final _fssai = TextEditingController(text: widget.shop.fssaiNo);
+  late final _licence = TextEditingController(text: widget.shop.licenceNo);
   late final _limit = TextEditingController(text: _num(widget.shop.creditLimit));
   late final _opening = TextEditingController(text: _num(widget.shop.openingBalance));
   late String? _openingDate = widget.shop.openingBalanceDate?.substring(0, 10);
@@ -45,7 +48,7 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
 
   @override
   void dispose() {
-    for (final c in [_name, _owner, _address, _mobile, _email, _pincode, _gstin, _limit, _opening]) {
+    for (final c in [_name, _owner, _address, _mobile, _email, _pincode, _gstin, _whatsapp, _fssai, _licence, _limit, _opening]) {
       c.dispose();
     }
     super.dispose();
@@ -80,6 +83,9 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
       email: _blankToNull(_email),
       pincode: _blankToNull(_pincode),
       gstin: _blankToNull(_gstin)?.toUpperCase(),
+      whatsappNo: _blankToNull(_whatsapp),
+      fssaiNo: _blankToNull(_fssai),
+      licenceNo: _blankToNull(_licence),
       creditLimit: double.tryParse(_limit.text.trim()),
       openingBalance: double.tryParse(_opening.text.trim()) ?? 0,
       openingBalanceDate: _openingDate,
@@ -117,7 +123,9 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
             _field(_name, 'Shop name', max: 50, check: (v) => v.isEmpty ? 'Shop name is required' : null),
             _field(_owner, 'Owner name', max: 50),
             _field(_address, 'Address', max: 250, lines: 2),
-            _field(_mobile, 'Mobile number', keyboard: TextInputType.phone,
+            _field(_mobile, 'Calling number', keyboard: TextInputType.phone,
+                check: (v) => v.isEmpty || RegExp(r'^[6-9]\d{9}$').hasMatch(v) ? null : '10-digit mobile number'),
+            _field(_whatsapp, 'WhatsApp number', keyboard: TextInputType.phone,
                 check: (v) => v.isEmpty || RegExp(r'^[6-9]\d{9}$').hasMatch(v) ? null : '10-digit mobile number'),
             _field(_email, 'Email', keyboard: TextInputType.emailAddress),
             _field(_pincode, 'Pincode', max: 6, keyboard: TextInputType.number,
@@ -126,6 +134,9 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
             if (gst)
               _field(_gstin, 'GSTIN', max: 15, caps: true,
                   check: (v) => v.isEmpty || gstinValid(v.toUpperCase()) ? null : 'Invalid GSTIN. Check the 15 characters.'),
+            _field(_fssai, 'FSSAI number', max: 14, keyboard: TextInputType.number,
+                check: (v) => v.isEmpty || RegExp(r'^\d{14}$').hasMatch(v) ? null : '14 digits'),
+            _field(_licence, 'Licence number', max: 50),
             const Padding(
               padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
               child: Text('Pricing', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),

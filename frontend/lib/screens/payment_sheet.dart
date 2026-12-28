@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +10,7 @@ import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/domain/models/ledger.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 // Taking payment: with an order, at delivery, or on the shop's account.
@@ -40,6 +43,38 @@ class TenderDraft {
 
 double tendersTotal(List<TenderDraft> tenders) => tenders.fold(0, (s, t) => s + t.value);
 
+/// How often this phone has used each mode: the Mode list shows the most used first.
+abstract final class ModeUsage {
+  static const _key = 'payment_mode_usage';
+  static Map<String, int>? _counts;
+
+  static Future<void> load() async {
+    if (_counts != null) return;
+    final raw = (await SharedPreferences.getInstance()).getString(_key);
+    _counts = raw == null ? {} : Map<String, int>.from(jsonDecode(raw) as Map);
+  }
+
+  /// Counts the modes of a saved payment, once each.
+  static Future<void> record(Iterable<TenderDraft> tenders) async {
+    await load();
+    for (final m in {for (final t in tenders) if (t.mode == 'credit' || t.value > 0) t.mode}) {
+      _counts![m] = (_counts![m] ?? 0) + 1;
+    }
+    await (await SharedPreferences.getInstance()).setString(_key, jsonEncode(_counts));
+  }
+
+  /// [modes] most used first; ties keep their given order.
+  static List<MapEntry<String, String>> sorted(Map<String, String> modes) {
+    final order = modes.keys.toList();
+    int used(String m) => _counts?[m] ?? 0;
+    return modes.entries.toList()
+      ..sort((a, b) {
+        final c = used(b.key).compareTo(used(a.key));
+        return c != 0 ? c : order.indexOf(a.key).compareTo(order.indexOf(b.key));
+      });
+  }
+}
+
 /// The methods of a payment, one row each, with "Split: add another mode".
 /// Paying what is [due], a Credit row puts the rest on the shop's account.
 class TenderEditor extends StatefulWidget {
@@ -53,6 +88,14 @@ class TenderEditor extends StatefulWidget {
 }
 
 class _TenderEditorState extends State<TenderEditor> {
+  @override
+  void initState() {
+    super.initState();
+    ModeUsage.load().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
   void _changed(VoidCallback f) {
     setState(f);
     widget.onChanged();
@@ -92,11 +135,11 @@ class _TenderEditorState extends State<TenderEditor> {
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Mode', isDense: true, border: OutlineInputBorder()),
                     items: [
-                      for (final e in {
+                      for (final e in ModeUsage.sorted({
                         // One Credit row at most.
                         if (widget.due != null && (t.mode == 'credit' || !hasCredit)) 'credit': 'Credit',
                         ...tenderModes,
-                      }.entries)
+                      }))
                         DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
                     ],
                     onChanged: (v) => _changed(() {
@@ -344,7 +387,9 @@ Future<List<Map<String, dynamic>>?> showPaymentSheet(
     ),
   );
   // Not disposed: the sheet's fields are still animating out.
-  return ok == true ? draft.json : null;
+  if (ok != true) return null;
+  if (due > 0) ModeUsage.record(draft.tenders);
+  return draft.json;
 }
 
 /// One-tap delivery (SO, ASM or admin): shows what the order costs, what was

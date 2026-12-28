@@ -211,6 +211,7 @@ components:
         discount_pct: { type: number, minimum: 0, maximum: 100, description: 'Order discount; % or ₹, not both. Spread over the lines before tax.' }
         discount_amount: { type: number, minimum: 0 }
         notes: { type: string, maxLength: 500 }
+        price_list_id: { type: integer, minimum: 0, nullable: true, description: 'The list to price with: absent/null the shop''s list, 0 unit prices. A list that is not an active one of the company quietly falls back to the shop''s (never a 4xx, so an offline sync is not dropped).' }
         items:
           type: array
           minItems: 1
@@ -223,7 +224,7 @@ components:
               sub_item_id: { type: integer, nullable: true, description: 'null for a product without units' }
               quantity: { type: integer, minimum: 0, description: 'Whole boxes (or pieces for a unit without a box size)' }
               loose_qty: { type: integer, minimum: 0, description: 'Pieces beyond the boxes; less than the box size' }
-              price: { type: number, minimum: 0, description: 'Per box. Replaced by the list price when staff may not edit prices. Totals are computed by the server (src/lib/money.js).' }
+              price: { type: number, minimum: 0, description: 'Per box. Replaced by the list price when staff may not edit prices. 0 = given free (by hand): never re-priced, no discounts, earns no scheme free goods. Totals are computed by the server (src/lib/money.js).' }
               discount_pct: { type: number, minimum: 0, maximum: 100, description: 'Line discount; % or ₹, not both' }
               discount_amount: { type: number, minimum: 0 }
     Order:
@@ -251,6 +252,7 @@ components:
         cancelled_at: { type: string, nullable: true }
         cancel_reason: { type: string, nullable: true }
         invoice_id: { type: integer, nullable: true }
+        price_list_id: { type: integer, nullable: true, readOnly: true, description: 'The list it was priced with; null = unit prices' }
         items:
           type: array
           items:
@@ -273,6 +275,7 @@ components:
               taxable_amount: { type: number, nullable: true }
               tax_amount: { type: number }
               total_price: { type: number }
+              scheme_id: { type: integer, nullable: true, description: 'The scheme that set its discount or gave it free; price 0 with no scheme = given free by hand' }
     Invoice:
       type: object
       description: 'Never edited; cancel (keeps the number) and re-issue. Money as rupees.'
@@ -296,6 +299,8 @@ components:
         buyer_gstin: { type: string, nullable: true }
         buyer_address: { type: string, nullable: true }
         buyer_state: { type: string, nullable: true }
+        buyer_mobile: { type: string, nullable: true, readOnly: true, description: 'GET /api/invoices/{id}: the shop''s mobile_no' }
+        buyer_whatsapp: { type: string, nullable: true, readOnly: true, description: 'GET /api/invoices/{id} only: the shop''s whatsapp_no, for sending the bill to its chat' }
         subtotal: { type: number }
         discount_amount: { type: number }
         taxable_amount: { type: number }
@@ -311,7 +316,7 @@ components:
         cancel_reason: { type: string, nullable: true }
         printed_at: { type: string, nullable: true }
         receipt_token: { type: string, description: 'Key of the public page /i/{token}' }
-        items: { type: array, description: 'GET /api/invoices/{id} only; the order line snapshot plus order_item_id', items: { type: object } }
+        items: { type: array, description: 'GET /api/invoices/{id} only; the order line snapshot plus order_item_id, scheme_id and scheme_name (a price-0 line prints "Offer: <scheme_name>", or "Free" without one)', items: { type: object } }
         client_order_id: { type: string, nullable: true, description: 'GET /api/invoices/{id} only; its order''s client id, which a payment for it names' }
         payments: { type: array, description: 'GET /api/invoices/{id} only; active receipts taken for its order (with it, at delivery, or later)', items: { $ref: '#/components/schemas/Receipt' } }
     PurchaseInput:
@@ -355,6 +360,8 @@ components:
         receipt_date: { type: string }
         shop_id: { type: integer }
         shop_name: { type: string }
+        shop_mobile: { type: string, nullable: true, readOnly: true }
+        shop_whatsapp: { type: string, nullable: true, readOnly: true, description: 'For sending the receipt to the shop''s WhatsApp' }
         employee_id: { type: integer, nullable: true }
         emp_name: { type: string, nullable: true }
         total: { type: number }
@@ -363,6 +370,13 @@ components:
         cancel_reason: { type: string, nullable: true }
         receipt_token: { type: string, description: 'Key of /r/{token}' }
         tenders: { type: array, items: { type: object, properties: { mode: { type: string }, amount: { type: number }, reference: { type: string, nullable: true }, cheque_date: { type: string, nullable: true } } } }
+        previous_balance: { type: number, readOnly: true, description: 'GET /api/receipts/{id} and /r/{token} only: the shop''s balance just before this receipt (by date, then entry time; computed on read)' }
+        balance_after: { type: number, readOnly: true, description: 'GET /api/receipts/{id} and /r/{token} only: previous_balance - total (negative = an advance)' }
+        settled:
+          type: array
+          readOnly: true
+          description: 'GET /api/receipts/{id} and /r/{token} only: the bills this payment paid, oldest first, after earlier credits (src/lib/settle.js). no "Opening balance" (date null) for an opening balance owed.'
+          items: { type: object, properties: { no: { type: string }, date: { type: string, format: date, nullable: true }, bill: { type: number, description: The bill's amount }, paid: { type: number, description: By this payment }, due: { type: number, description: Left after it } } }
     CreditNote:
       type: object
       properties:
@@ -814,7 +828,7 @@ paths:
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [open, converted, cancelled] } }
         - { name: shop_id, in: query, schema: { type: integer } }
-      responses: { '200': { description: 'List of { quotation_id, quotation_no, quotation_date, valid_until, shop_id, shop_name, employee_id, emp_name, subtotal, discount_amount, tax_amount, total, status, order_id, notes, lines, url }' } }
+      responses: { '200': { description: 'List of { quotation_id, quotation_no, quotation_date, valid_until, shop_id, shop_name, employee_id, emp_name, subtotal, discount_amount, tax_amount, total, status, order_id, notes, price_list_id (as picked), lines, url }' } }
     post:
       summary: 'Save an order as a quotation, QT/yy/nnnn (priced like an order: an SO who may not edit prices gets list prices)'
       requestBody:
@@ -823,7 +837,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: 'The POST /api/orders body (shop_id, employee_id for admins, items, discounts, notes) plus valid_until'
+              description: 'The POST /api/orders body (shop_id, employee_id for admins, items, discounts, notes, price_list_id: kept, and used again on converting) plus valid_until'
               required: [shop_id, items]
               properties: { valid_until: { type: string, format: date, description: 'Not in the past; none = no end date' } }
       responses: { '201': { description: '{ success, quotation_id, quotation_no, total, url }' }, '400': { $ref: '#/components/responses/Error' } }
@@ -950,6 +964,7 @@ paths:
                 discount_amount: { type: number }
                 notes: { type: string, maxLength: 500 }
                 client_total: { type: number, description: 'What the phone printed' }
+                price_list_id: { type: integer, minimum: 0, nullable: true, description: 'As OrderInput price_list_id' }
                 close_order_ids: { type: array, maxItems: 20, items: { type: integer }, description: 'The SO''s booked orders for this shop whose held items this sale delivers: they are cancelled with reason "Delivered on invoice <no>". One no longer open never refuses the sale; the admin is notified to check for a double delivery.' }
                 items: { type: array, minItems: 1, maxItems: 200, description: 'As OrderInput items, plus tax_rate and hsn_code as printed', items: { type: object } }
       responses:
@@ -963,6 +978,11 @@ paths:
       summary: 'This phone''s series (SO, or admin in Field work): van-sale invoices, receipts and credit notes. The first call binds them to the device.'
       parameters: [{ name: device_id, in: query, required: true, schema: { type: string, maxLength: 64 } }]
       responses: { '200': { description: '{ series, fy, last_seq, receipts: { series, fy, last_seq }, credit_notes: { series, fy, last_seq } }; the phone numbers from last_seq + 1' }, '403': { description: SERIES_OTHER_DEVICE } }
+  /api/invoices/series/claim:
+    post:
+      summary: 'Move the caller''s own series (invoices, receipts, credit notes) to this phone (SOs and admins in Field work), after they confirm on the phone that the old one has synced. Audited as invoice.series_release; the admins get an inbox note (series.moved).'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [device_id], properties: { device_id: { type: string, maxLength: 64, description: 'Android: android:<ANDROID_ID>, which outlives a reinstall' } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/Error' } }
   /api/invoices/series/release:
     post:
       summary: Free an SO's van series for another phone (admin)
@@ -1087,7 +1107,7 @@ paths:
   /api/stock:
     get:
       summary: 'Every unit with its stock in pieces (null = not tracked), average purchase cost, value and next expiry (admin)'
-      responses: { '200': { description: '{ units: [{ sub_item_id, product_name, measuring_unit, available_unit, qty_per_box, stock_qty, low_stock_threshold, avg_cost, value, next_expiry }], value }' } }
+      responses: { '200': { description: '{ units: [{ sub_item_id, product_name, measuring_unit, available_unit, qty_per_box, stock_qty, low_stock_threshold, avg_cost, value, next_expiry, van_qty }], value }. stock_qty is the company total; van_qty what the vans hold (the godown has the rest).' } }
   /api/stock/low:
     get: { summary: 'Tracked units at or under their low-stock threshold, negative stock (offline sales) first (admin)', responses: { '200': { description: List } } }
   /api/stock/movements:
@@ -1110,6 +1130,24 @@ paths:
       summary: 'Opening stock (starts tracking a unit), a count (sets the figure, of a batch or the unit) or damage (writes pieces off) (admin)'
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [sub_item_id, mode, qty], properties: { sub_item_id: { type: integer }, mode: { type: string, enum: [opening, count, damage] }, qty: { type: integer, minimum: 0, description: Pieces }, batch_id: { type: integer }, note: { type: string, maxLength: 200 } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { description: STOCK_TRACKED (opening on a tracked unit) }, '409': { description: INVENTORY_OFF } }
+  # Van stock (migration 039): part of the company stock, on a field user's vehicle. Their van sales take
+  # from it, their restocked returns go back on it; what is left carries to the next day.
+  /api/van-stock:
+    get:
+      summary: Every van ever loaded (admin)
+      responses: { '200': { description: 'List of { employee_id, emp_name, units (products on it), short (products sold below zero), last_load }' } }
+  /api/van-stock/{empId}:
+    get:
+      summary: 'One van on a day: per unit opening (left from earlier days), in, out and closing (admin, or that field user)'
+      parameters:
+        - { name: empId, in: path, required: true, schema: { type: integer } }
+        - { name: date, in: query, schema: { type: string, format: date }, description: Default today }
+      responses: { '200': { description: '{ from, to, units: [{ sub_item_id, product_name, measuring_unit, available_unit, qty_per_box, opening, qty_in, qty_out, closing }] }' }, '404': { description: Another field user's van } }
+    post:
+      summary: 'Load (from the godown), unload (back to it) or count a van (admin, or that field user for their own van; another''s is 404). A count also corrects the company stock by the difference. Needs van sales on. With godown stock (inventory_enabled) off, only the van moves: any unit loads, with no godown check.'
+      parameters: [{ name: empId, in: path, required: true, schema: { type: integer } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [mode, lines], properties: { mode: { type: string, enum: [load, unload, count] }, lines: { type: array, minItems: 1, maxItems: 200, items: { type: object, required: [sub_item_id, qty], properties: { sub_item_id: { type: integer }, qty: { type: integer, minimum: 0, description: 'Pieces; at least 1 to load or unload' } } } }, note: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { description: 'STOCK_UNTRACKED (godown on, no opening stock yet), VAN_SHORT (unloading more than the van holds)' }, '409': { description: 'VAN_SALES_OFF; STOCK_SHORT (godown on, and it has less than the load), with details' } }
   /api/purchases:
     get:
       summary: Newest 1000 purchase bills (admin)

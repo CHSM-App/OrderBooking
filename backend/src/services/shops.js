@@ -7,7 +7,8 @@ const priceLists = require('./priceLists');
 
 const COLUMNS = `s.shop_id, s.shop_name, s.owner_name, s.address, s.mobile_no, s.email, s.region_id, s.created_by,
   s.latitude, s.longitude, s.type, s.company_id, s.active_status, s.shop_image,
-  s.gstin, s.state_code, s.pincode, s.price_list_id, s.credit_limit, s.opening_balance, s.opening_balance_date, s.distributor_id`;
+  s.gstin, s.state_code, s.pincode, s.price_list_id, s.credit_limit, s.opening_balance, s.opening_balance_date, s.distributor_id,
+  s.whatsapp_no, s.fssai_no, s.licence_no`;
 
 async function list(companyId) {
   const pool = await getPool();
@@ -58,11 +59,13 @@ async function create(user, b) {
   return { shopId, created: true, shopImage: b.shop_image };
 }
 
-// The billing columns (migration 016), as parameters on a request.
+// The billing columns (migration 016) and licence columns (038), as parameters on a request.
 const billingInputs = (req, b) => req
   .input('gstin', sql.NVarChar(15), b.gstin ?? null).input('state', sql.Char(2), b.state_code ?? null)
   .input('pin', sql.NVarChar(6), b.pincode ?? null).input('limit', sql.Decimal(12, 2), b.credit_limit ?? null)
-  .input('ob', sql.Decimal(12, 2), b.opening_balance ?? 0).input('obd', sql.Date, b.opening_balance_date ?? null);
+  .input('ob', sql.Decimal(12, 2), b.opening_balance ?? 0).input('obd', sql.Date, b.opening_balance_date ?? null)
+  .input('wa', sql.NVarChar(50), b.whatsapp_no ?? null).input('fssai', sql.NVarChar(14), b.fssai_no ?? null)
+  .input('lic', sql.NVarChar(50), b.licence_no ?? null);
 
 function insert(pool, user, b) {
   return billingInputs(pool.request(), b)
@@ -75,10 +78,11 @@ function insert(pool, user, b) {
     .input('cs', sql.NVarChar(64), b.client_shop_id)
     .query(`INSERT INTO dbo.shop_details (shop_name, owner_name, address, mobile_no, email, region_id, created_by,
               company_id, shop_image, latitude, longitude, type, active_status, client_shop_id,
-              gstin, state_code, pincode, credit_limit, opening_balance, opening_balance_date)
+              gstin, state_code, pincode, credit_limit, opening_balance, opening_balance_date,
+              whatsapp_no, fssai_no, licence_no)
             OUTPUT inserted.shop_id
             VALUES (@name, @owner, @addr, @m, @email, @region, @by, @cid, @img, @lat, @lng, @type, 0, @cs,
-              @gstin, @state, @pin, @limit, @ob, @obd)`);
+              @gstin, @state, @pin, @limit, @ob, @obd, @wa, @fssai, @lic)`);
 }
 
 // The distributor that supplies a shop (Phase 9): an active type-2 outlet of
@@ -112,6 +116,7 @@ async function update(user, shopId, b) {
     .query(`UPDATE dbo.shop_details SET shop_name = @name, owner_name = @owner, address = @addr, mobile_no = @m,
               email = @email, region_id = @region, gstin = @gstin, state_code = @state, pincode = @pin,
               credit_limit = @limit, opening_balance = @ob, opening_balance_date = @obd, price_list_id = @list,
+              whatsapp_no = @wa, fssai_no = @fssai, licence_no = @lic,
               distributor_id = CASE WHEN @distSet = 1 THEN @dist ELSE distributor_id END
             WHERE shop_id = @id AND company_id = @cid AND active_status = 0`);
   if (r.rowsAffected[0] !== 1) throw notFound('Shop not found');

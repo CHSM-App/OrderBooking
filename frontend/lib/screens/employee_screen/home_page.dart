@@ -6,11 +6,20 @@ import 'package:order_booking_app/presentation/providers/viewModel_provider.dart
 import 'package:order_booking_app/presentation/viewModels/orders_viewmodel.dart';
 import 'package:order_booking_app/presentation/viewModels/shop_visit.dart';
 import 'package:order_booking_app/screens/employee_screen/add_shop_screen.dart';
+import 'package:order_booking_app/screens/employee_screen/attendence.dart';
+import 'package:order_booking_app/screens/employee_screen/expenses_screen.dart';
 import 'package:order_booking_app/screens/shop_account.dart';
 import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
+import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
+import 'package:order_booking_app/screens/admin_screen/stock_screens.dart';
+import 'package:order_booking_app/screens/dispatch_screens.dart';
+import 'package:order_booking_app/screens/quick_actions.dart';
+import 'package:order_booking_app/screens/quotations_screen.dart';
 
 class HomePage extends ConsumerStatefulWidget {
-  const HomePage({Key? key}) : super(key: key);
+  /// Switches the bottom navigation's tab (1: shops, 2: orders).
+  final ValueChanged<int>? onOpenTab;
+  const HomePage({Key? key, this.onOpenTab}) : super(key: key);
 
   @override
   ConsumerState<HomePage> createState() => _HomePageState();
@@ -110,6 +119,8 @@ class _HomePageState extends ConsumerState<HomePage>
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
                       _buildPerformanceSection(),
+                      const SizedBox(height: 20),
+                      _buildQuickActions(context),
                       const SizedBox(height: 24),
                       _buildStatsOverview(),
                       const SizedBox(height: 16),
@@ -120,10 +131,7 @@ class _HomePageState extends ConsumerState<HomePage>
                         TodayBeatCard(key: ValueKey('beat$_refreshes')),
                         MyTargetCard(key: ValueKey('target$_refreshes')),
                       ],
-                      const SizedBox(height: 24),
-                      _buildQuickActions(context),
-                      const SizedBox(height: 24),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 44),
                     ]),
                   ),
                 ),
@@ -220,78 +228,46 @@ class _HomePageState extends ConsumerState<HomePage>
     return v.toStringAsFixed(0);
   }
 
+  // The day's work, one tap away. Shop tasks start from the shop list (a visit
+  // is checked against the shop's location); the rest open straight.
   Widget _buildQuickActions(BuildContext context) {
-    final tokenState = ref.read(tokenProvider);
+    final roleId = ref.watch(tokenProvider).roleId ?? 0;
+    final s = ref.watch(settingsProvider);
+    final login = ref.read(adminloginViewModelProvider);
+    final place = roleId == 3 ? 'distributor' : 'shop';
+    void open(Widget screen) => Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+    void toShops(String task) {
+      widget.onOpenTab?.call(1);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Pick the $place to $task.')));
+    }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF7C6FDC).withOpacity(0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(
-                Icons.flash_on_rounded,
-                color: Color(0xFF7C6FDC),
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Text(
-              'Quick Actions',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF2D3142),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            const SizedBox(width: 12),
-            Expanded(
-              child: tokenState.roleId == 2
-                  ? _QuickActionButton(
-                      icon: Icons.add_business_rounded,
-                      label: 'Add Shop',
-                      backgroundColor: const Color(0xFFD4F4E7),
-                      iconColor: const Color(0xFF00C853),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (context) =>
-                                  const AddShopScreen(isGodown: false)),
-                        );
-                      },
-                    )
-                  : tokenState.roleId == 3
-                      ? _QuickActionButton(
-                          icon: Icons.warehouse_rounded,
-                          label: 'Add Distributer',
-                          backgroundColor: const Color(0xFFD4E7F4),
-                          iconColor: const Color(0xFF2196F3),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (context) =>
-                                      const AddShopScreen(isGodown: true)),
-                            );
-                          },
-                        )
-                      : const SizedBox(),
-            ),
-          ],
-        ),
-      ],
-    );
+    return QuickActionsGrid(accent: const Color(0xFF7C6FDC), actions: [
+      QuickAction(Icons.add_shopping_cart_rounded, s.vanSalesEnabled ? 'Order or sell' : 'Take order',
+          const Color(0xFF6C63FF), () => toShops(s.vanSalesEnabled ? 'take the order or sell' : 'take the order')),
+      QuickAction(Icons.payments_outlined, 'Collect payment', const Color(0xFF00897B), () => toShops('collect the payment')),
+      if (s.invoicingEnabled && s.vanSalesEnabled)
+        QuickAction(Icons.assignment_return_outlined, 'Return goods', const Color(0xFFE64A19), () => toShops('take the goods back')),
+      if (s.vanSalesEnabled)
+        QuickAction(Icons.airport_shuttle_outlined, 'My van stock', const Color(0xFFF57C00),
+            () => open(VanBookScreen(empId: login.userId, title: 'My van stock', canEdit: true))),
+      if (roleId == 2 || roleId == 3)
+        QuickAction(roleId == 3 ? Icons.warehouse_rounded : Icons.add_business_rounded,
+            roleId == 3 ? 'Add distributor' : 'Add shop', const Color(0xFF00C853),
+            () => open(AddShopScreen(isGodown: roleId == 3))),
+      QuickAction(Icons.shopping_bag_outlined, 'My orders', const Color(0xFF5E35B1), () => widget.onOpenTab?.call(2)),
+      if (s.invoicingEnabled)
+        QuickAction(Icons.receipt_long_outlined, 'Invoices', const Color(0xFF1E88E5), () => open(const InvoicesScreen())),
+      QuickAction(Icons.calendar_month_rounded, 'Attendance', const Color(0xFF8E24AA),
+          () => open(AttendanceCalendarPage(empId: login.userId, joiningDate: login.joiningDate))),
+      if (showUnfinishedFeatures && s.invoicingEnabled)
+        QuickAction(Icons.local_shipping_outlined, 'My deliveries', const Color(0xFF6D4C41), () => open(const DispatchesScreen())),
+      if (showUnfinishedFeatures)
+        QuickAction(Icons.request_quote_outlined, 'Quotations', const Color(0xFF00ACC1), () => open(const QuotationsScreen())),
+      if (showUnfinishedFeatures)
+        QuickAction(Icons.receipt_outlined, 'My expenses', const Color(0xFF546E7A), () => open(const MyExpensesScreen())),
+    ]);
   }
 
   Widget _buildPerformanceSection() {
@@ -405,67 +381,6 @@ class _HomePageState extends ConsumerState<HomePage>
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-// ── Quick Action Button ───────────────────────────────────────────────────────
-class _QuickActionButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color backgroundColor;
-  final Color iconColor;
-  final VoidCallback onTap;
-
-  const _QuickActionButton({
-    required this.icon,
-    required this.label,
-    required this.backgroundColor,
-    required this.iconColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: iconColor.withOpacity(0.2), width: 1.5),
-        ),
-        child: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [
-                  BoxShadow(
-                    color: iconColor.withOpacity(0.2),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Icon(icon, color: iconColor, size: 26),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              label,
-              style: TextStyle(
-                color: iconColor,
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

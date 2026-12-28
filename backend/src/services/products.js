@@ -8,14 +8,24 @@ const { nowIst } = require('../lib/dates');
 
 const ACTIVE = 'ISNULL(p.is_active, 1) = 1';
 
-async function list(companyId) {
+// vanEmpId: a field user. Once their van is loaded (migration 039), the stock
+// they see is what is on their van, so the order form's figure and warning
+// are about the van. With godown stock off, nobody else sees a figure.
+async function list(companyId, vanEmpId = null) {
   const pool = await getPool();
-  const r = await pool.request().input('cid', sql.NVarChar(30), companyId).query(`
+  const r = await pool.request().input('cid', sql.NVarChar(30), companyId).input('emp', sql.Int, vanEmpId).query(`
+    DECLARE @van BIT = CASE WHEN @emp IS NOT NULL AND EXISTS (SELECT 1 FROM order_book.van_stock_movements
+      WHERE company_id = @cid AND employee_id = @emp AND type = 'load') THEN 1 ELSE 0 END;
+    DECLARE @godown BIT = (SELECT inventory_enabled FROM order_book.company WHERE company_id = @cid);
     SELECT p.product_id, p.product_name, p.product_type, p.created_by, p.quantity_per_box,
            p.hsn_code, p.tax_rate, p.price_inclusive_tax,
            ps.sub_item_id, ps.measuring_unit, ps.available_unit, ps.price, ps.quantity_per_box AS unit_qpb,
-           ps.mrp, ps.barcode, ps.stock_qty, ps.low_stock_threshold
+           ps.mrp, ps.barcode, ps.low_stock_threshold,
+           CASE WHEN @van = 1 AND (ps.stock_qty IS NOT NULL OR @godown = 0) THEN ISNULL(v.qty, 0)
+                WHEN @godown = 1 THEN ps.stock_qty END AS stock_qty
     FROM dbo.products p LEFT JOIN dbo.product_subitems ps ON ps.product_id = p.product_id
+    LEFT JOIN (SELECT sub_item_id, SUM(qty) AS qty FROM order_book.van_stock_movements
+               WHERE @van = 1 AND company_id = @cid AND employee_id = @emp GROUP BY sub_item_id) v ON v.sub_item_id = ps.sub_item_id
     WHERE p.company_id = @cid AND ${ACTIVE}
     ORDER BY p.product_id DESC, ps.sub_item_id`);
   const products = new Map();

@@ -15,6 +15,7 @@ const numbering = require('../lib/numbering');
 const { assertShopFor } = require('./scope');
 const { receiptToken, companyFor, nextOfficeSeq, isDuplicate, todayIst, units } = require('./invoices');
 const stock = require('./stock');
+const vanStock = require('./vanStock');
 
 async function findByClientId(requester, companyId, clientId) {
   const r = await requester.request().input('cid', sql.NVarChar(30), companyId).input('c', sql.NVarChar(64), clientId)
@@ -140,6 +141,11 @@ async function create(user, b, { office = false } = {}) {
           });
         }
       }
+      // Taken back at the shop: onto the field user's van (migration 039).
+      if (field) {
+        await vanStock.putBack(tx, user, cnId,
+          lines.filter(l => l.restock).map(l => ({ sub_item_id: l.it.sub_item_id, units: l.units })), date);
+      }
       return { cnId, cnNo, total };
     });
   } catch (err) {
@@ -206,6 +212,7 @@ async function cancel(user, cnId, reason) {
               WHERE cn_id = @id AND company_id = @cid AND status = 'active'`);
     if (r.rowsAffected[0] !== 1) throw notFound('Credit note not found or already cancelled');
     await stock.reverse(tx, user, 'credit_note', cnId);
+    await vanStock.reverse(tx, user, 'credit_note', cnId);
   });
   await audit(user, 'credit_note.cancel', { entityId: cnId, newValues: { reason } });
 }

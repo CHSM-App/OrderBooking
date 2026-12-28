@@ -10,6 +10,7 @@ Order _$OrderFromJson(Map<String, dynamic> json) => Order(
   notes: json['notes'] as String?,
   discountPct: (json['discount_pct'] as num?)?.toDouble() ?? 0,
   discountAmount: (json['discount_amount'] as num?)?.toDouble() ?? 0,
+  priceListId: (json['price_list_id'] as num?)?.toInt(),
   subtotal: (json['subtotal'] as num?)?.toDouble(),
   discountTotal: (json['discount_total'] as num?)?.toDouble(),
   taxAmount: (json['tax_amount'] as num?)?.toDouble(),
@@ -61,4 +62,5 @@ Map<String, dynamic> _$OrderToJson(Order instance) => <String, dynamic>{
   'notes': instance.notes,
   'discount_pct': instance.discountPct,
   'discount_amount': instance.discountAmount,
+  'price_list_id': instance.priceListId,
 };

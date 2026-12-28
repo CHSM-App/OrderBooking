@@ -50,7 +50,8 @@ app.get('/api/health', limits.health, async (req, res) => {
     const pool = await getPool();
     await pool.request().query('SELECT 1 AS ok');
     res.json({ status: 'ok', db: { size: pool.size, available: pool.available, pending: pool.pending } });
-  } catch {
+  } catch (err) {
+    req.log.error({ err }, 'health: database unavailable');
     res.status(503).json({ status: 'degraded', error: 'Database unavailable' });
   }
 });
@@ -89,6 +90,7 @@ app.use('/api/invoices', require('./routes/invoices'));
 app.use('/api/receipts', require('./routes/receipts'));
 app.use('/api/credit-notes', require('./routes/creditNotes'));
 app.use('/api/stock', requireRole('admin'), require('./routes/stock'));
+app.use('/api/van-stock', require('./routes/vanStock')); // admin per route; a field user reads and moves their own van
 app.use('/api/purchases', requireRole('admin'), require('./routes/purchases'));
 app.use('/api/expenses', require('./routes/expenses'));
 app.use('/api', require('./routes/reports')); // /api/reports/*, /api/gst/*, /api/audit (admin, per route)

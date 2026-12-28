@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,11 +7,14 @@ import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/screens/print_preview_screen.dart';
 import 'package:order_booking_app/services/print/invoice_pdf.dart';
+import 'package:order_booking_app/services/print/thermal_pdf.dart';
+import 'package:order_booking_app/services/whatsapp.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/data/local/offline_invoice_dao.dart';
 import 'package:order_booking_app/domain/models/invoice.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/screens/payment_sheet.dart';
+import 'package:pdf/pdf.dart';
 
 const _kOrange = Color(0xFFE8720C);
 const _kRed = Color(0xFFDC2626);
@@ -19,20 +23,29 @@ String _money(double v) => '₹${v.toStringAsFixed(2)}';
 
 /// Print preview for an invoice; the first print or share is recorded. A van
 /// sale not yet synced (invoiceId 0) prints from the phone's own figures.
-Future<void> openInvoicePrint(BuildContext context, WidgetRef ref, Invoice inv) {
+/// [direct]: straight to this device's thermal printer when one is saved (a
+/// van sale at the shop). [whatsappNo]: the shop's, when the invoice lacks it.
+Future<void> openInvoicePrint(BuildContext context, WidgetRef ref, Invoice inv, {bool direct = false, String? whatsappNo}) {
   final settings = ref.read(settingsProvider);
+  final title = inv.invoiceNo;
+  final fileName = '${inv.invoiceNo.replaceAll('/', '-')}.pdf';
+  Future<Uint8List> build(PdfPageFormat format, Uint8List? logo) => InvoicePdf.invoice(inv, settings, format, logo: logo);
+  Future<Uint8List> thermal(PdfPageFormat roll) => ThermalPdf.invoice(inv, settings, roll);
+  final VoidCallback? onPrinted = inv.invoiceId == 0 || inv.printedAt != null
+      ? null
+      : () => ref.read(invoiceProvider.notifier).markPrinted(inv.invoiceId).catchError((_) {});
+  final shareLink = inv.receiptToken == null ? null : '${baseUrl}i/${inv.receiptToken}';
+  final phone = whatsappPhone(whatsappNo ?? inv.buyerWhatsapp, inv.buyerMobile);
+  final text = 'Invoice ${inv.invoiceNo} from ${settings.companyName ?? ''}: ${InvoicePdf.money(inv.total)}';
+  if (direct) {
+    return printOrPreview(context, title: title, fileName: fileName, build: build, thermal: thermal,
+        onPrinted: onPrinted, shareLink: shareLink, whatsappPhone: phone, whatsappText: text);
+  }
   return Navigator.push(
     context,
     MaterialPageRoute(
-      builder: (_) => PrintPreviewScreen(
-        title: inv.invoiceNo,
-        fileName: '${inv.invoiceNo.replaceAll('/', '-')}.pdf',
-        build: (format, logo) => InvoicePdf.invoice(inv, settings, format, logo: logo),
-        onPrinted: inv.invoiceId == 0 || inv.printedAt != null
-            ? null
-            : () => ref.read(invoiceProvider.notifier).markPrinted(inv.invoiceId).catchError((_) {}),
-        shareLink: inv.receiptToken == null ? null : '${baseUrl}i/${inv.receiptToken}',
-      ),
+      builder: (_) => PrintPreviewScreen(title: title, fileName: fileName, build: build, thermal: thermal,
+          onPrinted: onPrinted, shareLink: shareLink, whatsappPhone: phone, whatsappText: text),
     ),
   );
 }

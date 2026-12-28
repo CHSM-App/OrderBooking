@@ -1,5 +1,8 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/core/numbering.dart';
+import 'package:order_booking_app/main.dart' show navigatorKey;
 import 'package:order_booking_app/data/local/offline_invoice_dao.dart';
 import 'package:order_booking_app/domain/models/invoice.dart';
 import 'package:order_booking_app/domain/models/ledger.dart';
@@ -82,7 +85,20 @@ class InvoiceViewModel extends StateNotifier<InvoiceState> {
 
   // ── Van sales on this phone ──────────────────────────────────────────────
   Future<VanSeries> refreshSeries() => usecase.refreshSeries();
-  Future<String> takeNextNumber([String kind = 'invoice']) => usecase.takeNextNumber(kind);
+  /// The next number of [kind] from this phone's series. When the series is
+  /// on another phone (a new phone, or the app reinstalled), asks whoever is
+  /// billing to move it here and, if they do, carries on. Declined: a
+  /// StateError with the server's message, as the callers expect.
+  Future<String> takeNextNumber([String kind = 'invoice']) async {
+    try {
+      return await usecase.takeNextNumber(kind);
+    } on ApiException catch (e) {
+      if (e.code != 'SERIES_OTHER_DEVICE') rethrow;
+      if (!await _askToMoveSeries()) throw StateError(e.message);
+      await usecase.claimSeries();
+      return usecase.takeNextNumber(kind);
+    }
+  }
 
   /// Queues a printed van sale and starts sending it, without waiting: on a
   /// weak signal the upload must not hold up printing at the shop.
@@ -122,4 +138,25 @@ class InvoiceViewModel extends StateNotifier<InvoiceState> {
   Future<CreditNote> creditNote(int cnId) => usecase.creditNote(cnId);
   Future<int> createCreditNote(Map<String, dynamic> body) => usecase.createCreditNote(body);
   Future<void> cancelCreditNote(int cnId, String reason) => usecase.cancelCreditNote(cnId, reason);
+}
+
+// Asked where a number is needed (the app's navigator: no screen passes a
+// context down here), so whoever is billing sees why and decides.
+Future<bool> _askToMoveSeries() async {
+  final context = navigatorKey.currentContext;
+  if (context == null) return false;
+  return await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Use this phone for bill numbers?'),
+          content: const Text('Your bill and receipt numbers are set to another phone (a new phone, or the app was '
+              'reinstalled). If the old phone still has van sales or payments to send, sync it first, or their '
+              'numbers can repeat.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not now')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Use this phone')),
+          ],
+        ),
+      ) ??
+      false;
 }

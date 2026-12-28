@@ -936,9 +936,11 @@ class _ShopDetailSheet extends StatelessWidget {
                 if (shop.mobileNo != null)
                   _DetailRow(
                     icon: Icons.phone_outlined,
-                    label: 'Mobile',
+                    label: 'Calling',
                     value: shop.mobileNo!,
                   ),
+                if (shop.whatsappNo != null)
+                  _DetailRow(icon: Icons.chat_outlined, label: 'WhatsApp', value: shop.whatsappNo!),
                 if (shop.address != null)
                   _DetailRow(
                     icon: Icons.location_on_outlined,
@@ -961,6 +963,10 @@ class _ShopDetailSheet extends StatelessWidget {
                   _DetailRow(icon: Icons.receipt_long_outlined, label: 'GSTIN', value: shop.gstin!),
                 if (shop.pincode != null)
                   _DetailRow(icon: Icons.pin_drop_outlined, label: 'Pincode', value: shop.pincode!),
+                if (shop.fssaiNo != null)
+                  _DetailRow(icon: Icons.verified_outlined, label: 'FSSAI', value: shop.fssaiNo!),
+                if (shop.licenceNo != null)
+                  _DetailRow(icon: Icons.badge_outlined, label: 'Licence', value: shop.licenceNo!),
                 if (shop.creditLimit != null)
                   _DetailRow(
                     icon: Icons.account_balance_wallet_outlined,

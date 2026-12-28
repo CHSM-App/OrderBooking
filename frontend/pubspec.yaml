@@ -53,6 +53,11 @@ dependencies:
   # print
   printing: ^5.12.0
   pdf: ^3.10.7
+  # Thermal printers (services/print/thermal_printer.dart): Bluetooth classic
+  # on Android; win32 + ffi for Windows RAW USB jobs.
+  print_bluetooth_thermal: ^1.2.1
+  win32: ^5.15.0
+  ffi: ^2.1.5
 
   # excel
   excel: ^2.1.0

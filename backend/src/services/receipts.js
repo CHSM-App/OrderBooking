@@ -13,6 +13,7 @@ const numbering = require('../lib/numbering');
 const { assertShopFor } = require('./scope');
 const { receiptToken, nextOfficeSeq, isDuplicate, todayIst } = require('./invoices');
 const { notify } = require('../lib/notify');
+const ledger = require('./ledger');
 
 async function findByClientId(requester, companyId, clientId) {
   const r = await requester.request().input('cid', sql.NVarChar(30), companyId).input('c', sql.NVarChar(64), clientId)
@@ -99,7 +100,8 @@ async function create(user, b) {
 }
 
 const LIST_SQL = `
-  SELECT r.receipt_id, r.company_id, r.receipt_no, r.receipt_date, r.shop_id, s.shop_name, r.employee_id, e.emp_name, r.total,
+  SELECT r.receipt_id, r.company_id, r.receipt_no, r.receipt_date, r.shop_id, s.shop_name,
+         s.mobile_no AS shop_mobile, s.whatsapp_no AS shop_whatsapp, r.employee_id, e.emp_name, r.total,
          r.notes, r.status, r.cancel_reason, r.receipt_token, r.created_at,
          (SELECT t.mode, t.amount, t.reference, t.cheque_date FROM order_book.shop_receipt_tenders t
           WHERE t.receipt_id = r.receipt_id ORDER BY t.tender_id FOR JSON PATH) AS tenders
@@ -131,8 +133,12 @@ async function get(user, receiptId) {
     .input('emp', sql.Int, user.kind === 'employee' ? user.id : null)
     .query(`${LIST_SQL} WHERE r.receipt_id = @id AND r.company_id = @cid AND (@emp IS NULL OR r.employee_id = @emp)`);
   if (!r.recordset[0]) throw notFound('Receipt not found');
-  return shape(r.recordset[0]);
+  return withSettlement(pool, r.recordset[0]);
 }
+
+// One receipt with the balance before and after it and the bills it settled
+// (ledger.settlement); the list leaves these out.
+const withSettlement = async (pool, row) => ({ ...shape(row), ...await ledger.settlement(pool, row.company_id, row) });
 
 // Admin. reason 'bounced' for a cheque that came back.
 async function cancel(user, receiptId, reason) {
@@ -150,7 +156,7 @@ async function byToken(token) {
   const pool = await getPool();
   const r = await pool.request().input('t', sql.Char(16), token)
     .query(`${LIST_SQL} WHERE r.receipt_token = @t`);
-  return r.recordset[0] ? shape(r.recordset[0]) : null;
+  return r.recordset[0] ? withSettlement(pool, r.recordset[0]) : null;
 }
 
 module.exports = { create, list, get, cancel, byToken };
