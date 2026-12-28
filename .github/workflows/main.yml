@@ -146,7 +146,9 @@ jobs:
     name: Publish to Google Play (AAB)
     if: github.event_name == 'workflow_dispatch'
     needs: ci
-    runs-on: macos-latest
+    # Android only (no iOS build): Linux runners start at once; macOS ones queue
+    # and cost 10x the minutes.
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
