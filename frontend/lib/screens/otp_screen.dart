@@ -9,19 +9,31 @@ import 'package:order_booking_app/screens/admin_screen/admin_signUp.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_bottom_nav.dart';
 import 'package:order_booking_app/screens/login_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'employee_screen/main_navigation_screen.dart';
 
+/// Whose offline data this phone holds (role:company:user).
+const _lastUserKey = 'offline_data_user';
+
 /// After a verified OTP or a sign-up: keeps the session, drops the previous
-/// user's offline data and opens the home screen for the role.
+/// user's offline data and opens the home screen for the role. The same user
+/// signing in again (e.g. after the session expired) keeps it: anything still
+/// waiting to sync is theirs and goes up.
 Future<void> completeSignIn(BuildContext context, WidgetRef ref, AuthSession session) async {
   await ref.read(authViewModelProvider.notifier).startSession(session);
   await ref.read(adminloginViewModelProvider.notifier).loadFromStorage();
+  final roleId = ref.read(tokenProvider).roleId ?? 0;
+  final login = ref.read(adminloginViewModelProvider);
+  final user = '$roleId:${login.companyId}:${login.userId}';
   try {
-    await LogoutDao().logout(); // drop another user's cached offline data
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getString(_lastUserKey) != user) {
+      await LogoutDao().logout(); // drop another user's cached offline data
+      await prefs.setString(_lastUserKey, user);
+    }
   } catch (_) {}
   if (!context.mounted) return;
 
-  final roleId = ref.read(tokenProvider).roleId ?? 0;
   final Widget? home = roleId == 1
       ? const AdminDashboardScreen()
       : (roleId == 2 || roleId == 3)

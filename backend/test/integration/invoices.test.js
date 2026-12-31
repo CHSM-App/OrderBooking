@@ -159,6 +159,25 @@ describe('van sales', () => {
     assert.doesNotMatch(note.body, new RegExp(`#${held}\\b`));
   });
 
+  test('a booked order invoiced at delivery: that same order, delivered, no second one', async () => {
+    const o = (await request(app).post('/api/orders').set(bearer(emp.accessToken)).send({
+      localOrderId: 'booked-1', shop_id: id.shopA, items: [{ product_id: id.productA, sub_item_id: id.subA, quantity: 3, price: 100 }],
+    }).expect(201)).body.order_id;
+    const deliver = (no, clientId) => request(app).post('/api/invoices/van').set(bearer(emp.accessToken)).send({
+      client_invoice_id: clientId, invoice_no: no, invoice_date: today(), device_id: 'phone-1', order_id: o, client_total: 300,
+    });
+    const r = await deliver(`V${id.empA}/${yy()}/0004`, 'van-booked').expect(201);
+    assert.equal(r.body.total, 300);
+    assert.equal((await deliver(`V${id.empA}/${yy()}/0004`, 'van-booked').expect(200)).body.invoice_id, r.body.invoice_id, 'replay');
+    assert.equal((await deliver(`V${id.empA}/${yy()}/0005`, 'van-again').expect(409)).body.code, 'ORDER_INVOICED');
+
+    const mine = (await request(app).get('/api/orders/mine').set(bearer(emp.accessToken))).body;
+    const booked = mine.find(x => x.order_id === o);
+    assert.equal(booked.status, 'delivered');
+    assert.equal(booked.invoice_id, r.body.invoice_id);
+    assert.ok(!mine.some(x => x.localOrderId === 'van-booked'), 'no van-sale order of its own');
+  });
+
   test('an open order from an earlier month still reaches the phone', async () => {
     const open = await placeOrder();
     const closed = await placeOrder();

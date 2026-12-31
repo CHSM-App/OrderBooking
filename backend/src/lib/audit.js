@@ -30,6 +30,8 @@ const EVENTS = new Set([
   // Phase 9: beats, targets, schemes, dispatch, order approval.
   'beat.save', 'beat.delete', 'target.save', 'target.delete', 'scheme.save', 'scheme.delete',
   'dispatch.create', 'dispatch.deliver', 'dispatch.close', 'order.approve', 'order.reject',
+  // Migration 041: an order's delivery date changed.
+  'order.reschedule',
 ]);
 
 // actor: req.user ({ kind, id, company_id }) or { kind: 'superadmin' | 'system' }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:order_booking_app/data/DB/app_database.dart';
 import 'package:order_booking_app/domain/models/order_item.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
@@ -31,8 +33,12 @@ class OfflineOrderDao {
         'order_status': o.status,
         'cancel_reason': o.cancelReason,
         'invoice_id': o.invoiceId,
+        'invoice_total': o.invoiceTotal,
         'paid_amount': o.paidAmount,
         'price_list_id': o.priceListId,
+        'delivery_date': o.deliveryDate,
+        'shop_local_id': o.shopLocalId,
+        'source': o.source,
         'created_at': DateTime.now().toIso8601String(),
       };
 
@@ -68,21 +74,50 @@ class OfflineOrderDao {
     await batch.commit(noResult: true);
   }
 
+  /// Queued orders to send, oldest first. One taken at a shop added offline
+  /// waits until the shop has a server id (ShopDao.remapIn).
   Future<List<Map<String, dynamic>>> fetchPendingOrders() async {
     final db = await AppDatabase.database;
     return db.query(
       'offline_orders',
-      where: 'status = ?',
+      where: 'status = ? AND IFNULL(shop_id, 0) <> 0',
       whereArgs: ['pending'],
       orderBy: 'created_at ASC',
     );
+  }
+
+  /// Why the server refused a queued order (shown in the sync list).
+  Future<void> setSyncError(String localOrderId, String error) async {
+    final db = await AppDatabase.database;
+    await db.update('offline_orders', {'sync_error': error}, where: 'local_order_id = ?', whereArgs: [localOrderId]);
+  }
+
+  /// The delivery day on this phone's copy (a queued order sends it with itself).
+  Future<void> setDeliveryDate(String localOrderId, String? date) async {
+    final db = await AppDatabase.database;
+    await db.update('offline_orders', {'delivery_date': date}, where: 'local_order_id = ?', whereArgs: [localOrderId]);
+  }
+
+  /// Open orders with a delivery day from [today] on: day -> shop names.
+  Future<Map<String, List<String>>> deliveryDays(String today) async {
+    final db = await AppDatabase.database;
+    final rows = await db.query('offline_orders',
+        columns: ['delivery_date', 'shop_name'],
+        where: "delivery_date >= ? AND IFNULL(is_delivered, 0) = 0 AND IFNULL(order_status, '') <> 'cancelled'",
+        whereArgs: [today],
+        orderBy: 'delivery_date');
+    final days = <String, List<String>>{};
+    for (final r in rows) {
+      (days[r['delivery_date'] as String] ??= []).add((r['shop_name'] as String?) ?? 'a shop');
+    }
+    return days;
   }
 
   Future<void> markSynced(String localOrderId, int serverOrderId) async {
     final db = await AppDatabase.database;
     await db.update(
       'offline_orders',
-      {'server_order_id': serverOrderId, 'status': 'synced'},
+      {'server_order_id': serverOrderId, 'status': 'synced', 'sync_error': null},
       where: 'local_order_id = ?',
       whereArgs: [localOrderId],
     );
@@ -101,9 +136,25 @@ class OfflineOrderDao {
   }
 
   /// Every order on the device, newest first, with its lines.
+  /// Every order on the device, newest first. paid_amount adds this phone's
+  /// receipts for the order still waiting to sync: paid offline reads paid.
   Future<List<Order>> fetchAllOrders() async {
     final db = await AppDatabase.database;
-    return mapOrders(await db.query('offline_orders', orderBy: 'created_at DESC'));
+    final queued = <String, double>{};
+    final receipts = await db.query('offline_invoices',
+        columns: ['payload', 'total'], where: "kind = 'receipt' AND status = 'pending'");
+    for (final r in receipts) {
+      final order = (jsonDecode(r['payload'] as String) as Map)['client_order_id'];
+      if (order is String) queued[order] = (queued[order] ?? 0) + ((r['total'] as num?)?.toDouble() ?? 0);
+    }
+    final rows = await db.query('offline_orders', orderBy: 'created_at DESC');
+    return mapOrders([
+      for (final r in rows)
+        if (queued[r['local_order_id']] case final q?)
+          {...r, 'paid_amount': ((r['paid_amount'] as num?) ?? 0) + q}
+        else
+          r,
+    ]);
   }
 
   /// This shop's orders still to deliver, oldest first: booked, or waiting
@@ -130,37 +181,59 @@ class OfflineOrderDao {
     });
   }
 
+  /// What the server may have changed on an order the device has: its status
+  /// (delivered, cancelled) and the totals it priced.
+  Map<String, Object?> _serverFields(Order o) => {
+        'is_delivered': o.isDelivered ?? 0,
+        'order_status': o.status,
+        'cancel_reason': o.cancelReason,
+        'invoice_id': o.invoiceId,
+        'invoice_total': o.invoiceTotal,
+        'paid_amount': o.paidAmount,
+        'total_price': o.totalPrice,
+        'subtotal': o.subtotal,
+        'discount_total': o.discountTotal,
+        'tax_amount': o.taxAmount,
+        'price_list_id': o.priceListId,
+        'delivery_date': o.deliveryDate,
+        'source': o.source,
+      };
+
+  /// Drops `server-$id` copies of an order the device also has under the id
+  /// it was taken with (the same order shown twice).
+  static Future<void> _dropServerCopies(DatabaseExecutor db) async {
+    const copies = "SELECT a.local_order_id FROM offline_orders a WHERE a.local_order_id LIKE 'server-%' "
+        'AND EXISTS (SELECT 1 FROM offline_orders b WHERE b.server_order_id = a.server_order_id '
+        "AND b.local_order_id NOT LIKE 'server-%')";
+    await db.delete('offline_order_items', where: 'local_order_id IN ($copies)');
+    await db.delete('offline_orders', where: 'local_order_id IN ($copies)');
+  }
+
   /// The server's orders into the device's copy, in one batch. One the device
-  /// already has takes what the server may have changed: its status
-  /// (delivered, cancelled) and the totals it priced. A new one is inserted
-  /// with its lines (localOrderId `server-$id`).
+  /// already has takes [_serverFields]; one it has queued under the id it was
+  /// taken with (sent, but the reply was lost) is matched by that id and
+  /// marked synced, so it is neither copied again nor sent again. A new one is
+  /// inserted with its lines (localOrderId `server-$id`).
   Future<void> mergeServerOrders(List<Order> orders) async {
     final db = await AppDatabase.database;
-    final have = {
-      for (final r in await db.query('offline_orders', columns: ['server_order_id'], where: 'server_order_id IS NOT NULL'))
-        r['server_order_id'] as int,
-    };
+    final rows = await db.query('offline_orders', columns: ['local_order_id', 'server_order_id']);
+    final have = {for (final r in rows) if (r['server_order_id'] != null) r['server_order_id'] as int};
+    final locals = {for (final r in rows) r['local_order_id'] as String};
     final batch = db.batch();
     for (final o in orders) {
       final serverOrderId = o.serverOrderId;
       if (serverOrderId == null) continue;
       if (have.contains(serverOrderId)) {
+        batch.update('offline_orders', _serverFields(o), where: 'server_order_id = ?', whereArgs: [serverOrderId]);
+        continue;
+      }
+      // The server's localOrderId is the client_order_id it was sent with.
+      if (o.localOrderId != null && locals.contains(o.localOrderId)) {
         batch.update(
           'offline_orders',
-          {
-            'is_delivered': o.isDelivered ?? 0,
-            'order_status': o.status,
-            'cancel_reason': o.cancelReason,
-            'invoice_id': o.invoiceId,
-            'paid_amount': o.paidAmount,
-            'total_price': o.totalPrice,
-            'subtotal': o.subtotal,
-            'discount_total': o.discountTotal,
-            'tax_amount': o.taxAmount,
-            'price_list_id': o.priceListId,
-          },
-          where: 'server_order_id = ?',
-          whereArgs: [serverOrderId],
+          {..._serverFields(o), 'server_order_id': serverOrderId, 'status': 'synced', 'sync_error': null},
+          where: 'local_order_id = ?',
+          whereArgs: [o.localOrderId],
         );
         continue;
       }
@@ -172,6 +245,7 @@ class OfflineOrderDao {
       }
     }
     await batch.commit(noResult: true);
+    await _dropServerCopies(db);
   }
 
   Future<List<Order>> fetchCachedCompanyOrders(String companyId) async {
@@ -205,10 +279,21 @@ class OfflineOrderDao {
         whereArgs: [companyId, 'synced', 'server-%'],
       );
 
+      // Orders taken on this phone (Field work) are already here under their
+      // own id: they take the server's fields, never a second copy.
+      final own = {
+        for (final r in await txn.query('offline_orders', columns: ['server_order_id'],
+            where: "server_order_id IS NOT NULL AND local_order_id NOT LIKE 'server-%'"))
+          r['server_order_id'] as int,
+      };
       final batch = txn.batch();
       for (final o in orders) {
         final serverOrderId = o.serverOrderId;
         if (serverOrderId == null) continue;
+        if (own.contains(serverOrderId)) {
+          batch.update('offline_orders', _serverFields(o), where: 'server_order_id = ?', whereArgs: [serverOrderId]);
+          continue;
+        }
         final localId = 'server-$serverOrderId';
         batch.insert('offline_orders', {
           ..._orderRow(o, localId: localId, syncStatus: 'synced'),
@@ -220,6 +305,7 @@ class OfflineOrderDao {
       }
 
       await batch.commit(noResult: true);
+      await _dropServerCopies(txn);
     });
   }
 
@@ -266,8 +352,12 @@ class OfflineOrderDao {
           status: row['order_status'] as String?,
           cancelReason: row['cancel_reason'] as String?,
           invoiceId: row['invoice_id'] as int?,
+          invoiceTotal: (row['invoice_total'] as num?)?.toDouble(),
           paidAmount: (row['paid_amount'] as num?)?.toDouble(),
           priceListId: row['price_list_id'] as int?,
+          deliveryDate: row['delivery_date'] as String?,
+          shopLocalId: row['shop_local_id'] as String?,
+          source: row['source'] as String?,
         ),
       );
     }

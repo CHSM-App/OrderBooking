@@ -137,6 +137,9 @@ class _CreateInvoiceSheetState extends ConsumerState<_CreateInvoiceSheet> {
                           controller: _lines[i].boxes,
                           keyboardType: TextInputType.number,
                           inputFormatters: digits,
+                          // A tap selects the value, so typing replaces it.
+                          onTap: () => _lines[i].boxes.selection =
+                              TextSelection(baseOffset: 0, extentOffset: _lines[i].boxes.text.length),
                           decoration: InputDecoration(
                             isDense: true,
                             labelText: (widget.order.items[i].qtyPerBox ?? 0) > 0 ? 'Boxes' : 'Quantity',
@@ -151,6 +154,8 @@ class _CreateInvoiceSheetState extends ConsumerState<_CreateInvoiceSheet> {
                             controller: _lines[i].pieces,
                             keyboardType: TextInputType.number,
                             inputFormatters: digits,
+                            onTap: () => _lines[i].pieces.selection =
+                                TextSelection(baseOffset: 0, extentOffset: _lines[i].pieces.text.length),
                             decoration: const InputDecoration(isDense: true, labelText: 'Pieces', border: OutlineInputBorder()),
                           ),
                         ),

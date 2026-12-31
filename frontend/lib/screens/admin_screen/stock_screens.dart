@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/money.dart';
 import 'package:order_booking_app/core/network/api_exception.dart';
+import 'package:order_booking_app/core/network/dio_provider.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/domain/models/product.dart';
 import 'package:order_booking_app/core/numbering.dart';
@@ -434,7 +435,7 @@ class _BookTable extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(children: [
-            Expanded(flex: 3, child: Text(u.productName ?? '', style: const TextStyle(fontSize: 12))),
+            Expanded(flex: 3, child: Text(u.label, style: const TextStyle(fontSize: 12))),
             cell(piecesLabel(u.opening, u.qtyPerBox)),
             cell(piecesLabel(u.qtyIn, u.qtyPerBox)),
             cell(piecesLabel(u.qtyOut, u.qtyPerBox)),
@@ -473,15 +474,31 @@ class _VansScreenState extends ConsumerState<VansScreen> {
     final staff = (ref.read(employeeloginViewModelProvider).employeeList.value ?? const <EmployeeLogin>[])
         .where((e) => e.activeStatus == 0 && e.empId != null)
         .toList();
-    final e = await showModalBottomSheet<EmployeeLogin>(
+    // 'me': the owner's own van, the field account their Field work sells from.
+    final e = await showModalBottomSheet<Object>(
       context: context,
       builder: (_) => ListView(shrinkWrap: true, children: [
         const ListTile(title: Text('Whose van?', style: TextStyle(fontWeight: FontWeight.w700))),
+        ListTile(
+          leading: const Icon(Icons.person_outline),
+          title: const Text('My van (you)'),
+          onTap: () => Navigator.pop(context, 'me'),
+        ),
         if (staff.isEmpty) const ListTile(title: Text('No active field staff')),
         for (final s in staff) ListTile(title: Text(s.empName ?? ''), onTap: () => Navigator.pop(context, s)),
       ]),
     );
-    if (e != null) await _open(e.empId!, e.empName);
+    if (e is EmployeeLogin) return _open(e.empId!, e.empName);
+    if (e != 'me') return;
+    try {
+      // Creates the owner's field account on first use, as Field work does.
+      final me = (await ref.read(apiServiceProvider).fetchMyEmployeeInfo()).first;
+      await _open(me.empId!, 'My van');
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorMessage(err)), backgroundColor: Colors.red));
+      }
+    }
   }
 
   @override
@@ -695,7 +712,10 @@ class _VanMoveSheetState extends ConsumerState<_VanMoveSheet> {
             controller: c,
             keyboardType: TextInputType.number,
             inputFormatters: digits,
-            decoration: InputDecoration(labelText: label, isDense: true, border: const OutlineInputBorder()),
+            textAlign: TextAlign.center,
+            // The theme's wide content padding leaves no room for digits in a 64px box.
+            decoration: InputDecoration(labelText: label, isDense: true, border: const OutlineInputBorder(),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10)),
           ),
         );
     return FractionallySizedBox(

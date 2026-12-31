@@ -1,3 +1,5 @@
+import 'package:order_booking_app/core/once.dart';
+import 'package:order_booking_app/core/text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/domain/models/region.dart';
@@ -61,10 +63,10 @@ class _AddRegionPageState extends ConsumerState<AddRegionPage> {
       localId:    widget.region?.localId ?? const Uuid().v4(),
       regionId:   widget.region?.regionId,
       companyId:  companyId,
-      regionName: _capitalizeFirst(_regionCtrl.text),
+      regionName: titleCase(_regionCtrl.text),
       pincode:    _pincodeCtrl.text.trim(),
-      district:   _capitalizeFirst(_districtCtrl.text),
-      state:      _capitalizeFirst(_stateCtrl.text),
+      district:   titleCase(_districtCtrl.text),
+      state:      titleCase(_stateCtrl.text),
       createdBy:  1,
     );
 
@@ -144,11 +146,6 @@ class _AddRegionPageState extends ConsumerState<AddRegionPage> {
         counterText: '',
       );
 
-  String _capitalizeFirst(String input) {
-    final trimmed = input.trim();
-    if (trimmed.isEmpty) return trimmed;
-    return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
-  }
 
   // ── Build ──────────────────────────────────────────────────────────────────
   @override
@@ -239,6 +236,7 @@ class _AddRegionPageState extends ConsumerState<AddRegionPage> {
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _regionCtrl,
+                            textCapitalization: TextCapitalization.words,
                             style: const TextStyle(
                                 fontSize: 14,
                                 color: _kTextPrimary),
@@ -281,6 +279,7 @@ class _AddRegionPageState extends ConsumerState<AddRegionPage> {
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _districtCtrl,
+                            textCapitalization: TextCapitalization.words,
                             style: const TextStyle(
                                 fontSize: 14,
                                 color: _kTextPrimary),
@@ -300,6 +299,7 @@ class _AddRegionPageState extends ConsumerState<AddRegionPage> {
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _stateCtrl,
+                            textCapitalization: TextCapitalization.words,
                             style: const TextStyle(
                                 fontSize: 14,
                                 color: _kTextPrimary),
@@ -325,7 +325,7 @@ class _AddRegionPageState extends ConsumerState<AddRegionPage> {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton.icon(
-                  onPressed: isLoading ? null : _submit,
+                  onPressed: isLoading ? null : () => once(_submit),
                   icon: const Icon(
                       Icons.check_circle_outline_rounded,
                       size: 20),

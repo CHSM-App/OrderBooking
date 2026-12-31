@@ -61,6 +61,7 @@ class _ShopVisitScreenState extends ConsumerState<ShopVisitScreen> {
   /// Performs the actual punch-out logic and saves the visit.
   /// Returns true so callers know it completed.
   Future<bool> _doPunchOut() async {
+    if (_isPunchedOut) return true; // a double tap saves the visit once
     final now = DateTime.now();
     setState(() {
       _punchOutTime = now;
@@ -71,6 +72,7 @@ class _ShopVisitScreenState extends ConsumerState<ShopVisitScreen> {
     final updatedVisit = VisitPayload(
       localId:    widget.visit.localId,
       shopId:     widget.visit.shopId,
+      shopLocalId: widget.visit.shopLocalId,
       employeeId: widget.visit.employeeId,
       lat:        widget.visit.lat,
       lng:        widget.visit.lng,

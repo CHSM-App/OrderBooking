@@ -7,6 +7,7 @@ import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/orders_viewmodel.dart';
 import 'package:order_booking_app/screens/employee_screen/order_details.dart';
+import 'package:order_booking_app/screens/employee_screen/orders_page.dart' show orderTab;
 import 'package:order_booking_app/screens/admin_screen/widgets/admin_retry_widgets.dart';
 import 'package:order_booking_app/widgets/app_search_bar.dart';
 
@@ -120,7 +121,8 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage> {
   String? _selectedRegion;
   int? _selectedOrderType;
   int _lastAppliedRequestId = 0;
-  bool _showDelivered = false;
+  /// The [orderTab] shown: 'open' (To Deliver), 'credit' or 'history' (Completed).
+  String _tab = 'open';
 
   @override
   void initState() {
@@ -173,7 +175,8 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage> {
   Map<String, dynamic> _query() {
     final range = _filterRange();
     return {
-      'delivered': _showDelivered ? 1 : 0,
+      'stage': _tab == 'history' ? 'completed' : _tab,
+      'delivered': _tab == 'open' ? 0 : 1, // a server without stage still splits by delivery
       if (range != null) 'from': _ymd(range.start),
       if (range != null) 'to': _ymd(range.end),
       'region': ?_selectedRegion,
@@ -285,11 +288,8 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage> {
   bool get _hasActiveFilters =>
       _filter != null || _selectedRegion != null || _selectedOrderType != null;
 
-  double _orderAmount(Order o) {
-    final amount = o.totalPrice;
-    if (amount is String) return double.tryParse(amount as String) ?? 0.0;
-    return amount.toDouble();
-  }
+  // On Credit, what is still due.
+  double _orderAmount(Order o) => o.payable - (_tab == 'credit' ? o.paidAmount ?? 0 : 0);
 
   // ── Group orders by date ──────────────────────────────────────────────────
 List<_DateGroup> _groupByDate(List<Order> orders) {
@@ -463,21 +463,16 @@ List<_DateGroup> _groupByDate(List<Order> orders) {
       ),
       child: Row(
         children: [
-          Expanded(
-            child: _DeliveryTab(
-              label: 'Pending',
-              isActive: !_showDelivered,
-              onTap: () => setState(() => _showDelivered = false),
+          for (final (tab, label) in const [('open', 'To Deliver'), ('credit', 'Credit'), ('history', 'Completed')]) ...[
+            if (tab != 'open') const SizedBox(width: 8),
+            Expanded(
+              child: _DeliveryTab(
+                label: label,
+                isActive: _tab == tab,
+                onTap: () => setState(() => _tab = tab),
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _DeliveryTab(
-              label: 'Delivered',
-              isActive: _showDelivered,
-              onTap: () => setState(() => _showDelivered = true),
-            ),
-          ),
+          ],
         ],
       ),
     );
@@ -490,11 +485,9 @@ List<_DateGroup> _groupByDate(List<Order> orders) {
       return state.orders!.when(
         data: (orders) {
           _noteRegions(orders);
-          // The server filtered and sorted the pages; the delivery check only
-          // guards a phone cache written before the list was paged.
-          final visible = orders
-              .where((o) => _showDelivered ? o.isDelivered == 1 : o.isDelivered != 1)
-              .toList();
+          // The server filtered and sorted the pages; the tab check only guards
+          // a phone cache written before, or a server without the stage filter.
+          final visible = orders.where((o) => orderTab(o) == _tab).toList();
 
           // ponytail: totals and counts cover the pages loaded so far; a server total if admins need the whole range.
           final totalAmount = visible.fold<double>(
@@ -650,7 +643,11 @@ Widget _buildGroupedList(
           Text(
             isFiltered
                 ? 'No matching orders'
-                : (_showDelivered ? 'No delivered orders yet' : 'No pending orders'),
+                : switch (_tab) {
+                    'credit' => 'No credit pending',
+                    'history' => 'No completed orders yet',
+                    _ => 'Nothing to deliver',
+                  },
             style: const TextStyle(
               fontSize: 17, fontWeight: FontWeight.w700, color: _kTextPrimary,
             ),
@@ -661,9 +658,11 @@ Widget _buildGroupedList(
             child: Text(
               isFiltered
                   ? 'Try a different search or filter'
-                  : (_showDelivered
-                      ? 'Delivered orders will appear here.'
-                      : 'Orders will appear here once created.'),
+                  : switch (_tab) {
+                      'credit' => 'Delivered orders not paid in full appear here.',
+                      'history' => 'Orders delivered and paid in full appear here.',
+                      _ => 'Orders will appear here once created.',
+                    },
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 13, color: _kTextSecondary),
             ),
@@ -1460,7 +1459,7 @@ class _OrderCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      '₹${order.totalPrice.toStringAsFixed(2)}',
+                      '₹${order.payable.toStringAsFixed(2)}',
                       style: TextStyle(
                         fontSize: r.priceFontSize,
                         fontWeight: FontWeight.w700,
@@ -1490,10 +1489,14 @@ class _OrderCard extends StatelessWidget {
                       ),
                     ),
 
-                    if (order.isCancelled) ...[
+                    // Delivered: paid in full, or what is still due (credit).
+                    if (order.isDelivered == 1) ...[
                       const SizedBox(width: 8),
-                      const Text('Cancelled',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
+                      orderTab(order) == 'credit'
+                          ? Text('Due ₹${(order.payable - (order.paidAmount ?? 0)).toStringAsFixed(2)}',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFD97706)))
+                          : const Text('Paid',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF2E7D32))),
                     ],
 
                     const Spacer(),

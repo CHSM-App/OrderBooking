@@ -94,14 +94,22 @@ Future<void> startFieldWork(BuildContext context, WidgetRef ref) async {
   if (context.mounted) _goTo(context, const MainNavigationScreen());
 }
 
-/// Back to the admin screens. Checked-in admins must check out first, or they
-/// would stay on the live map with no one tracking them.
+/// Back to the admin screens. Checked-in admins check out first (asked here),
+/// or they would stay on the live map with no one tracking them.
 Future<void> endFieldWork(BuildContext context, WidgetRef ref) async {
   if (ref.read(checkInViewModelProvider).isCheckedIn) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Please check out before leaving field work.'), backgroundColor: Colors.red),
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Check out?'),
+        content: const Text("You're checked in. Check out now to go back to the owner screens."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Check out')),
+        ],
+      ),
     );
-    return;
+    if (ok != true || !context.mounted || !await MainNavigationScreen.checkOut(context)) return;
   }
   await TokenStorage.remove(TokenStorage.fieldRoleKey);
   await TokenStorage.remove(TokenStorage.fieldRegionKey);

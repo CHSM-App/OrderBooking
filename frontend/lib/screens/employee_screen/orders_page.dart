@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // import 'package:order_booking_app/data/local/offline_order_dao.dart';
+import 'package:order_booking_app/core/money.dart';
+import 'package:order_booking_app/core/numbering.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/orders_viewmodel.dart';
@@ -13,6 +15,7 @@ import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
 import 'package:order_booking_app/screens/employee_screen/order_details.dart';
 import 'package:order_booking_app/screens/employee_screen/order_printPdf.dart';
 import 'package:order_booking_app/widgets/app_search_bar.dart';
+import 'package:order_booking_app/widgets/delivery_date.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -26,6 +29,52 @@ const _kTextPrimary = Color(0xFF1A1A1A);
 const _kTextSecondary = Color(0xFF6B6B6B);
 const _kDivider = Color(0xFFEEEEEE);
 const _kDelivered = Color(0xFF2E7D32); // green for delivered badge
+const _kAlert = Color(0xFFDC2626); // overdue, cancelled
+
+// ── Tabs and sections ─────────────────────────────────────────────────────────
+/// Which Orders tab an order is on: 'open' (To Deliver), 'credit' (delivered,
+/// not paid in full), 'history' (Completed: delivered and paid in full), or
+/// 'cancelled' (on none).
+String orderTab(Order o) {
+  if (o.isCancelled) return 'cancelled';
+  if (o.isDelivered != 1) return 'open';
+  return toPaise(o.paidAmount ?? 0) >= toPaise(o.payable) ? 'history' : 'credit';
+}
+
+/// Where an open order sits on To Deliver, by what happens next: 'unsent' (on
+/// this phone only), 'approval', 'invoice' (the office invoices it first),
+/// 'overdue', its delivery day ('YYYY-MM-DD') or 'undated'; any other order,
+/// its [orderTab]. [today] is 'YYYY-MM-DD'.
+String orderSection(Order o, {required String today, required bool invoicing, required bool vanSales}) {
+  final tab = orderTab(o);
+  if (tab != 'open') return tab;
+  if (o.serverOrderId == null) return 'unsent';
+  if (o.status == 'pending_approval') return 'approval';
+  // Field staff invoice at delivery with van sales (payment_sheet.dart).
+  if (invoicing && !vanSales && o.invoiceId == null) return 'invoice';
+  final d = o.deliveryDate;
+  if (d == null) return 'undated';
+  return d.compareTo(today) < 0 ? 'overdue' : d;
+}
+
+const _firstSections = ['unsent', 'approval', 'invoice', 'overdue'];
+
+/// Open sections in the order work is done: [_firstSections], the delivery
+/// days, then orders without one.
+int _bySection(String a, String b) {
+  int rank(String k) => k == 'undated' ? 5 : _firstSections.contains(k) ? _firstSections.indexOf(k) : 4;
+  final r = rank(a) - rank(b);
+  return r != 0 ? r : a.compareTo(b);
+}
+
+String _sectionLabel(String k) => switch (k) {
+      'unsent' => 'Not sent yet',
+      'approval' => 'Waiting approval',
+      'invoice' => 'Waiting for invoice',
+      'overdue' => 'Overdue',
+      'undated' => 'No delivery date',
+      _ => deliveryDateLabel(k),
+    };
 
 // ── Date group label ──────────────────────────────────────────────────────────
 String _groupLabel(DateTime d) {
@@ -53,14 +102,18 @@ sealed class _ListItem {}
 class _HeaderItem extends _ListItem {
   final String label;
   final double totalAmount;
-  final DateTime day;
-  _HeaderItem(this.label, this.totalAmount, this.day);
+  /// The section's key (see [orderSection]), or its day in Credit and Completed.
+  final String key;
+  final Color? color;
+  _HeaderItem(this.label, this.totalAmount, this.key, {this.color});
 }
 
 class _OrderItem extends _ListItem {
   final Order order;
   final int number;
-  _OrderItem(this.order, this.number);
+  /// [orderSection] of the order.
+  final String section;
+  _OrderItem(this.order, this.number, this.section);
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
@@ -68,17 +121,20 @@ class OrdersListPage extends ConsumerStatefulWidget {
   const OrdersListPage({Key? key}) : super(key: key);
 
   @override
-  ConsumerState<OrdersListPage> createState() => _OrdersListPageState();
+  ConsumerState<OrdersListPage> createState() => OrdersListPageState();
 }
 
-class _OrdersListPageState extends ConsumerState<OrdersListPage>
+class OrdersListPageState extends ConsumerState<OrdersListPage>
     with SingleTickerProviderStateMixin {
+  /// Back clears the selection first; the bottom nav asks before changing tab.
+  bool get isSelecting => _isSelectionMode;
+
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
-  // ── Delivery filter ─────────────────────────────────────────────────────────
-  // false = show pending only (default), true = show delivered only
-  bool _showDelivered = false;
+  /// The [orderTab] shown. 'open' (default): by what happens next. 'credit'
+  /// and 'history': by day.
+  String _tab = 'open';
 
   // ── Selection state ─────────────────────────────────────────────────────────
   bool _isSelectionMode = false;
@@ -126,9 +182,12 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
   }
 
   // ── Selection helpers ───────────────────────────────────────────────────────
-  // A cancelled order can't be marked delivered (the server refuses it).
+  // A cancelled order, or one waiting for approval, can't be marked delivered
+  // (the server refuses it).
+  static bool _selectable(Order o) => !o.isCancelled && o.status != 'pending_approval';
+
   void _enterSelectionMode(Order order) {
-    if (order.isCancelled) return;
+    if (!_selectable(order)) return;
     HapticFeedback.mediumImpact();
     setState(() {
       _isSelectionMode = true;
@@ -146,7 +205,7 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
   }
 
   void _toggleOrder(Order order) {
-    if (order.isCancelled) return;
+    if (!_selectable(order)) return;
     setState(() {
       if (_selectedIds.contains(order.localOrderId)) {
         _selectedIds.remove(order.localOrderId);
@@ -157,8 +216,10 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
     });
   }
 
-  bool _isDayFullySelected(List<Order> dayOrders) =>
-      dayOrders.every((o) => _selectedIds.contains(o.localOrderId));
+  bool _isDayFullySelected(List<Order> dayOrders) {
+    final can = dayOrders.where(_selectable);
+    return can.isNotEmpty && can.every((o) => _selectedIds.contains(o.localOrderId));
+  }
 
   bool _isDayPartiallySelected(List<Order> dayOrders) {
     final any = dayOrders.any((o) => _selectedIds.contains(o.localOrderId));
@@ -166,8 +227,7 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
   }
 
   void _toggleDay(List<Order> allDayOrders) {
-    // Cancelled orders can't be marked delivered.
-    final dayOrders = allDayOrders.where((o) => !o.isCancelled).toList();
+    final dayOrders = allDayOrders.where(_selectable).toList();
     if (dayOrders.isEmpty) return;
     HapticFeedback.selectionClick();
     setState(() {
@@ -343,61 +403,54 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
   }
 
   // ── Build grouped list items ────────────────────────────────────────────────
-  final Map<DateTime, List<Order>> _dayOrdersMap = {};
+  /// The orders under each heading on screen, by [_HeaderItem.key].
+  final Map<String, List<Order>> _sectionOrders = {};
 
   List<_ListItem> _buildItems(List<Order> rawOrders) {
     _orderMap.clear();
     _orderNumberMap.clear();
+    _sectionOrders.clear();
 
-    // ── Apply delivery filter BEFORE numbering ──────────────────────────────
-    // isDelivered == 1 → delivered, isDelivered == 0 → pending
-    final filtered = rawOrders
-        .where((o) => _showDelivered ? o.isDelivered == 1 : o.isDelivered != 1)
-        .toList();
-
-    for (final o in filtered) {
-      if (o.localOrderId != null) _orderMap[o.localOrderId!] = o;
+    // Numbered over every order, so an order keeps its number on every tab.
+    final sorted = _sortDesc(rawOrders);
+    for (var i = 0; i < sorted.length; i++) {
+      final id = sorted[i].localOrderId;
+      if (id != null) _orderNumberMap[id] = sorted.length - i;
     }
 
-    final sorted = _sortDesc(filtered);
-    final total = sorted.length;
-    final numbered = [
-      for (var i = 0; i < total; i++) (order: sorted[i], number: total - i),
-    ];
-    for (final e in numbered) {
-      final id = e.order.localOrderId;
-      if (id != null) _orderNumberMap[id] = e.number;
+    final settings = ref.watch(settingsProvider);
+    final today = nowIst().toIso8601String().substring(0, 10);
+    // Credit and Completed: newest first, by the day ordered. To Deliver: oldest first, by section.
+    final byDay = _tab != 'open';
+    final labels = <String, String>{};
+    for (final o in byDay ? sorted : sorted.reversed) {
+      if (orderTab(o) != _tab) continue;
+      final id = o.localOrderId;
+      if (id != null) _orderMap[id] = o;
+      if (_searchQuery.isNotEmpty && !_matches(o, _orderNumberMap[id] ?? 0)) continue;
+      String key;
+      if (byDay) {
+        final d = DateTime.tryParse(o.orderDate);
+        if (d == null) continue;
+        key = _dayOnly(d).toIso8601String();
+        labels[key] ??= _groupLabel(d);
+      } else {
+        key = orderSection(o, today: today, invoicing: settings.invoicingEnabled, vanSales: settings.vanSalesEnabled);
+      }
+      (_sectionOrders[key] ??= []).add(o);
     }
 
-    final visible = _searchQuery.isEmpty
-        ? numbered
-        : numbered.where((e) => _matches(e.order, e.number)).toList();
-
-    if (visible.isEmpty) return [];
-
-    final grouped = <DateTime, List<({Order order, int number})>>{};
-    for (final e in visible) {
-      final d = DateTime.tryParse(e.order.orderDate);
-      if (d == null) continue;
-      final key = _dayOnly(d);
-      grouped.putIfAbsent(key, () => []).add(e);
-    }
-
-    _dayOrdersMap.clear();
-    for (final entry in grouped.entries) {
-      _dayOrdersMap[entry.key] = entry.value.map((e) => e.order).toList();
-    }
-
-    final days = grouped.keys.toList()..sort((a, b) => b.compareTo(a));
-
+    final keys = _sectionOrders.keys.toList();
+    if (!byDay) keys.sort(_bySection);
     final items = <_ListItem>[];
-    for (final day in days) {
-      final dayOrders = grouped[day]!;
-      final dayTotal =
-          dayOrders.fold<double>(0.0, (s, e) => s + e.order.totalPrice);
-      items.add(_HeaderItem(_groupLabel(day), dayTotal, day));
-      for (final e in dayOrders) {
-        items.add(_OrderItem(e.order, e.number));
+    for (final k in keys) {
+      final orders = _sectionOrders[k]!;
+      // On Credit, what is still due.
+      final total = orders.fold<double>(0.0, (s, o) => s + o.payable - (_tab == 'credit' ? o.paidAmount ?? 0 : 0));
+      items.add(_HeaderItem('${labels[k] ?? _sectionLabel(k)} · ${orders.length}', total, k,
+          color: k == 'overdue' ? _kAlert : null));
+      for (final o in orders) {
+        items.add(_OrderItem(o, _orderNumberMap[o.localOrderId] ?? 0, byDay ? _tab : k));
       }
     }
     return items;
@@ -430,11 +483,14 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
   Widget build(BuildContext context) {
     final state = ref.watch(ordersViewModelProvider);
     final slide = _bottomBarSlide;
+    // The bottom nav keeps every tab built: hidden behind another tab, a
+    // selection must not hold the back button.
+    final selecting = _isSelectionMode && Visibility.of(context);
 
     return PopScope(
-      canPop: !_isSelectionMode,
+      canPop: !selecting,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _isSelectionMode) _exitSelectionMode();
+        if (!didPop && selecting) _exitSelectionMode();
       },
       child: Scaffold(
         backgroundColor: _kBackground,
@@ -442,7 +498,7 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
           child: Column(
             children: [
               _buildSearchBar(),
-              _buildFilterBar(),       // ← new filter toggle row
+              _buildViewBar(),
               if (ref.watch(invoiceProvider.select((s) => s.needsAttention)) > 0)
                 MaterialBanner(
                   backgroundColor: const Color(0xFFFEE2E2),
@@ -497,39 +553,34 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
     );
   }
 
-  // ── Delivery filter toggle bar ──────────────────────────────────────────────
-  Widget _buildFilterBar() {
+  // ── To Deliver | Credit | Completed ─────────────────────────────────────────
+  Widget _buildViewBar() {
+    final orders = ref.watch(ordersViewModelProvider).orders?.valueOrNull ?? const <Order>[];
+    int count(String tab) => orders.where((o) => orderTab(o) == tab).length;
+    // Shrinks rather than wraps on a narrow phone.
+    Widget label(String text) => FittedBox(fit: BoxFit.scaleDown, child: Text(text));
     return Container(
       color: _kSurface,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Row(
-        children: [
-          _FilterChip(
-            label: 'Pending',
-            icon: Icons.hourglass_empty_rounded,
-            isSelected: !_showDelivered,
-            selectedColor: _kPrimary,
-            onTap: () {
-              if (_showDelivered) {
-                _exitSelectionMode();
-                setState(() => _showDelivered = false);
-              }
-            },
+      child: SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<String>(
+          segments: [
+            ButtonSegment(value: 'open', label: label('To Deliver (${count('open')})')),
+            ButtonSegment(value: 'credit', label: label('Credit (${count('credit')})')),
+            ButtonSegment(value: 'history', label: label('Completed')),
+          ],
+          selected: {_tab},
+          showSelectedIcon: false,
+          onSelectionChanged: (s) {
+            _exitSelectionMode();
+            setState(() => _tab = s.first);
+          },
+          style: SegmentedButton.styleFrom(
+            selectedBackgroundColor: _kPrimaryLight,
+            selectedForegroundColor: _kPrimary,
           ),
-          const SizedBox(width: 8),
-          _FilterChip(
-            label: 'Delivered',
-            icon: Icons.check_circle_rounded,
-            isSelected: _showDelivered,
-            selectedColor: _kDelivered,
-            onTap: () {
-              if (!_showDelivered) {
-                _exitSelectionMode();
-                setState(() => _showDelivered = true);
-              }
-            },
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -568,8 +619,8 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
             ),
           ),
           const SizedBox(width: 12),
-          // Only show "Mark as Delivered" when viewing pending orders
-          if (!_showDelivered)
+          // Only show "Mark as Delivered" on To Deliver
+          if (_tab == 'open')
             Expanded(
               child: ElevatedButton.icon(
                 onPressed: count > 0 ? _onMarkAsDelivered : null,
@@ -687,7 +738,7 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
         itemBuilder: (_, i) {
           final item = items[i];
           if (item is _HeaderItem) {
-            final dayOrders = _dayOrdersMap[item.day] ?? [];
+            final dayOrders = _sectionOrders[item.key] ?? [];
             return _DateHeader(
               item: item,
               isSelectionMode: _isSelectionMode,
@@ -699,14 +750,16 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
           if (item is _OrderItem) {
             final isSelected =
                 _selectedIds.contains(item.order.localOrderId);
+            final s = item.section;
             return _OrderCard(
               order: item.order,
               orderNumber: item.number,
               isSelectionMode: _isSelectionMode,
               isSelected: isSelected,
-              showDeliveredBadge: _showDelivered, // shows green badge in delivered view
+              note: s == 'overdue' ? 'due ${deliveryDateLabel(item.order.deliveryDate!)}' : null,
               onLongPress: () => _enterSelectionMode(item.order),
-              onDeliver: item.order.isDelivered == 1 || item.order.isCancelled
+              // Delivered, or waiting on the office: nothing to do here.
+              onDeliver: s == 'credit' || s == 'history' || s == 'approval' || s == 'invoice'
                   ? null
                   : () async {
                       await deliverWithPayment(context, ref, item.order);
@@ -774,9 +827,11 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
             Text(
               _searchQuery.isNotEmpty
                   ? 'No results found'
-                  : _showDelivered
-                      ? 'No delivered orders yet'
-                      : 'No pending orders',
+                  : switch (_tab) {
+                      'credit' => 'No credit pending',
+                      'history' => 'No completed orders yet',
+                      _ => 'Nothing to deliver',
+                    },
               style: const TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
@@ -786,9 +841,12 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
             Text(
               _searchQuery.isNotEmpty
                   ? 'Try a different search term.'
-                  : _showDelivered
-                      ? 'Delivered orders will appear here.'
-                      : 'Orders will appear here once created.',
+                  : switch (_tab) {
+                      'credit' => 'Delivered orders not paid in full appear here.',
+                      'history' => 'Orders delivered and paid in full appear here.',
+                      _ => 'New orders appear here.',
+                    },
+              textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 13, color: _kTextSecondary),
             ),
           ],
@@ -841,62 +899,6 @@ class _OrdersListPageState extends ConsumerState<OrdersListPage>
           ),
         ),
       );
-}
-
-// ── Filter chip ───────────────────────────────────────────────────────────────
-class _FilterChip extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool isSelected;
-  final Color selectedColor;
-  final VoidCallback onTap;
-
-  const _FilterChip({
-    required this.label,
-    required this.icon,
-    required this.isSelected,
-    required this.selectedColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? selectedColor.withOpacity(0.12) : _kDivider,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? selectedColor : Colors.transparent,
-            width: 1.5,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 14,
-              color: isSelected ? selectedColor : _kTextSecondary,
-            ),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: isSelected ? selectedColor : _kTextSecondary,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 // ── Date section header ───────────────────────────────────────────────────────
@@ -953,10 +955,10 @@ class _DateHeader extends StatelessWidget {
           ),
           Text(
             item.label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: _kTextSecondary,
+              color: item.color ?? _kTextSecondary,
               letterSpacing: 0.2,
             ),
           ),
@@ -1026,7 +1028,9 @@ class _OrderCard extends StatelessWidget {
   final int orderNumber;
   final bool isSelectionMode;
   final bool isSelected;
-  final bool showDeliveredBadge; // shows green "Delivered" tag
+  /// After the time and items, in red: "due Sat, 28 Dec" or "Cancelled".
+  /// The heading it sits under says the rest.
+  final String? note;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   /// One-tap delivery with payment; null when it can't be delivered.
@@ -1037,7 +1041,7 @@ class _OrderCard extends StatelessWidget {
     required this.orderNumber,
     required this.isSelectionMode,
     required this.isSelected,
-    required this.showDeliveredBadge,
+    this.note,
     required this.onTap,
     required this.onLongPress,
     this.onDeliver,
@@ -1055,7 +1059,7 @@ class _OrderCard extends StatelessWidget {
     }
   }
 
-  /// A small coloured tag: Paid, Due, Delivered, Cancelled.
+  /// A small coloured tag: Paid, Due.
   Widget _pill(String text, Color color) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
@@ -1069,7 +1073,9 @@ class _OrderCard extends StatelessWidget {
     final n = order.items.length;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: AnimatedContainer(
+      child: Opacity(
+        opacity: order.isCancelled ? 0.55 : 1,
+        child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
@@ -1116,7 +1122,7 @@ class _OrderCard extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            '₹${order.totalPrice.toStringAsFixed(2)}',
+                            '₹${order.payable.toStringAsFixed(2)}',
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
@@ -1133,12 +1139,12 @@ class _OrderCard extends StatelessWidget {
                           Expanded(
                             child: Wrap(spacing: 4, runSpacing: 2, children: [
                               // Paid with the order or at delivery; the rest is credit.
-                              if (paid > 0)
-                                paid >= order.totalPrice
+                              if (paid > 0 || order.isDelivered == 1)
+                                toPaise(paid) >= toPaise(order.payable)
                                     ? _pill('Paid', _kDelivered)
-                                    : _pill('Due ₹${(order.totalPrice - paid).toStringAsFixed(2)}', const Color(0xFFD97706)),
-                              if (showDeliveredBadge) _pill('Delivered', _kDelivered),
-                              if (order.isCancelled) _pill('Cancelled', const Color(0xFFDC2626)),
+                                    : _pill('Due ₹${(order.payable - paid).toStringAsFixed(2)}', const Color(0xFFD97706)),
+                              if (note != null)
+                                Text(note!, style: meta.copyWith(color: _kAlert, fontWeight: FontWeight.w600)),
                             ]),
                           ),
                           if (onDeliver != null && !isSelectionMode)
@@ -1165,6 +1171,7 @@ class _OrderCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

@@ -7,6 +7,7 @@ import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/online_orders_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/staff_attendance_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/stock_screens.dart';
+import 'package:order_booking_app/screens/daily_expenses_screen.dart';
 import 'package:order_booking_app/screens/dispatch_screens.dart';
 import 'package:order_booking_app/screens/field_mode.dart';
 import 'package:order_booking_app/screens/quick_actions.dart';
@@ -472,6 +473,7 @@ class _AdminHomePageState extends ConsumerState<AdminHomePage>
         QuickAction(Icons.local_shipping_outlined, 'Dispatch', const Color(0xFF546E7A), () => open(const DispatchesScreen())),
       QuickAction(Icons.storefront_outlined, 'Take order', const Color(0xFF00ACC1), () => startFieldWork(context, ref)),
       QuickAction(Icons.how_to_reg_outlined, 'Staff attendance', const Color(0xFF8E24AA), () => open(const StaffAttendanceScreen())),
+      QuickAction(Icons.currency_rupee_rounded, 'Daily expenses', const Color(0xFF546E7A), () => open(const DailyExpensesScreen(office: true))),
       QuickAction(Icons.my_location_outlined, 'Live locations', const Color(0xFFD81B60), () => open(const LiveLocationsScreen())),
       QuickAction(Icons.add_box_outlined, 'Add product', const Color(0xFFF57C00), () => open(AddProductPage(adminId: login.userId))),
       QuickAction(Icons.location_on_outlined, 'Regions', const Color(0xFFE64A19), () => open(const RegionDetailsPage())),

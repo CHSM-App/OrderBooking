@@ -81,6 +81,12 @@ test('balance, receipts (offline replay, cancel) and the credit-limit warning', 
   assert.equal(row.buckets.reduce((s, b) => s + Number(b), 0), 200);
   await request(app).get('/api/outstanding').set(bearer(emp.accessToken)).expect(403);
   assert.ok(invoiceId);
+
+  // No advances: a payment on account never takes more than the 200 owed.
+  const over = await request(app).post('/api/receipts').set(bearer(admin.accessToken))
+    .send({ shop_id: id.shopA, tenders: [{ mode: 'cash', amount: 200.01 }] }).expect(400);
+  assert.equal(over.body.code, 'RECEIPT_OVER_BALANCE');
+  assert.equal(Number(await balance()), 200, 'nothing recorded');
 });
 
 test('returns: never more than invoiced; adjust lowers the balance, refund does not', async () => {

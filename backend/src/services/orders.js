@@ -112,8 +112,11 @@ async function priceLines(tx, user, shopId, items, cats, discount, { taxFromLine
   const s = applySchemes(lines, ctx.schemes, { date: day, shop: ctx.shop, units: ctx.units }, typed);
   const free = s.lines.filter(l => l.free);
   const freeCats = free.length ? await catalogueFor(tx, user.company_id, free) : [];
+  // What each free line would have cost, for the bill's Rate.
+  const freePrices = await priceLists.unitPrices(tx, user.company_id, shopId, free.map(l => l.sub_item_id).filter(Boolean),
+    co.price_list_id ?? 0);
   const all = [...s.lines.filter(l => !l.free), ...free.map((l, i) => ({
-    ...l, list_price: null, qty_per_box: freeCats[i].qpb,
+    ...l, list_price: freePrices.get(l.sub_item_id) ?? null, qty_per_box: freeCats[i].qpb,
     tax_rate: co.gst_enabled ? freeCats[i].tax_rate : null, hsn_code: freeCats[i].hsn_code, inclusive: freeCats[i].price_inclusive_tax,
   }))];
   return {
@@ -124,7 +127,7 @@ async function priceLines(tx, user, shopId, items, cats, discount, { taxFromLine
 
 // Writes a priced order and its lines; returns the order id. o: { employeeId,
 // shopId, orderDate, clientOrderId, notes, lines, cats, priced, orderDiscount,
-// delivered, source, priceListId }.
+// delivered, source, priceListId, deliveryDate }.
 async function insertOrder(tx, user, o) {
   const r = await tx.request()
     .input('emp', sql.Int, o.employeeId).input('shop', sql.Int, o.shopId)
@@ -139,13 +142,13 @@ async function insertOrder(tx, user, o) {
     .input('delivered', sql.Int, o.delivered ? 1 : 0)
     .input('cid', sql.NVarChar(30), user.company_id).input('co', sql.NVarChar(64), o.clientOrderId ?? null)
     .input('now', sql.DateTime, nowIst()).input('source', sql.NVarChar(10), o.source ?? 'field')
-    .input('list', sql.Int, o.priceListId ?? null)
+    .input('list', sql.Int, o.priceListId ?? null).input('dd', sql.Date, o.deliveryDate ?? null)
     .query(`INSERT INTO order_book.orders (employee_id, shop_id, order_date, total_price, company_id, is_delivered,
               delivered_on, client_order_id, created_at, subtotal, discount_amount, tax_amount, notes,
-              order_discount_pct, order_discount_amount, source, price_list_id)
+              order_discount_pct, order_discount_amount, source, price_list_id, delivery_date)
             OUTPUT inserted.order_id
             VALUES (@emp, @shop, @date, @total, @cid, @delivered, CASE WHEN @delivered = 1 THEN @now END,
-              @co, @now, @subtotal, @disc, @tax, @notes, @odpct, @odamt, @source, @list)`);
+              @co, @now, @subtotal, @disc, @tax, @notes, @odpct, @odamt, @source, @list, @dd)`);
   const id = r.recordset[0].order_id;
   await insertRows(tx, 'order_book.order_items', ORDER_ITEM_COLUMNS, o.lines.map((l, i) => {
     const p = o.priced.lines[i];
@@ -207,7 +210,7 @@ async function create(user, b, { source = 'field' } = {}) {
         });
       const id = await insertOrder(tx, user, {
         employeeId, shopId: b.shop_id, orderDate: b.order_date, clientOrderId: b.client_order_id,
-        notes: b.notes, lines, cats, priced, orderDiscount, source, priceListId,
+        notes: b.notes, lines, cats, priced, orderDiscount, source, priceListId, deliveryDate: b.delivery_date,
       });
       // An admin's own order (or an accepted online one) needs no approval.
       const why = user.kind === 'admin' ? null : await approvalReason(tx, user.company_id, b.shop_id, priced.total);
@@ -237,6 +240,10 @@ async function create(user, b, { source = 'field' } = {}) {
   }
 }
 
+// Paid with the order or at delivery (receipts naming it; migration 035).
+const PAID_APPLY = `OUTER APPLY (SELECT SUM(r.total) AS paid FROM order_book.shop_receipts r
+               WHERE r.company_id = o.company_id AND r.client_order_id = o.client_order_id AND r.status = 'active') pay`;
+
 // One row per order line (the columns order_details_vw exposed), with
 // snapshot labels preferred over the live catalogue.
 const LINES_SQL = `
@@ -245,16 +252,18 @@ const LINES_SQL = `
          o.is_delivered, o.delivered_on, o.client_order_id,
          o.subtotal, o.discount_amount AS order_discount_amount, o.tax_amount AS order_tax_amount, o.notes,
          o.cancelled_at, o.cancel_reason, o.invoice_id, o.source, o.approval_status, o.approval_reason, o.price_list_id,
+         o.order_discount_pct, o.order_discount_amount AS order_discount_entered,
+         CONVERT(char(10), o.delivery_date, 23) AS delivery_date,
          oi.order_item_id, oi.product_id, COALESCE(oi.product_name, p.product_name) AS product_name, p.product_type,
          oi.sub_item_id, oi.quantity, oi.price AS product_price, oi.total_price AS item_total_price,
          COALESCE(oi.measuring_unit, ps.measuring_unit) AS measuring_unit, COALESCE(oi.available_unit, ps.available_unit) AS available_unit,
-         oi.loose_qty, oi.qty_per_box, oi.list_price, oi.discount_pct, oi.discount_amount, oi.tax_rate, oi.hsn_code,
-         oi.taxable_amount, oi.tax_amount, oi.scheme_id, ISNULL(pay.paid, 0) AS paid_amount
+         oi.loose_qty, oi.qty_per_box, oi.list_price, oi.discount_pct, oi.line_discount_amount, oi.discount_amount, oi.tax_rate, oi.hsn_code,
+         oi.taxable_amount, oi.tax_amount, oi.scheme_id, ISNULL(pay.paid, 0) AS paid_amount, iv.total AS invoice_total
   FROM order_book.orders o
   JOIN order_book.order_items oi ON oi.order_id = o.order_id
-  -- Paid with the order or at delivery (receipts naming it; migration 035).
-  OUTER APPLY (SELECT SUM(r.total) AS paid FROM order_book.shop_receipts r
-               WHERE r.company_id = o.company_id AND r.client_order_id = o.client_order_id AND r.status = 'active') pay
+  ${PAID_APPLY}
+  -- What is owed once invoiced: the invoice's total (round-off, short supply, charges).
+  LEFT JOIN order_book.invoices iv ON iv.invoice_id = o.invoice_id
   LEFT JOIN dbo.shop_details s ON s.shop_id = o.shop_id
   LEFT JOIN dbo.region rg ON rg.region_id = s.region_id
   LEFT JOIN dbo.employee_login e ON e.emp_id = o.employee_id
@@ -278,7 +287,10 @@ function group(rows) {
         status: statusOf(r), subtotal: r.subtotal, discount_total: r.order_discount_amount, tax_amount: r.order_tax_amount,
         notes: r.notes, cancelled_at: r.cancelled_at, cancel_reason: r.cancel_reason, invoice_id: r.invoice_id,
         source: r.source, approval_status: r.approval_status, approval_reason: r.approval_reason, price_list_id: r.price_list_id,
-        paid_amount: Number(r.paid_amount), items: [],
+        delivery_date: r.delivery_date,
+        // As entered (a % or ₹), so the app can invoice the order as booked.
+        discount_pct: Number(r.order_discount_pct ?? 0), discount_amount: Number(r.order_discount_entered ?? 0),
+        paid_amount: Number(r.paid_amount), invoice_total: r.invoice_total == null ? null : Number(r.invoice_total), items: [],
       });
     }
     orders.get(r.order_id).items.push({
@@ -286,15 +298,17 @@ function group(rows) {
       sub_item_id: r.sub_item_id, quantity: r.quantity, price: r.product_price, total_price: r.item_total_price,
       measuring_unit: r.measuring_unit, available_unit: r.available_unit,
       loose_qty: r.loose_qty, qty_per_box: r.qty_per_box, list_price: r.list_price, discount_pct: r.discount_pct,
-      discount_total: r.discount_amount, tax_rate: r.tax_rate, hsn_code: r.hsn_code,
+      discount_amount: Number(r.line_discount_amount ?? 0), discount_total: r.discount_amount, tax_rate: r.tax_rate, hsn_code: r.hsn_code,
       taxable_amount: r.taxable_amount, tax_amount: r.tax_amount, scheme_id: r.scheme_id,
     });
   }
   return [...orders.values()];
 }
 
-// The admin's list, newest first. q: { delivered (0|1), from, to (YYYY-MM-DD),
-// region (name), type (shop type), status ('pending_approval'), search,
+// The admin's list, newest first. q: { delivered (0|1), stage (open: to
+// deliver; credit: delivered, not paid in full; completed: delivered, paid in
+// full; cancelled orders are in none), from, to (YYYY-MM-DD), region (name),
+// type (shop type), status ('pending_approval'), search,
 // limit, offset }. A page is `limit` orders with all their lines; no limit:
 // every order (apps from before paging). RECOMPILE: see invoices.list.
 // ponytail: offset paging, the app dedupes by id; keyset paging if rows shifting a page bites.
@@ -302,7 +316,7 @@ async function listCompany(companyId, q = {}) {
   const pool = await getPool();
   const search = q.search ?? null;
   const r = await pool.request().input('cid', sql.NVarChar(30), companyId)
-    .input('delivered', sql.Bit, q.delivered ?? null)
+    .input('delivered', sql.Bit, q.delivered ?? null).input('stage', sql.NVarChar(10), q.stage ?? null)
     .input('from', sql.Date, q.from ?? null).input('to', sql.Date, q.to ?? null)
     .input('region', sql.NVarChar(100), q.region ?? null).input('type', sql.Int, q.type ?? null)
     .input('pending', sql.Bit, q.status === 'pending_approval' ? 1 : null)
@@ -314,9 +328,15 @@ async function listCompany(companyId, q = {}) {
               LEFT JOIN dbo.shop_details s ON s.shop_id = o.shop_id
               LEFT JOIN dbo.region rg ON rg.region_id = s.region_id
               LEFT JOIN dbo.employee_login e ON e.emp_id = o.employee_id
+              LEFT JOIN order_book.invoices iv ON iv.invoice_id = o.invoice_id
+              ${PAID_APPLY}
               WHERE o.company_id = @cid
                 AND EXISTS (SELECT 1 FROM order_book.order_items x WHERE x.order_id = o.order_id)
                 AND (@delivered IS NULL OR ISNULL(o.is_delivered, 0) = @delivered)
+                -- Owed: the invoice's total once invoiced (as group() and the app's payable).
+                AND (@stage IS NULL OR (o.cancelled_at IS NULL AND @stage = CASE
+                     WHEN ISNULL(o.is_delivered, 0) = 0 THEN 'open'
+                     WHEN ISNULL(pay.paid, 0) >= COALESCE(iv.total, o.total_price) THEN 'completed' ELSE 'credit' END))
                 AND (@from IS NULL OR o.order_date >= @from) AND (@to IS NULL OR o.order_date < DATEADD(day, 1, @to))
                 AND (@region IS NULL OR rg.region_name = @region) AND (@type IS NULL OR s.type = @type)
                 AND (@pending IS NULL OR (o.approval_status = 'pending' AND o.cancelled_at IS NULL
@@ -414,6 +434,44 @@ async function cancel(user, orderId, reason) {
   await audit(user, 'order.cancel', { entityId: orderId, newValues: { reason } });
 }
 
+// A future order's delivery day ('YYYY-MM-DD', or null for none). Admins any
+// order; employees their own; only while it is open (as cancel).
+async function reschedule(user, orderId, deliveryDate) {
+  const pool = await getPool();
+  const r = await pool.request().input('id', sql.Int, orderId).input('cid', sql.NVarChar(30), user.company_id)
+    .input('emp', sql.Int, user.kind === 'employee' ? user.id : null).input('dd', sql.Date, deliveryDate)
+    .query(`UPDATE order_book.orders SET delivery_date = @dd
+            OUTPUT inserted.order_id
+            WHERE order_id = @id AND company_id = @cid AND (@emp IS NULL OR employee_id = @emp)
+              AND cancelled_at IS NULL AND ISNULL(is_delivered, 0) = 0 AND invoice_id IS NULL;
+            SELECT cancelled_at, is_delivered, invoice_id FROM order_book.orders
+            WHERE order_id = @id AND company_id = @cid AND (@emp IS NULL OR employee_id = @emp);`);
+  if (!r.recordsets[0].length) {
+    const cur = r.recordsets[1][0];
+    if (!cur) throw notFound('Order not found');
+    const why = cur.cancelled_at ? 'It is cancelled.' : cur.is_delivered === 1 ? 'It is delivered.' : 'It is invoiced.';
+    throw conflict(`This order's delivery date can't be changed. ${why}`, 'ORDER_NOT_OPEN');
+  }
+  await audit(user, 'order.reschedule', { entityId: orderId, newValues: { delivery_date: deliveryDate } });
+}
+
+// Open orders due today (IST) or later, a row per day: { delivery_date,
+// orders, shops (names, comma-separated) }. Admins: the company; employees:
+// their own. The phone schedules its 9 am reminders from it.
+async function deliveryDays(user) {
+  const pool = await getPool();
+  const r = await pool.request().input('cid', sql.NVarChar(30), user.company_id)
+    .input('emp', sql.Int, user.kind === 'employee' ? user.id : null)
+    .input('today', sql.Date, nowIst().toISOString().slice(0, 10))
+    .query(`SELECT CONVERT(char(10), o.delivery_date, 23) AS delivery_date, COUNT(*) AS orders,
+              STRING_AGG(CAST(ISNULL(s.shop_name, N'') AS NVARCHAR(MAX)), N', ') AS shops
+            FROM order_book.orders o LEFT JOIN dbo.shop_details s ON s.shop_id = o.shop_id
+            WHERE o.company_id = @cid AND (@emp IS NULL OR o.employee_id = @emp) AND o.delivery_date >= @today
+              AND o.cancelled_at IS NULL AND ISNULL(o.is_delivered, 0) = 0
+            GROUP BY o.delivery_date ORDER BY o.delivery_date`);
+  return r.recordset;
+}
+
 // Admin: approve a waiting order, or reject it (that cancels it). The SO is told.
 async function decide(user, orderId, approve, note) {
   const pool = await getPool();
@@ -438,4 +496,6 @@ async function decide(user, orderId, approve, note) {
   }
 }
 
-module.exports = { create, listCompany, listMine, markDelivered, cancel, decide, catalogueFor, priceLines, insertOrder, findByClientId };
+module.exports = {
+  create, listCompany, listMine, markDelivered, cancel, reschedule, deliveryDays, decide, catalogueFor, priceLines, insertOrder, findByClientId,
+};

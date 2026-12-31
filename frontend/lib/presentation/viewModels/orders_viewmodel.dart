@@ -116,7 +116,7 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
 
   // ── Admin list: paged (GET /api/orders?limit=) ──────────────────────────────
   static const pageSize = 50;
-  static const Map<String, dynamic> _firstScreen = {'delivered': 0}; // Pending, no filters: the page cached on the phone
+  static const Map<String, dynamic> _firstScreen = {'stage': 'open', 'delivered': 0}; // To Deliver, no filters: the page cached on the phone
   Map<String, dynamic> _query = _firstScreen;
   // A newer load wins: an answer for older filters is dropped.
   int _request = 0;
@@ -232,7 +232,7 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
     }
   }
 
-  static bool _isFirstScreen(Map<String, dynamic> q) => q.length == 1 && q['delivered'] == 0;
+  static bool _isFirstScreen(Map<String, dynamic> q) => q.length == 2 && q['stage'] == 'open' && q['delivered'] == 0;
 
   /// The admin list's next page, when there is one and nothing is loading.
   Future<void> loadMoreOrders(String companyId) async {
@@ -364,6 +364,13 @@ class ordersStateNotifier extends StateNotifier<ordersState> {
   /// Cancel an order (online). Throws so the screen can show why (e.g. already
   /// delivered). The caller refreshes its own list.
   Future<void> cancelOrder(int orderId, String reason) => usecase.cancelOrder(orderId, reason);
+
+  /// Throws so the screen can say why (offline, or the order is no longer open).
+  Future<void> setDeliveryDate(Order order, String? date) => usecase.setDeliveryDate(order, date);
+
+  /// Open orders to deliver from [today] (the reminders): day -> shop names.
+  Future<Map<String, List<String>>> deliveryDays(String today, {bool company = false}) =>
+      usecase.deliveryDays(today, company: company);
 
   /// The shop's orders still to deliver (items held for the next visit), from
   /// the device: no network, so the order form can show them offline.

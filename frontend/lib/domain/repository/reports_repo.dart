@@ -30,4 +30,12 @@ abstract class ReportsRepository {
   });
 
   Future<void> decideExpense(int claimId, String status, {String? note});
+
+  /// Daily expenses since [from] (YYYY-MM-DD), no approval. [office]: the
+  /// owner's view, the company's; else a field user's own. { expenses,
+  /// titles }: titles are the names used before, most used first.
+  Future<Map<String, dynamic>> dailyExpenses({required bool office, String? from});
+
+  /// For today. [clientId]: the same on a retry, so it is added once.
+  Future<void> addDailyExpense({required bool office, required String title, required double amount, required String clientId});
 }

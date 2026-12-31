@@ -3,8 +3,9 @@
 // - An SO (or an admin in Field work) collects at the shop, offline included,
 //   numbering from their phone's R<emp> series; replays of client_receipt_id
 //   return the receipt already saved.
-// A receipt above what is due is fine: the shop's balance goes negative (an
-// advance). A bounced cheque is a cancelled receipt; the number stays used.
+// No advances: a receipt on account may not exceed the shop's balance (one
+// for an order is capped by the app at what that order owes). A bounced
+// cheque is a cancelled receipt; the number stays used.
 const { sql, getPool, withTransaction } = require('../db');
 const { badRequest, notFound, conflict } = require('../lib/errors');
 const { audit } = require('../lib/audit');
@@ -49,6 +50,17 @@ async function create(user, b) {
         const o = (await tx.request().input('cid', sql.NVarChar(30), user.company_id).input('co', sql.NVarChar(64), b.client_order_id)
           .query('SELECT shop_id FROM order_book.orders WHERE company_id = @cid AND client_order_id = @co')).recordset[0];
         if (o && o.shop_id !== b.shop_id) throw badRequest('That order is for another shop.', 'ORDER_OTHER_SHOP');
+      } else {
+        // No advances: a payment on account never exceeds what the shop owes.
+        // The shop row lock keeps two payments from both passing. (One for an
+        // order is capped by the app: the order may still be queued.)
+        await tx.request().input('cid', sql.NVarChar(30), user.company_id).input('shop', sql.Int, b.shop_id)
+          .query('SELECT 1 FROM dbo.shop_details WITH (UPDLOCK, ROWLOCK) WHERE shop_id = @shop AND company_id = @cid');
+        const owed = await ledger.balanceOf(tx, user.company_id, b.shop_id);
+        if (total > owed) {
+          throw badRequest(owed > 0 ? `The shop owes only Rs.${toRupees(owed).toFixed(2)}. Advance payments are not taken.`
+            : 'The shop owes nothing. Advance payments are not taken.', 'RECEIPT_OVER_BALANCE');
+        }
       }
       let no = own;
       let receiptNo = b.receipt_no;

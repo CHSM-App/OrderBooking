@@ -9,6 +9,11 @@ class VisitPayload {
   @JsonKey(name: 'shop_id')
   final int? shopId;
 
+  /// A shop added offline: its local id while [shopId] is 0. The queue sets
+  /// [shopId] once the shop syncs (ShopDao.remapIn); the server ignores it.
+  @JsonKey(name: 'shop_local_id')
+  final String? shopLocalId;
+
   final double? lat;
   final double? lng;
 
@@ -45,6 +50,7 @@ class VisitPayload {
   VisitPayload({
     this.localId,
     this.shopId,
+    this.shopLocalId,
     this.lat,
     this.lng,
     required this.punchIn,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:order_booking_app/widgets/sync_gate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
@@ -497,7 +498,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                             _buildDivider(),
                             _ModernSettingTile(
                               icon: Icons.admin_panel_settings_outlined,
-                              title: 'Back to admin',
+                              title: 'Back to owner',
                               onTap: () => endFieldWork(context, ref),
                             ),
                           ],
@@ -771,6 +772,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
   }
 
   Future<void> _showLogoutDialog(BuildContext context) async {
+    // Nothing taken on this phone may be left unsent (the next login wipes it).
+    if (!await syncedBefore(context, ref, 'log out') || !context.mounted) return;
     await ref.read(networkStateProvider.notifier).checkConnection();
     final isConnected = ref.read(networkStateProvider).isConnected;
     bool isLoggingOut = false; // 👈 local variable, managed by StatefulBuilder
@@ -796,7 +799,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
           content: Text(
             isConnected
                 ? 'Are you sure you want to logout?'
-                : 'No internet. Logging out may cause data loss. Continue?',
+                : 'No internet, but everything is synced. Logout anyway?',
             style: const TextStyle(fontSize: 14, color: ProfileTheme.textGray),
           ),
           actions: [
@@ -820,38 +823,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                           () => isLoggingOut = true,
                         ); // 👈 rebuilds dialog
                         try {
-                          if (isConnected) {
-                            final companyId =
-                                ref
-                                    .read(adminloginViewModelProvider)
-                                    .companyId ??
-                                "";
-                            final userId = ref
-                                .read(adminloginViewModelProvider)
-                                .userId;
-                            final regionId =
-                                ref
-                                    .read(adminloginViewModelProvider)
-                                    .regionId ??
-                                0;
-                            final type =
-                                (ref.read(tokenProvider).roleId ?? 0) == 3
-                                    ? 2
-                                    : 1;
-
-                            await ref
-                                .read(visitViewModelProvider.notifier)
-                                .sync();
-                            await ref
-                                .read(shopViewModelProvider.notifier)
-                                .getEmpShopList(companyId, regionId, type);
-                            await ref
-                                .read(productViewModelProvider.notifier)
-                                .fetchProductList(companyId);
-                            await ref
-                                .read(ordersViewModelProvider.notifier)
-                                .getAllOrders(userId);
-                          }
                           // Read the refresh token before clearing it, or the
                           // server never revokes the session.
                           final refreshToken =

@@ -226,28 +226,35 @@ class UpiQrButton extends ConsumerWidget {
     return IconButton(
       tooltip: 'Payment QR',
       icon: const Icon(Icons.qr_code_2_rounded, size: 26, color: Colors.white),
-      onPressed: () => showModalBottomSheet(context: context, builder: (_) => _UpiQrSheet(co)),
+      onPressed: () => showUpiQr(context, co),
     );
   }
 }
 
+/// The company's UPI QR in a sheet, to scan, share or save; with [amount] the
+/// payer's app opens with it filled in.
+Future<void> showUpiQr(BuildContext context, CompanySettings co, {double? amount}) =>
+    showModalBottomSheet(context: context, builder: (_) => _UpiQrSheet(co, amount));
+
 class _UpiQrSheet extends StatefulWidget {
   final CompanySettings co;
-  const _UpiQrSheet(this.co);
+  final double? amount;
+  const _UpiQrSheet(this.co, this.amount);
 
   @override
   State<_UpiQrSheet> createState() => _UpiQrSheetState();
 }
 
 class _UpiQrSheetState extends State<_UpiQrSheet> {
-  late final Future<Uint8List> _png = InvoicePdf.upiQrPng(widget.co);
+  late final Future<Uint8List> _png = InvoicePdf.upiQrPng(widget.co, amount: widget.amount);
 
   Future<void> _share() async {
     final file = File(p.join((await getTemporaryDirectory()).path, 'upi-qr.png'));
     await file.writeAsBytes(await _png, flush: true);
     await SharePlus.instance.share(ShareParams(
       files: [XFile(file.path, mimeType: 'image/png')],
-      text: 'Pay ${widget.co.companyName ?? ''} by UPI: ${widget.co.upiId}',
+      text: 'Pay ${widget.co.companyName ?? ''}'
+          '${widget.amount == null ? '' : ' ₹${widget.amount!.toStringAsFixed(2)}'} by UPI: ${widget.co.upiId}',
     ));
   }
 

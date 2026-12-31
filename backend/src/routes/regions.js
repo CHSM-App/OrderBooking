@@ -13,10 +13,10 @@ function body(b) {
     v.str(b.state, 'state', { max: 50 }),
   );
   return {
-    region_name: b.region_name.trim(),
+    region_name: v.titleCase(b.region_name),
     pincode: v.blankToNull(b.pincode),
-    district: v.blankToNull(b.district),
-    state: v.blankToNull(b.state),
+    district: v.titleCase(b.district),
+    state: v.titleCase(b.state),
   };
 }
 

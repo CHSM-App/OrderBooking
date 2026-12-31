@@ -4,6 +4,12 @@ part 'stock.g.dart';
 
 /// Stock and purchases (FEATURE_PLAN Phase 5). Quantities are pieces.
 
+/// "Product · 500 ml": the size tells a product's variants apart.
+String _unitLabel(String? productName, double? availableUnit, String? measuringUnit) {
+  final size = availableUnit == null ? '' : (availableUnit % 1 == 0 ? '${availableUnit.toInt()}' : '$availableUnit');
+  return '${productName ?? ''}${size.isEmpty ? '' : ' · $size ${measuringUnit ?? ''}'}'.trim();
+}
+
 @JsonSerializable()
 class StockUnit {
   @JsonKey(name: 'sub_item_id')
@@ -46,10 +52,7 @@ class StockUnit {
     this.vanQty = 0,
   });
 
-  String get label {
-    final size = availableUnit == null ? '' : (availableUnit! % 1 == 0 ? '${availableUnit!.toInt()}' : '$availableUnit');
-    return '${productName ?? ''}${size.isEmpty ? '' : ' · $size ${measuringUnit ?? ''}'}'.trim();
-  }
+  String get label => _unitLabel(productName, availableUnit, measuringUnit);
 
   bool get isTracked => stockQty != null;
   bool get isLow => stockQty != null && stockQty! <= (lowStockThreshold ?? 0);
@@ -100,6 +103,8 @@ class StockBookUnit {
     required this.qtyOut,
     required this.closing,
   });
+
+  String get label => _unitLabel(productName, availableUnit, measuringUnit);
 
   factory StockBookUnit.fromJson(Map<String, dynamic> json) => _$StockBookUnitFromJson(json);
   Map<String, dynamic> toJson() => _$StockBookUnitToJson(this);

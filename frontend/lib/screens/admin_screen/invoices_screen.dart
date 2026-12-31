@@ -251,7 +251,6 @@ class _InvoiceDetailScreenState extends ConsumerState<InvoiceDetailScreen> {
       summary: 'Invoice ${_money(inv.total)}${inv.paid > 0 ? ' · paid ${_money(inv.paid)}' : ''} · due ${_money(inv.due)}',
       due: inv.due,
       action: 'Save payment',
-      startPaid: true,
     );
     if (tenders == null || tenders.isEmpty || !mounted) return;
     try {

@@ -222,7 +222,7 @@ abstract class ApiService {
 
   // ── Orders ──────────────────────────────────────────────────────────────
   @GET("api/orders")
-  /// Query: delivered, from, to, region, type, status, q, limit, offset (no limit: every order).
+  /// Query: delivered, stage (open | credit | completed), from, to, region, type, status, q, limit, offset (no limit: every order).
   Future<List<Order>> getOrderList(@Queries() Map<String, dynamic> query);
 
   @GET("api/orders/mine")
@@ -235,6 +235,14 @@ abstract class ApiService {
   /// Body: { reason }. Admins any order; employees their own.
   @POST("api/orders/{id}/cancel")
   Future<dynamic> cancelOrder(@Path("id") int orderId, @Body() Map<String, dynamic> body);
+
+  /// Body: { delivery_date: 'YYYY-MM-DD' | null }. Admins any open order; employees their own.
+  @POST("api/orders/{id}/delivery-date")
+  Future<dynamic> setDeliveryDate(@Path("id") int orderId, @Body() Map<String, dynamic> body);
+
+  /// Open orders to deliver from today: [{ delivery_date, orders, shops }] (admin: the company).
+  @GET("api/orders/delivery-days")
+  Future<dynamic> getDeliveryDays();
 
   // ── Invoices (FEATURE_PLAN Phase 2) ─────────────────────────────────────
   /// Query: from, to, shop_id, employee_id, region_id, status. Employees get their own.
@@ -403,6 +411,16 @@ abstract class ApiService {
   @POST("api/expenses/{id}/decide")
   Future<dynamic> decideExpense(@Path("id") int claimId, @Body() Map<String, dynamic> body);
 
+  /// Daily expenses (migration 043). scope: mine (a field user's own, the
+  /// owner in field mode too) | office (the owner's; lists the company's).
+  /// Query: from, to. { expenses, titles }.
+  @GET("api/daily-expenses/{scope}")
+  Future<dynamic> getDailyExpenses(@Path("scope") String scope, @Queries() Map<String, dynamic> query);
+
+  /// Body: { title, amount, client_id }.
+  @POST("api/daily-expenses/{scope}")
+  Future<dynamic> addDailyExpense(@Path("scope") String scope, @Body() Map<String, dynamic> body);
+
   // ── Platform (FEATURE_PLAN Phase 7) ──────────────────────────────────────
   /// Newest 100 for me. Query: unread=1.
   @GET("api/notifications")
@@ -411,6 +429,10 @@ abstract class ApiService {
   /// Body: { ids? } (none = all).
   @POST("api/notifications/read")
   Future<dynamic> readNotifications(@Body() Map<String, dynamic> body);
+
+  /// Body: { token } (this phone's FCM token). { push }: false = the server sends no pushes.
+  @POST("api/notifications/token")
+  Future<dynamic> savePushToken(@Body() Map<String, dynamic> body);
 
   /// { version, accepted, url }.
   @GET("api/account/terms")

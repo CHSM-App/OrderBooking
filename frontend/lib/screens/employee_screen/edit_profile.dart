@@ -408,6 +408,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
       controller: controller,
       validator: validator,
       keyboardType: keyboardType,
+      textCapitalization: label.endsWith('Name') ? TextCapitalization.words : TextCapitalization.none,
       maxLines: maxLines,
       maxLength: maxLength,
       inputFormatters: inputFormatters,

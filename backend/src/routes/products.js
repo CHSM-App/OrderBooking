@@ -44,7 +44,7 @@ router.post('/', requireRole('admin'), async (req, res) => {
   const opt = (val, f = x => x) => (val === undefined ? undefined : v.isBlank(val) ? null : f(val));
   const productId = await products.save(req.user, {
     product_id: v.isBlank(b.product_id) ? null : Number(b.product_id),
-    product_name: b.product_name.trim(),
+    product_name: v.titleCase(b.product_name),
     quantity_per_box: b.product_id ? opt(b.quantity_per_box, Number) : (v.isBlank(b.quantity_per_box) ? 0 : Number(b.quantity_per_box)),
     hsn_code: opt(b.hsn_code, x => String(x).trim()),
     tax_rate: opt(b.tax_rate, Number),

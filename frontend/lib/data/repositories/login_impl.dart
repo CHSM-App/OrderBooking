@@ -1,6 +1,7 @@
 import 'package:order_booking_app/core/storage/token_storage.dart';
 import 'package:order_booking_app/data/api/api_service.dart';
 import 'package:order_booking_app/data/local/logout_dao.dart';
+import 'package:order_booking_app/services/delivery_reminders.dart';
 import 'package:order_booking_app/domain/models/auth_session.dart';
 import 'package:order_booking_app/domain/models/login_details.dart';
 import 'package:order_booking_app/domain/models/login_info.dart';
@@ -84,6 +85,7 @@ class AdminloginImpl implements AdminloginRepository {
       await apiService.logOut(TokenResponse(refreshToken: refreshToken));
     } finally {
       // Local data goes even when the server is unreachable.
+      await DeliveryReminders.off();
       await logout.logout();
     }
   }

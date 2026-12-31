@@ -1,3 +1,4 @@
+import 'package:order_booking_app/core/text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -135,11 +136,6 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
     return ok;
   }
 
-  String _capitalizeFirst(String input) {
-    final trimmed = input.trim();
-    if (trimmed.isEmpty) return trimmed;
-    return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
-  }
 
   void _removeUnit(int i) {
     final u = _units[i];
@@ -165,7 +161,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
     final product = Product(
       productId: widget.initialProduct?.productId,
-      productName: _capitalizeFirst(_nameCtrl.text),
+      productName: titleCase(_nameCtrl.text),
       createdBy: ref.read(adminloginViewModelProvider).userId,
       companyId: ref.read(adminloginViewModelProvider).companyId ?? '',
       quantityPerBox: int.tryParse(_qtyCtrl.text.trim()),
@@ -375,6 +371,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                 _label('Product Name', Icons.shopping_bag_outlined),
                 TextFormField(
                   controller: _nameCtrl,
+                  textCapitalization: TextCapitalization.words,
                   style: const TextStyle(fontSize: 14, color: _kTextPrimary),
                   decoration: _inputDec(hint: 'Enter product name', icon: Icons.shopping_bag_outlined),
                   validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter product name' : null,

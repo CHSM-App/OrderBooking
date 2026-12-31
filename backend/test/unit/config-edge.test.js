@@ -74,6 +74,22 @@ describe('config.load()', () => {
     assert.deepEqual(config.load().config.demo.mobiles, []);
   });
 
+  test('FIREBASE_SERVICE_ACCOUNT: the key\'s JSON inline, or nothing; a broken key is a problem', () => {
+    const key = { type: 'service_account', project_id: 'rp', client_email: 'a@rp.iam.gserviceaccount.com', private_key: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n' };
+    try {
+      process.env.FIREBASE_SERVICE_ACCOUNT = ` ${JSON.stringify(key)} `;
+      assert.deepEqual(config.load().config.firebase, key);
+      for (const v of ['{"project_id":"rp"}', '{not json', 'C:/no/such/key.json']) {
+        process.env.FIREBASE_SERVICE_ACCOUNT = v;
+        assert.equal(config.load().config.firebase, null, v);
+        assert.ok(problems().some(p => p.startsWith('FIREBASE_SERVICE_ACCOUNT')), v);
+      }
+    } finally {
+      process.env.FIREBASE_SERVICE_ACCOUNT = '';
+    }
+    assert.equal(config.load().config.firebase, null);
+  });
+
   test('TRUST_PROXY must be a non-negative integer', () => {
     for (const v of ['-1', '1.5', 'true']) {
       process.env.TRUST_PROXY = v;

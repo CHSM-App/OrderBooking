@@ -35,7 +35,7 @@ class AppDatabase {
     );
   }
 
-  static const _version = 19;
+  static const _version = 22;
 
   // One step per version; add new columns here, never in the CREATE TABLEs.
   static Future<void> _upgrade(Database db, int from) async {
@@ -124,6 +124,54 @@ class AppDatabase {
       // them so a held one is not taken for a free item added by hand.
       await db.execute('UPDATE offline_order_items SET scheme_id = 0 WHERE price <= 0');
     }
+    // 20: an order or visit taken at a shop added offline keeps the shop's
+    // local id until the shop has a server id; why the server refused a queued
+    // shop or order; a future order's delivery day.
+    if (from < 20) {
+      await add('offline_orders', ['shop_local_id TEXT', 'sync_error TEXT', 'delivery_date TEXT']);
+      await add('shops', ['sync_error TEXT']);
+    }
+    // 21: an order taken over a call (source 'phone') keeps it while queued.
+    if (from < 21) {
+      await add('offline_orders', ['source TEXT']);
+    }
+    // 22: an invoiced order's invoice total, what the shop owes (rounded off).
+    if (from < 22) {
+      await add('offline_orders', ['invoice_total REAL']);
+    }
+  }
+
+  /// What this phone still has to send, by kind (only non-zero ones). Checkout
+  /// and logout wait until it is empty. Visits and orders the server refused
+  /// for good are not counted (no sync can send them; [syncErrors] lists them
+  /// and they stay on the phone); a refused shop is, as Edit can fix it.
+  static Future<Map<String, int>> pendingSync() async {
+    final db = await database;
+    final r = (await db.rawQuery('''
+      SELECT (SELECT COUNT(*) FROM shops WHERE is_synced = 0) AS shops,
+             (SELECT COUNT(*) FROM offline_visits WHERE status IN ('pending', 'syncing') AND retry_count < 5) AS visits,
+             (SELECT COUNT(*) FROM offline_orders WHERE status = 'pending' AND sync_error IS NULL) AS orders,
+             (SELECT COUNT(*) FROM delivered_orders WHERE status = 'pending') AS deliveries,
+             (SELECT COUNT(*) FROM offline_invoices WHERE status IN ('pending', 'attention')) AS bills''')).first;
+    return {for (final e in r.entries) if ((e.value as int? ?? 0) > 0) e.key: e.value as int};
+  }
+
+  /// Why queued items were refused (shops and orders), to show with the counts.
+  static Future<List<String>> syncErrors() async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT 'Shop ' || IFNULL(shop_name, '') || ': ' || sync_error AS e FROM shops WHERE is_synced = 0 AND sync_error IS NOT NULL
+      UNION ALL
+      SELECT 'Order for ' || IFNULL(shop_name, 'a shop') || ' refused, kept on this phone: ' || sync_error
+        FROM offline_orders WHERE status = 'pending' AND sync_error IS NOT NULL
+      UNION ALL
+      SELECT COUNT(*) || ' visit(s) refused by the server, kept on this phone' FROM offline_visits
+        WHERE status IN ('pending', 'syncing') AND retry_count >= 5 HAVING COUNT(*) > 0
+      UNION ALL
+      SELECT 'Bill ' || invoice_no || ': ' || IFNULL(error, '') FROM offline_invoices WHERE status = 'attention'
+      UNION ALL
+      SELECT 'Order waiting for its shop to sync' FROM offline_orders WHERE status = 'pending' AND IFNULL(shop_id, 0) = 0''');
+    return [for (final r in rows) r['e'] as String];
   }
 
   static Future<void> _createOfflineVisitsTable(Database db) async {
@@ -339,6 +387,7 @@ class AppDatabase {
       await txn.delete('shops');
       await txn.delete('offline_regions');
       await txn.delete('delivered_orders');
+      await txn.delete('offline_invoices');
       await txn.delete('employee');
     });
   }

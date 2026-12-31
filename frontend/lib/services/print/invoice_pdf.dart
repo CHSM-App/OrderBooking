@@ -196,18 +196,24 @@ class InvoicePdf {
     }).toString();
   }
 
-  /// The app bar's payment QR as a PNG card: company name, QR (no amount), UPI ID.
-  static Future<Uint8List> upiQrPng(CompanySettings co) async {
+  /// The payment QR as a PNG card: company name, QR, UPI ID. With [amount]
+  /// (a payment being taken) the QR asks for it and the card shows it.
+  static Future<Uint8List> upiQrPng(CompanySettings co, {double? amount}) async {
     final link = Uri(scheme: 'upi', host: 'pay', queryParameters: {
       'pa': co.upiId!,
       'pn': co.companyName ?? '',
+      if (amount != null) 'am': amount.toStringAsFixed(2),
       'cu': 'INR',
     }).toString();
     final doc = pw.Document(theme: await theme());
     doc.addPage(pw.Page(
-      pageFormat: const PdfPageFormat(260, 330, marginAll: 20),
+      pageFormat: PdfPageFormat(260, amount == null ? 330 : 360, marginAll: 20),
       build: (_) => pw.Column(children: [
         pw.Text(co.companyName ?? '', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
+        if (amount != null) ...[
+          pw.SizedBox(height: 8),
+          pw.Text(money(amount), style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+        ],
         pw.SizedBox(height: 12),
         pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: link, width: 200, height: 200),
         pw.SizedBox(height: 12),
@@ -235,18 +241,19 @@ class InvoicePdf {
         '${i.productName ?? ''}${i.unitLabel.isEmpty ? '' : ' ${i.unitLabel}'}${i.isFree ? '\n${i.freeLabel}' : ''}';
 
     // A4: Sr, Item, HSN, Qty, MRP, Rate, Disc, Taxable, GST %, Tax, Amount.
-    // A5: Item, Qty, Rate, Disc, GST %, Amount (HSN goes to the summary).
+    // A5: Item, HSN, Qty, Rate, Disc, Taxable, GST %, Amount.
+    // A free line prints its rate and only the Amount (0.00) among the figures.
     final cols = <(String, String Function(int, InvoiceItem), bool right)>[
       if (!a5) ('Sr', (n, _) => '${n + 1}', false),
       ('Item', (_, i) => name(i), false),
-      if (!a5 && gst) ('HSN', (_, i) => i.hsnCode ?? '', false),
+      if (gst) ('HSN', (_, i) => i.hsnCode ?? '', false),
       ('Qty', (_, i) => i.quantityLabel, true),
       if (showMrp) ('MRP', (_, i) => i.mrp == null ? '' : _amt(i.mrp!), true),
-      ('Rate', (_, i) => i.isFree ? 'FREE' : _amt(i.price), true),
+      ('Rate', (_, i) => i.rate == null ? 'FREE' : _amt(i.rate!), true),
       if (anyDisc) ('Disc', (_, i) => i.discountAmount > 0 ? _amt(i.discountAmount) : '', true),
-      if (!a5 && gst) ('Taxable', (_, i) => _amt(i.taxableAmount), true),
+      if (gst) ('Taxable', (_, i) => i.isFree ? '' : _amt(i.taxableAmount), true),
       if (gst) ('GST %', (_, i) => _rate(i.taxRate), true),
-      if (!a5 && gst) ('Tax', (_, i) => _amt(i.taxAmount), true),
+      if (!a5 && gst) ('Tax', (_, i) => i.isFree ? '' : _amt(i.taxAmount), true),
       ('Amount', (_, i) => _amt(i.totalPrice), true),
     ];
     final itemCol = cols.indexWhere((c) => c.$1 == 'Item');

@@ -202,6 +202,9 @@ class InvoiceItem {
   @JsonKey(name: 'qty_per_box')
   final int? qtyPerBox;
   final double price;
+  /// The unit's catalogue / price-list price: what a free line would have cost.
+  @JsonKey(name: 'list_price')
+  final double? listPrice;
   @JsonKey(name: 'discount_amount', defaultValue: 0)
   final double discountAmount;
   @JsonKey(name: 'tax_rate')
@@ -228,6 +231,7 @@ class InvoiceItem {
     this.looseQty = 0,
     this.qtyPerBox,
     required this.price,
+    this.listPrice,
     this.discountAmount = 0,
     this.taxRate,
     this.hsnCode,
@@ -241,6 +245,8 @@ class InvoiceItem {
   bool get isFree => price == 0;
   /// What a bill prints for a free line.
   String get freeLabel => schemeName != null ? 'Offer: $schemeName' : 'Free';
+  /// The rate a bill prints: a free line shows what it would have cost (null: unknown).
+  double? get rate => isFree ? listPrice : price;
 
   /// "2 box + 3 pcs", "2 box", or "2" without a box size.
   String get quantityLabel {

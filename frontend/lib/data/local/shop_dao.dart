@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:order_booking_app/data/DB/app_database.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../domain/models/shop_details.dart';
@@ -62,10 +64,49 @@ class ShopDao {
 
     await db.update(
       'shops',
-      {'server_id': serverId, 'is_synced': 1, 'sync_action': null},
+      {'server_id': serverId, 'is_synced': 1, 'sync_action': null, 'sync_error': null},
       where: 'local_id = ?',
       whereArgs: [localId],
     );
+  }
+
+  /// Why the server refused this shop (shown in the sync list until fixed).
+  Future<void> setSyncError(String localId, String error) async {
+    final db = await AppDatabase.database;
+    await db.update('shops', {'sync_error': error}, where: 'local_id = ?', whereArgs: [localId]);
+  }
+
+  /// Queued visits and orders taken at a shop added offline carry its
+  /// local id and shop 0; once the shop has a server id they take it.
+  static Future<void> remapIn(DatabaseExecutor db) async {
+    await db.rawUpdate('''
+      UPDATE offline_orders SET shop_id = (SELECT s.server_id FROM shops s WHERE s.local_id = offline_orders.shop_local_id)
+      WHERE IFNULL(shop_id, 0) = 0 AND shop_local_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM shops s WHERE s.local_id = offline_orders.shop_local_id AND s.server_id IS NOT NULL)''');
+    final ids = {
+      for (final r in await db.query('shops', columns: ['local_id', 'server_id'], where: 'server_id IS NOT NULL'))
+        r['local_id'] as String: r['server_id'] as int,
+    };
+    final visits = await db.query('offline_visits', where: "status IN ('pending', 'syncing') AND payload LIKE '%shop_local_id%'");
+    for (final v in visits) {
+      final payload = jsonDecode(v['payload'] as String) as Map<String, dynamic>;
+      final serverId = ids[payload['shop_local_id']];
+      if ((payload['shop_id'] ?? 0) != 0 || serverId == null) continue;
+      payload['shop_id'] = serverId;
+      await db.update('offline_visits', {'payload': jsonEncode(payload)}, where: 'id = ?', whereArgs: [v['id']]);
+    }
+  }
+
+  Future<void> remapPending() async => remapIn(await AppDatabase.database);
+
+  /// Visits or orders still queued for this (not uploaded) shop.
+  Future<bool> hasPendingWork(String localId) async {
+    final db = await AppDatabase.database;
+    final r = await db.rawQuery('''
+      SELECT (SELECT COUNT(*) FROM offline_orders WHERE shop_local_id = ?1 AND status = 'pending')
+           + (SELECT COUNT(*) FROM offline_visits WHERE status IN ('pending', 'syncing') AND payload LIKE ?2) AS n''',
+        [localId, '%"shop_local_id":"$localId"%']);
+    return (Sqflite.firstIntValue(r) ?? 0) > 0;
   }
 
   Future<void> clearSelfie(String localId) async {
@@ -148,6 +189,7 @@ class ShopDao {
       isDeleted: row['is_deleted'] == 1,
   
       syncAction: row['sync_action'],
+      syncError: row['sync_error'] as String?,
       updatedAt: DateTime.parse(row['updated_at']),
     );
   }

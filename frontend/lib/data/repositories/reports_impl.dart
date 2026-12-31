@@ -57,4 +57,12 @@ class ReportsImpl implements ReportsRepository {
   @override
   Future<void> decideExpense(int claimId, String status, {String? note}) =>
       api.decideExpense(claimId, {'status': status, if (note != null && note.isNotEmpty) 'note': note});
+
+  @override
+  Future<Map<String, dynamic>> dailyExpenses({required bool office, String? from}) async =>
+      _map(await api.getDailyExpenses(office ? 'office' : 'mine', {'from': ?from}));
+
+  @override
+  Future<void> addDailyExpense({required bool office, required String title, required double amount, required String clientId}) =>
+      api.addDailyExpense(office ? 'office' : 'mine', {'title': title, 'amount': amount.toStringAsFixed(2), 'client_id': clientId});
 }

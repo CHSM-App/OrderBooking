@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/rendering.dart';
+import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/data/api/api_service.dart';
 import 'package:order_booking_app/data/local/shop_dao.dart';
 import 'package:order_booking_app/domain/models/shop_details.dart';
@@ -25,9 +26,15 @@ class ShopImpl implements ShopRepository {
     await local.insertOrUpdate(newShop);
   }
 
-  // 🔹 UPDATE (admin, online; the admin has no offline shop queue)
+  // 🔹 UPDATE. A shop added on this phone and not uploaded yet is edited
+  // here and goes up as edited; otherwise online (the server keeps an SO's
+  // hands off pricing and credit), then the cached copy.
   @override
   Future<void> updateShop(ShopDetails shop) async {
+    if ((shop.shopId ?? 0) == 0) {
+      await local.insertOrUpdate(shop.copyWith(isSynced: false, syncAction: shop.syncAction ?? 'create'));
+      return;
+    }
     await apiService.updateShop(shop.shopId!, {
       'shop_name': shop.shopName,
       'owner_name': shop.ownerName,
@@ -45,10 +52,19 @@ class ShopImpl implements ShopRepository {
       'opening_balance_date': shop.openingBalanceDate,
       'price_list_id': shop.priceListId,
     });
+    await local.refreshFromServer(shop);
   }
 
-  // 🔹 DELETE (Soft delete)
+  // 🔹 DELETE (Soft delete). One never uploaded just goes, unless visits or
+  // orders taken there wait for it (they would never sync).
   Future<void> deleteShop(ShopDetails shop) async {
+    if ((shop.shopId ?? 0) == 0) {
+      if (await local.hasPendingWork(shop.localId!)) {
+        throw StateError('Visits or orders for this shop are waiting to sync. Go online to sync them first.');
+      }
+      await local.markDeletedSynced(shop.localId!);
+      return;
+    }
     final deleted = shop.copyWith(
       isSynced: false,
       isDeleted: true,
@@ -96,9 +112,15 @@ class ShopImpl implements ShopRepository {
           await local.markDeletedSynced(shop.localId!);
         }
       } catch (e) {
+        // Kept queued either way. A refusal (e.g. a bad GSTIN) is shown in
+        // the sync list so it can be fixed with Edit; offline just waits.
         debugPrint("Shop sync failed: $e");
+        if (isPermanentFailure(e)) await local.setSyncError(shop.localId!, errorMessage(e));
       }
     }
+    // Visits and orders taken at a shop while it waited now point at its
+    // server id (every run: also after a crash between the steps).
+    await local.remapPending();
   }
 
   Future<void> _deleteLocalSelfieIfAny(ShopDetails shop) async {

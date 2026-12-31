@@ -212,6 +212,8 @@ components:
         discount_amount: { type: number, minimum: 0 }
         notes: { type: string, maxLength: 500 }
         price_list_id: { type: integer, minimum: 0, nullable: true, description: 'The list to price with: absent/null the shop''s list, 0 unit prices. A list that is not an active one of the company quietly falls back to the shop''s (never a 4xx, so an offline sync is not dropped).' }
+        delivery_date: { type: string, format: date, nullable: true, description: 'A future order''s delivery day (IST). Never refused for being past (an offline sync would drop the order).' }
+        source: { type: string, enum: [field, phone], default: field, description: 'phone: taken over a call (no shop visit). portal and quotation are set by the server only.' }
         items:
           type: array
           minItems: 1
@@ -253,6 +255,7 @@ components:
         cancel_reason: { type: string, nullable: true }
         invoice_id: { type: integer, nullable: true }
         price_list_id: { type: integer, nullable: true, readOnly: true, description: 'The list it was priced with; null = unit prices' }
+        delivery_date: { type: string, format: date, nullable: true, description: 'Day to deliver; null = none' }
         items:
           type: array
           items:
@@ -613,7 +616,7 @@ paths:
   /api/shops/{id}:
     parameters: [{ $ref: '#/components/parameters/Id' }]
     put:
-      summary: Edit a shop's details and billing fields (admin). Replaces the editable set; blank clears.
+      summary: 'Edit a shop''s details and billing fields. Replaces the editable set; blank clears. Field staff (shops of their outlet type): region, price list, distributor, credit limit and opening balance are ignored and keep the admin''s values.'
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [shop_name], properties: { shop_name: { type: string }, owner_name: { type: string }, address: { type: string, maxLength: 250 }, mobile_no: { type: string }, email: { type: string }, region_id: { type: integer }, price_list_id: { type: integer, nullable: true }, distributor_id: { type: integer, nullable: true }, gstin: { type: string }, pincode: { type: string }, credit_limit: { type: number }, opening_balance: { type: number }, opening_balance_date: { type: string, format: date } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
     delete: { summary: Deactivate a shop, responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } } }
@@ -662,6 +665,7 @@ paths:
       summary: 'Company orders (admin), newest first. With limit: one page of orders (each with all its lines); without: every order'
       parameters:
         - { name: delivered, in: query, schema: { type: integer, enum: [0, 1] } }
+        - { name: stage, in: query, description: 'open (to deliver), credit (delivered, not paid in full), completed (delivered, paid in full); cancelled orders are in none', schema: { type: string, enum: [open, credit, completed] } }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
         - { name: region, in: query, description: Region name, schema: { type: string, maxLength: 100 } }
@@ -677,6 +681,14 @@ paths:
       responses: { '201': { description: "{ success, order_id, warnings }; warnings ['CREDIT_LIMIT'] when the shop's balance plus this order is over its credit limit (never blocks)" }, '200': { description: Already placed }, '404': { $ref: '#/components/responses/Error' } }
   /api/orders/mine:
     get: { summary: 'This month''s orders (employee), plus older ones still open (booked: e.g. items held for the next visit)', responses: { '200': { description: List } } }
+  /api/orders/delivery-days:
+    get: { summary: 'Days with open orders to deliver, today (IST) on (admin: the company; employee: own). For the phone''s 9 am reminders.', responses: { '200': { description: 'List of { delivery_date, orders, shops (names, comma-separated) }' } } }
+  /api/orders/{id}/delivery-date:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      summary: Set or clear the delivery date (admin any; employee own). Only while open.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { delivery_date: { type: string, format: date, nullable: true } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' }, '409': { description: ORDER_NOT_OPEN } }
   /api/orders/{id}/cancel:
     parameters: [{ $ref: '#/components/parameters/Id' }]
     post:
@@ -952,7 +964,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [client_invoice_id, invoice_no, invoice_date, shop_id, items]
+              required: [client_invoice_id, invoice_no, invoice_date]
               properties:
                 client_invoice_id: { type: string, pattern: '^[\w-]{1,64}$' }
                 invoice_no: { type: string, maxLength: 16, description: 'Next number from this phone''s series' }
@@ -966,6 +978,7 @@ paths:
                 client_total: { type: number, description: 'What the phone printed' }
                 price_list_id: { type: integer, minimum: 0, nullable: true, description: 'As OrderInput price_list_id' }
                 close_order_ids: { type: array, maxItems: 20, items: { type: integer }, description: 'The SO''s booked orders for this shop whose held items this sale delivers: they are cancelled with reason "Delivered on invoice <no>". One no longer open never refuses the sale; the admin is notified to check for a double delivery.' }
+                order_id: { type: integer, description: 'The SO''s own booked order, invoiced from its booked lines and delivered (no new order). Then shop_id, items and the rest are not sent; without it shop_id and items are required.' }
                 items: { type: array, minItems: 1, maxItems: 200, description: 'As OrderInput items, plus tax_rate and hsn_code as printed', items: { type: object } }
       responses:
         '201': { description: '{ success, invoice_id, total, total_mismatch }' }
@@ -1032,7 +1045,7 @@ paths:
       responses:
         '201': { description: '{ success, receipt_id }' }
         '200': { description: Already recorded }
-        '400': { description: 'RECEIPT_NO_INVALID (wrong series or FY)' }
+        '400': { description: 'RECEIPT_NO_INVALID (wrong series or FY); RECEIPT_OVER_BALANCE (no client_order_id and more than the shop owes: no advances)' }
         '409': { description: RECEIPT_NO_TAKEN }
   /api/receipts/{id}:
     parameters: [{ $ref: '#/components/parameters/Id' }]
@@ -1247,17 +1260,34 @@ paths:
       summary: Approve or reject a pending claim (admin)
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [approved, rejected] }, note: { type: string, maxLength: 200 } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { description: Not found or already decided } }
+  /api/daily-expenses/{scope}:
+    parameters: [{ name: scope, in: path, required: true, schema: { type: string, enum: [mine, office] }, description: 'mine: a field user''s own (the owner in Field work too). office: the owner''s; lists the company''s' }]
+    get:
+      summary: 'Daily expenses, newest first, and the names used before (most used first) for suggestions'
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses: { '200': { description: '{ expenses: [{ expense_id, expense_date, title, amount, employee_id, name, by_owner }], titles: [string] }. by_owner: the owner typed it (office or Field work)' } }
+    post:
+      summary: 'Add a daily expense for today (IST). No approval'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [title, amount], properties: { title: { type: string, maxLength: 100 }, amount: { type: number, minimum: 0.01 }, client_id: { type: string, description: 'A retried save returns the first (200)' } } } } } }
+      responses: { '201': { description: '{ success, expense_id }' }, '400': { $ref: '#/components/responses/Error' } }
 
   /api/notifications:
     get:
       summary: 'My inbox, newest 100 (admins also see rows for all admins)'
       parameters: [{ name: unread, in: query, schema: { type: string, enum: ['1'] } }]
-      responses: { '200': { description: 'List of { notification_id, type, title, body, ref_type, ref_id, read_at, created_at }. type: order.new, order.delivered, invoice.van, receipt.new, stock.low, attendance.missing' } }
+      responses: { '200': { description: 'List of { notification_id, type, title, body, ref_type, ref_id, read_at, created_at }. type: order.new, order.delivered, invoice.van, receipt.new, stock.low, attendance.missing, delivery.today' } }
   /api/notifications/read:
     post:
       summary: Mark notifications read
       requestBody: { content: { application/json: { schema: { type: object, properties: { ids: { type: array, maxItems: 200, items: { type: integer }, description: 'None = all of mine' } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ok' } }
+  /api/notifications/token:
+    post:
+      summary: "Register this phone's FCM token: every notification for whoever signed in on it last is also pushed (delivery.today at 09:00 IST)"
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string, maxLength: 400, pattern: '^[\w:.-]+$' } } } } } }
+      responses: { '200': { description: "{ push }: false = the server has no Firebase key and sends no pushes; the app keeps its own reminders" }, '400': { $ref: '#/components/responses/Error' } }
   /api/events:
     get:
       summary: 'Live feed (Server-Sent Events). data lines carry { type: notification | invoice, kind?, ref_type?, ref_id? }; a comment every 25 s keeps it open'

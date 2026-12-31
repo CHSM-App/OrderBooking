@@ -2,17 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/network/api_exception.dart';
+import 'package:order_booking_app/core/text.dart';
 import 'package:order_booking_app/domain/models/company_settings.dart';
 import 'package:order_booking_app/domain/models/shop_details.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 
 const _kOrange = Color(0xFFE8720C);
 
-/// Admin edit of a shop's details and billing fields (PUT api/shops/:id).
-/// Type, location and photo are not edited here. Pops true when saved.
+/// Edit of a shop's details and billing fields (PUT api/shops/:id). Type,
+/// location and photo are not edited here. Field staff ([admin] false) edit
+/// the details only: pricing and credit stay the admin's. Pops true when saved.
 class AdminShopEditScreen extends ConsumerStatefulWidget {
   final ShopDetails shop;
-  const AdminShopEditScreen({super.key, required this.shop});
+  final bool admin;
+  const AdminShopEditScreen({super.key, required this.shop, this.admin = true});
 
   @override
   ConsumerState<AdminShopEditScreen> createState() => _AdminShopEditScreenState();
@@ -40,7 +43,7 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(() => ref.read(priceListProvider.notifier).load());
+    if (widget.admin) Future.microtask(() => ref.read(priceListProvider.notifier).load());
   }
 
   static String _num(double? v) => v == null || v == 0 ? '' : v.toStringAsFixed(v % 1 == 0 ? 0 : 2);
@@ -72,12 +75,20 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
     if (!_form.currentState!.validate()) return;
     final s = widget.shop;
     final updated = ShopDetails(
+      // Kept for a shop still waiting to sync: it goes up as edited.
+      localId: s.localId,
+      createdBy: s.createdBy,
+      latitude: s.latitude,
+      longitude: s.longitude,
+      shopSelfie: s.shopSelfie,
+      isSynced: s.isSynced,
+      syncAction: s.syncAction,
       shopId: s.shopId,
       companyId: s.companyId,
       regionId: s.regionId,
       type: s.type,
-      shopName: _name.text.trim(),
-      ownerName: _blankToNull(_owner),
+      shopName: titleCase(_name.text),
+      ownerName: _blankToNull(_owner) == null ? null : titleCase(_owner.text),
       address: _blankToNull(_address),
       mobileNo: _blankToNull(_mobile),
       email: _blankToNull(_email),
@@ -95,7 +106,7 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
     setState(() => _saving = true);
     try {
       await ref.read(shopViewModelProvider.notifier)
-          .updateShop(updated, ref.read(adminloginViewModelProvider).companyId ?? '');
+          .updateShop(updated, ref.read(adminloginViewModelProvider).companyId ?? '', admin: widget.admin);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Shop updated'), backgroundColor: Colors.green));
       Navigator.pop(context, true);
@@ -120,8 +131,8 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            _field(_name, 'Shop name', max: 50, check: (v) => v.isEmpty ? 'Shop name is required' : null),
-            _field(_owner, 'Owner name', max: 50),
+            _field(_name, 'Shop name', max: 50, words: true, check: (v) => v.isEmpty ? 'Shop name is required' : null),
+            _field(_owner, 'Owner name', max: 50, words: true),
             _field(_address, 'Address', max: 250, lines: 2),
             _field(_mobile, 'Calling number', keyboard: TextInputType.phone,
                 check: (v) => v.isEmpty || RegExp(r'^[6-9]\d{9}$').hasMatch(v) ? null : '10-digit mobile number'),
@@ -137,57 +148,60 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
             _field(_fssai, 'FSSAI number', max: 14, keyboard: TextInputType.number,
                 check: (v) => v.isEmpty || RegExp(r'^\d{14}$').hasMatch(v) ? null : '14 digits'),
             _field(_licence, 'Licence number', max: 50),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
-              child: Text('Pricing', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: DropdownButtonFormField<int?>(
-                // A list deleted meanwhile is not offered; fall back to none.
-                initialValue: lists.any((l) => l.priceListId == _priceListId) ? _priceListId : null,
-                decoration: const InputDecoration(labelText: 'Price list', border: OutlineInputBorder()),
-                items: [
-                  const DropdownMenuItem<int?>(value: null, child: Text('None (unit prices)')),
-                  for (final l in lists) DropdownMenuItem<int?>(value: l.priceListId, child: Text(l.name)),
-                ],
-                onChanged: (v) => setState(() => _priceListId = v),
+            // Pricing and credit are the admin's.
+            if (widget.admin) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
+                child: Text('Pricing', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               ),
-            ),
-            // Shops only: the distributor that supplies it (Phase 9 report).
-            if ((widget.shop.type ?? 1) == 1)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: Builder(builder: (_) {
-                  final distributors = (ref.watch(shopViewModelProvider).shopList?.value ?? const <ShopDetails>[])
-                      .where((s) => s.type == 2 && (s.shopId ?? 0) > 0 && s.isDeleted != true)
-                      .toList();
-                  return DropdownButtonFormField<int?>(
-                    initialValue: distributors.any((d) => d.shopId == _distributorId) ? _distributorId : null,
-                    decoration: const InputDecoration(labelText: 'Supplied by distributor', border: OutlineInputBorder()),
-                    items: [
-                      const DropdownMenuItem<int?>(value: null, child: Text('None')),
-                      for (final d in distributors) DropdownMenuItem<int?>(value: d.shopId, child: Text(d.shopName ?? '')),
-                    ],
-                    onChanged: (v) => setState(() => _distributorId = v),
-                  );
-                }),
+                child: DropdownButtonFormField<int?>(
+                  // A list deleted meanwhile is not offered; fall back to none.
+                  initialValue: lists.any((l) => l.priceListId == _priceListId) ? _priceListId : null,
+                  decoration: const InputDecoration(labelText: 'Price list', border: OutlineInputBorder()),
+                  items: [
+                    const DropdownMenuItem<int?>(value: null, child: Text('None (unit prices)')),
+                    for (final l in lists) DropdownMenuItem<int?>(value: l.priceListId, child: Text(l.name)),
+                  ],
+                  onChanged: (v) => setState(() => _priceListId = v),
+                ),
               ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
-              child: Text('Credit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            ),
-            _field(_limit, 'Credit limit (₹, empty = no limit)', keyboard: const TextInputType.numberWithOptions(decimal: true),
-                formatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))]),
-            _field(_opening, 'Opening balance (₹ the shop already owed)',
-                keyboard: const TextInputType.numberWithOptions(decimal: true, signed: true), formatters: money),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-              title: const Text('Opening balance as of'),
-              subtitle: Text(_openingDate ?? 'Not set'),
-              trailing: const Icon(Icons.calendar_today_outlined),
-              onTap: _pickDate,
-            ),
+              // Shops only: the distributor that supplies it (Phase 9 report).
+              if ((widget.shop.type ?? 1) == 1)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Builder(builder: (_) {
+                    final distributors = (ref.watch(shopViewModelProvider).shopList?.value ?? const <ShopDetails>[])
+                        .where((s) => s.type == 2 && (s.shopId ?? 0) > 0 && s.isDeleted != true)
+                        .toList();
+                    return DropdownButtonFormField<int?>(
+                      initialValue: distributors.any((d) => d.shopId == _distributorId) ? _distributorId : null,
+                      decoration: const InputDecoration(labelText: 'Supplied by distributor', border: OutlineInputBorder()),
+                      items: [
+                        const DropdownMenuItem<int?>(value: null, child: Text('None')),
+                        for (final d in distributors) DropdownMenuItem<int?>(value: d.shopId, child: Text(d.shopName ?? '')),
+                      ],
+                      onChanged: (v) => setState(() => _distributorId = v),
+                    );
+                  }),
+                ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
+                child: Text('Credit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              ),
+              _field(_limit, 'Credit limit (₹, empty = no limit)', keyboard: const TextInputType.numberWithOptions(decimal: true),
+                  formatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))]),
+              _field(_opening, 'Opening balance (₹ the shop already owed)',
+                  keyboard: const TextInputType.numberWithOptions(decimal: true, signed: true), formatters: money),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                title: const Text('Opening balance as of'),
+                subtitle: Text(_openingDate ?? 'Not set'),
+                trailing: const Icon(Icons.calendar_today_outlined),
+                onTap: _pickDate,
+              ),
+            ],
             const SizedBox(height: 16),
             ElevatedButton(
               onPressed: _saving ? null : _save,
@@ -206,7 +220,7 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
   }
 
   Widget _field(TextEditingController c, String label,
-      {int? max, int lines = 1, bool caps = false, TextInputType? keyboard,
+      {int? max, int lines = 1, bool caps = false, bool words = false, TextInputType? keyboard,
       List<TextInputFormatter>? formatters, String? Function(String)? check}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -216,7 +230,7 @@ class _AdminShopEditScreenState extends ConsumerState<AdminShopEditScreen> {
         maxLines: lines,
         keyboardType: keyboard,
         inputFormatters: formatters,
-        textCapitalization: caps ? TextCapitalization.characters : TextCapitalization.sentences,
+        textCapitalization: caps ? TextCapitalization.characters : words ? TextCapitalization.words : TextCapitalization.sentences,
         decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), counterText: ''),
         validator: (v) => check?.call(v?.trim() ?? ''),
       ),

@@ -8,6 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
+import 'package:order_booking_app/core/once.dart';
+import 'package:order_booking_app/presentation/controllers/sync_controller.dart';
+import 'package:order_booking_app/widgets/delivery_date.dart';
 import 'package:order_booking_app/screens/admin_screen/create_invoice_sheet.dart';
 import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
@@ -161,6 +164,32 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
         ref.read(settingsProvider).invoicingEnabled;
   }
 
+  // Open: not cancelled, delivered or invoiced (a queued one too).
+  bool get _open {
+    final o = widget.order;
+    return !o.isCancelled && o.isDelivered != 1 && o.invoiceId == null;
+  }
+
+  /// A future order's delivery day: the admin any order, the SO their own.
+  /// Queued orders change on the phone; synced ones online.
+  Future<void> _changeDeliveryDate() async {
+    final picked = await pickDeliveryDate(context, widget.order.deliveryDate);
+    if (picked == null || !mounted) return;
+    try {
+      await ref.read(ordersViewModelProvider.notifier).setDeliveryDate(widget.order, picked);
+      final t = ref.read(tokenProvider);
+      await rescheduleDeliveryReminders(ref.read, admin: t.roleId == 1 && !t.fieldMode);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('To deliver ${deliveryDateLabel(picked)}'), backgroundColor: Colors.green));
+      Navigator.pop(context, true); // the list refreshes
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorMessage(e)), backgroundColor: Colors.red));
+      }
+    }
+  }
+
   Future<void> _cancel() async {
     final reason = TextEditingController();
     final ok = await showDialog<bool>(
@@ -182,8 +211,8 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
         ],
       ),
     );
+    // No dispose(): the dialog still rebuilds its field while animating out.
     final text = reason.text.trim();
-    reason.dispose();
     if (ok != true || text.isEmpty) return;
     try {
       await ref.read(ordersViewModelProvider.notifier).cancelOrder(widget.order.serverOrderId!, text);
@@ -250,7 +279,7 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
             IconButton(
               tooltip: 'Cancel order',
               icon: const Icon(Icons.cancel_outlined),
-              onPressed: _cancel,
+              onPressed: () => once(_cancel),
             ),
           IconButton(
             icon: const Icon(Icons.print),
@@ -377,18 +406,35 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
           _buildInfoRow(Icons.location_on_outlined, 'Address', widget.order.address ?? 'Unknown'),
           const SizedBox(height: 8),
           _buildInfoRow(Icons.shopping_bag_outlined, 'Total Items', widget.order.items.length.toString()),
+          if (widget.order.deliveryDate != null || _open) ...[
+            const SizedBox(height: 8),
+            InkWell(
+              onTap: _open ? () => once(_changeDeliveryDate) : null,
+              child: Row(children: [
+                Expanded(
+                  child: _buildInfoRow(Icons.event_outlined, 'Deliver on',
+                      widget.order.deliveryDate == null ? 'Not set' : deliveryDateLabel(widget.order.deliveryDate!)),
+                ),
+                if (_open) Icon(Icons.edit_calendar_outlined, size: 18, color: Colors.grey[600]),
+              ]),
+            ),
+          ],
           if (widget.order.status != null) ...[
             const SizedBox(height: 8),
             _buildInfoRow(Icons.flag_outlined, 'Status', _statusLabel(widget.order.status!)),
+          ],
+          if (widget.order.source == 'phone') ...[
+            const SizedBox(height: 8),
+            _buildInfoRow(Icons.phone_in_talk_outlined, 'Taken', 'By call'),
           ],
           if ((widget.order.paidAmount ?? 0) > 0) ...[
             const SizedBox(height: 8),
             _buildInfoRow(
               Icons.payments_outlined,
               'Paid',
-              widget.order.paidAmount! >= widget.order.totalPrice
+              widget.order.paidAmount! >= widget.order.payable
                   ? '₹${widget.order.paidAmount!.toStringAsFixed(2)} (in full)'
-                  : '₹${widget.order.paidAmount!.toStringAsFixed(2)} · due ₹${(widget.order.totalPrice - widget.order.paidAmount!).toStringAsFixed(2)}',
+                  : '₹${widget.order.paidAmount!.toStringAsFixed(2)} · due ₹${(widget.order.payable - widget.order.paidAmount!).toStringAsFixed(2)}',
             ),
           ],
           if (widget.order.cancelReason != null) ...[
@@ -695,6 +741,10 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
         ),
       );
 
+  /// The invoice's total less the order's, to the paisa (0 when not invoiced).
+  double get _invoiceDiff =>
+      ((widget.order.payable - widget.order.totalPrice) * 100).roundToDouble() / 100;
+
   Widget _summaryRow(String label, double value, {String sign = ''}) => Padding(
         padding: const EdgeInsets.only(top: 6),
         child: Row(
@@ -751,6 +801,10 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
           ),
           if ((widget.order.discountTotal ?? 0) > 0) _summaryRow('Discount', widget.order.discountTotal!, sign: '− '),
           if ((widget.order.taxAmount ?? 0) > 0) _summaryRow('GST', widget.order.taxAmount!),
+          // As on its invoice: the round-off (or, short supply, what the invoice left out).
+          if (_invoiceDiff != 0)
+            _summaryRow(_invoiceDiff.abs() < 1 ? 'Round off' : 'Invoice change', _invoiceDiff.abs(),
+                sign: _invoiceDiff < 0 ? '− ' : '+ '),
           const SizedBox(height: 10), // Reduced from 12
           const Divider(color: Colors.white, height: 1),
           const SizedBox(height: 10),
@@ -766,7 +820,7 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> with Ticker
                 ),
               ),
               Text(
-                '₹${widget.order.totalPrice.toStringAsFixed(2)}',
+                '₹${widget.order.payable.toStringAsFixed(2)}',
                 style: const TextStyle(
                   fontSize: 22, // Reduced from 24
                   fontWeight: FontWeight.bold,

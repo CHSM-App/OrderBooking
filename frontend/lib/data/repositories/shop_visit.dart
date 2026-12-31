@@ -25,35 +25,45 @@ class VisitImpl implements VisitRepository {
     _isSyncing = true;
 
     try {
-      final rows = await local.fetchPending();
-
-      for (final row in rows) {
-        final id = row['id'] as int;
-        final retryCount = row['retry_count'] as int;
-
-        if (retryCount >= 5) continue;
-
-        try {
-          await local.markSyncing(id);
-
+      // A run cut short (offline, app closed) left rows 'syncing'.
+      await local.requeueSyncing();
+      // A page at a time until none is left. A row is tried once per run;
+      // one that waits (retries used up and counted in the sync list, or its
+      // shop added offline not synced yet) is not fetched again.
+      final tried = <int>{};
+      while (true) {
+        final rows = (await local.fetchPending(limit: 20 + tried.length))
+            .where((r) => !tried.contains(r['id'] as int))
+            .toList();
+        if (rows.isEmpty) break;
+        for (final row in rows) {
+          final id = row['id'] as int;
+          tried.add(id);
           final visit = VisitPayload.fromJson(jsonDecode(row['payload']));
+          if ((row['retry_count'] as int) >= 5 || (visit.shopId ?? 0) == 0) continue;
 
-          final response = await apiService.addLocation(visit);
-          
-          if (response['success'] != true) {
-            throw Exception('Failed to sync visit with id $id');
+          try {
+            await local.markSyncing(id);
+            final response = await apiService.addLocation(visit);
+            if (response['success'] != true) {
+              throw Exception('Failed to sync visit with id $id');
+            }
+            final serverLocationId = response['location_id'];
+            if (serverLocationId is int) {
+              await local.markSyncedWithServerId(id, serverLocationId);
+            } else {
+              await local.markSynced(id);
+            }
+          } catch (e) {
+            // Only a rejection counts as a try; offline/5xx go back to
+            // pending (never lost) and the rest waits for the next sync.
+            if (isPermanentFailure(e)) {
+              await local.incrementRetry(id);
+            } else {
+              await local.markPending(id);
+              return;
+            }
           }
-
-          final serverLocationId = response['location_id'];
-          if (serverLocationId is int) {
-            await local.markSyncedWithServerId(id, serverLocationId);
-          } else {
-            await local.markSynced(id);
-          }
-        } catch (e) {
-          // Retries are capped (retry_count >= 5 is skipped), so only count
-          // real rejections; offline/5xx must never drop a visit.
-          if (isPermanentFailure(e)) await local.incrementRetry(id);
         }
       }
     } finally {

@@ -5,7 +5,9 @@ import 'package:geolocator/geolocator.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/presentation/viewModels/shop_viewmodel.dart';
+import 'package:order_booking_app/screens/admin_screen/admin_shop_edit_screen.dart';
 import 'package:order_booking_app/screens/employee_screen/add_shop_screen.dart';
+import 'package:order_booking_app/screens/employee_screen/order_form_screen.dart';
 import 'package:order_booking_app/screens/employee_screen/shop_visit_screen.dart';
 import 'package:order_booking_app/widgets/app_search_bar.dart';
 import 'package:safe_device/safe_device.dart';
@@ -33,11 +35,13 @@ class ShopListPage extends ConsumerStatefulWidget {
 class _ShopListPageState extends ConsumerState<ShopListPage> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  Position? _here; // only for ordering the list, not for punch-in
   int get _shopType => (ref.read(tokenProvider).roleId ?? 0) == 3 ? 2 : 1;
 
   @override
   void initState() {
     super.initState();
+    _locateForSort();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // The routes to choose from (cached for offline).
       ref.read(regionofflineViewModelProvider.notifier).fetchRegionList(ref.read(adminloginViewModelProvider).companyId ?? '');
@@ -60,6 +64,7 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
   }
 
   Future<void> _onRefresh() async {
+    _locateForSort();
     await ref
         .read(shopViewModelProvider.notifier)
         .getEmpShopList(
@@ -87,6 +92,43 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
           address.contains(_searchQuery) ||
           phone.contains(_searchQuery);
     }).toList();
+  }
+
+  // Silent: no prompts or dialogs. Without permission or a fix the list keeps
+  // the server's order.
+  Future<void> _locateForSort() async {
+    try {
+      final perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return;
+      Position? p;
+      try {
+        p = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 10),
+          ),
+        );
+      } catch (_) {
+        p = await Geolocator.getLastKnownPosition();
+      }
+      if (mounted && p != null) setState(() => _here = p);
+    } catch (_) {}
+  }
+
+  // Nearest first; shops with no saved location stay at the end, in order.
+  List<ShopDetails> _nearestFirst(List<ShopDetails> shops) {
+    final here = _here;
+    if (here == null) return shops;
+    final located = [
+      for (final s in shops)
+        if (s.latitude != null && s.longitude != null)
+          (s, Geolocator.distanceBetween(here.latitude, here.longitude, s.latitude!, s.longitude!)),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    return [
+      for (final (s, _) in located) s,
+      for (final s in shops)
+        if (s.latitude == null || s.longitude == null) s,
+    ];
   }
 
   // ── Location helpers (unchanged logic, removed heavy UI) ─────────────────
@@ -223,6 +265,9 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
     required String body,
     required String confirmLabel,
     String? cancelLabel = 'Cancel',
+    // A second way on: its button closes the dialog (false), then runs [onAlt].
+    String? altLabel,
+    VoidCallback? onAlt,
   }) async {
     return await showDialog<bool>(
           context: context,
@@ -280,6 +325,20 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
                     style: const TextStyle(color: _kTextSecondary),
                   ),
                 ),
+              if (altLabel != null && onAlt != null)
+                OutlinedButton(
+                  onPressed: () {
+                    Navigator.pop(ctx, false);
+                    onAlt();
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _kPrimary,
+                    side: const BorderSide(color: _kPrimary),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Text(altLabel, style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
               ElevatedButton(
                 onPressed: () => Navigator.pop(ctx, true),
                 style: ElevatedButton.styleFrom(
@@ -330,7 +389,15 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
           'Do you want to punch in for "${shop.shopName ?? 'this shop'}" now?',
       confirmLabel: 'Yes, Punch In',
       cancelLabel: 'Cancel',
+      altLabel: 'Order by call',
+      onAlt: () => _orderByCall(shop),
     );
+  }
+
+  /// An order taken over a call: the order form with no visit and no
+  /// location check, booked for delivery later (source 'phone').
+  void _orderByCall(ShopDetails shop) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => OrderFormScreen(shop: shop)));
   }
 
   Future<void> _onShopTap(ShopDetails shop) async {
@@ -394,6 +461,8 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
       final visit = VisitPayload(
         localId: const Uuid().v4(),
         shopId: shop.shopId ?? 0,
+        // Added offline, not synced yet: the queue sets shopId once it is.
+        shopLocalId: (shop.shopId ?? 0) == 0 ? shop.localId : null,
         lat: position.latitude,
         lng: position.longitude,
         accuracy: position.accuracy,
@@ -456,31 +525,15 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
     return true;
   }
 
-  // Future<void> _onEditShop(ShopDetails shop) async {
-  //   final result = await Navigator.push(
-  //     context,
-  //     PageRouteBuilder(
-  //       pageBuilder: (_, __, ___) => AddShopScreen(initialShop: shop),
-  //       transitionsBuilder: (_, anim, __, child) => SlideTransition(
-  //         position: Tween(
-  //           begin: const Offset(0, 1),
-  //           end: Offset.zero,
-  //         ).chain(CurveTween(curve: Curves.easeInOutCubic)).animate(anim),
-  //         child: child,
-  //       ),
-  //       transitionDuration: const Duration(milliseconds: 350),
-  //     ),
-  //   );
-  //
-  //   if (result == true && mounted) {
-  //     ref
-  //         .read(shopViewModelProvider.notifier)
-  //         .getEmpShopList(
-  //           ref.read(adminloginViewModelProvider).companyId ?? '',
-  //           ref.read(adminloginViewModelProvider).regionId ?? 0,
-  //         );
-  //   }
-  // }
+  // The shop's details (not its credit or price list: the admin's). A shop
+  // still waiting to sync is edited on the phone and goes up as edited.
+  Future<void> _onEditShop(ShopDetails shop) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => AdminShopEditScreen(shop: shop, admin: false)),
+    );
+    if (saved == true && mounted) await _onRefresh();
+  }
 
   Future<void> _onDeleteShop(ShopDetails shop) async {
     final confirm = await _simpleDialog(
@@ -540,7 +593,7 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
       if (mounted) _showSnack('Shop deleted');
     } catch (e) {
       if (mounted && Navigator.canPop(context)) Navigator.pop(context);
-      if (mounted) _showSnack('Failed to delete: $e', isError: true);
+      if (mounted) _showSnack(e is StateError ? e.message : 'Failed to delete: $e', isError: true);
     }
   }
 
@@ -604,6 +657,26 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
                     backgroundColor: _kPrimary,
                     foregroundColor: Colors.white,
                     elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _onEditShop(shop);
+                  },
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Edit shop details'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _kPrimary,
+                    side: const BorderSide(color: _kPrimary),
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -827,7 +900,7 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
 
     return shopState.shopList?.when(
           data: (shops) {
-            final filtered = _filterShops(shops);
+            final filtered = _nearestFirst(_filterShops(shops));
             if (filtered.isEmpty) {
               return SliverFillRemaining(child: _buildEmptyState());
             }
@@ -836,7 +909,6 @@ class _ShopListPageState extends ConsumerState<ShopListPage> {
                 (_, i) => _MinimalShopCard(
                   shop: filtered[i],
                   onTap: () => _onShopTap(filtered[i]),
-                  // onEdit: () => _onEditShop(filtered[i]),
                   onDetails: () => _showShopDetails(filtered[i]),
                   onDelete: () => _onDeleteShop(filtered[i]),
                   index: i,

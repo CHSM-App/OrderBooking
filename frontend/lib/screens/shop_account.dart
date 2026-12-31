@@ -70,8 +70,8 @@ Future<String?> _askReason(BuildContext context, String title, String hint) asyn
       ],
     ),
   );
+  // No dispose(): the dialog still rebuilds its field while animating out.
   final text = c.text.trim();
-  c.dispose();
   return ok == true && text.isNotEmpty ? text : null;
 }
 
@@ -242,10 +242,31 @@ class _CollectPaymentScreenState extends ConsumerState<CollectPaymentScreen> {
   final _tenders = [TenderDraft()];
   final _notes = TextEditingController();
   bool _saving = false;
+  /// What the shop owes (from the statement); null until it loads, or offline.
+  double? _owed;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.statement?.then((s) {
+      if (mounted) setState(() => _owed = s.balance);
+    }).catchError((_) {});
+  }
 
   Future<void> _save() async {
     final tenders = [for (final t in _tenders) if (t.value > 0) t.toJson()];
     if (tenders.isEmpty) return _snack(context, 'Enter an amount.', error: true);
+    // No advances: never more than the shop owes (the server checks it too).
+    final owed = _owed;
+    if (owed == null) return _snack(context, 'Go online to see what the shop owes, then collect.', error: true);
+    if ((tendersTotal(_tenders) * 100).round() > (owed * 100).round()) {
+      return _snack(
+          context,
+          owed <= 0
+              ? 'The shop owes nothing. Advance payments are not taken.'
+              : 'The shop owes only ${_money(owed)}. Advance payments are not taken.',
+          error: true);
+    }
     setState(() => _saving = true);
     try {
       var receipt = await recordPayment(ref,
@@ -289,6 +310,11 @@ class _CollectPaymentScreenState extends ConsumerState<CollectPaymentScreen> {
           const Spacer(),
           Text(_money(tendersTotal(_tenders)), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
         ]),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Text(_owed == null ? 'Checking what the shop owes…' : 'The shop owes ${_bal(_owed!)}',
+              style: const TextStyle(fontSize: 12, color: Colors.black54)),
+        ),
         const SizedBox(height: 16),
         ElevatedButton(
           onPressed: _saving ? null : _save,

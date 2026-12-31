@@ -47,14 +47,19 @@ class OrdersRepositoryImpl implements OrdersRepository {
         final response = await _apiService.addOrder(_forApi(order));
         await offlineOrderDao.markSynced(localOrderId, response['order_id'] as int);
       } catch (e) {
-        // Only a rejection by the server counts as a failed attempt; offline
-        // or a server error just waits for the next sync.
-        if (isPermanentFailure(e)) await offlineOrderDao.incrementRetry(localOrderId);
+        // Only a rejection by the server counts as a failed attempt (it stays
+        // queued, shown with why in the sync list); offline or a server error
+        // just waits for the next sync.
+        if (isPermanentFailure(e)) {
+          await offlineOrderDao.incrementRetry(localOrderId);
+          await offlineOrderDao.setSyncError(localOrderId, errorMessage(e));
+        }
       }
     }
   }
 
-  // Orders queued before the units fix stored 0 for "no unit"; the API wants null.
+  // Orders queued before the units fix stored 0 for "no unit"; the API wants
+  // null. Every field sent (see Order.toJson) is kept.
   static Order _forApi(Order o) {
     if (!o.items.any((i) => i.subItemId == 0)) return o;
     return Order(
@@ -67,6 +72,9 @@ class OrdersRepositoryImpl implements OrdersRepository {
       notes: o.notes,
       discountPct: o.discountPct,
       discountAmount: o.discountAmount,
+      priceListId: o.priceListId,
+      deliveryDate: o.deliveryDate,
+      source: o.source,
       items: [
         for (final i in o.items)
           OrderItem(
@@ -139,6 +147,23 @@ class OrdersRepositoryImpl implements OrdersRepository {
   }
 
   /// Online only: the server checks it is not delivered or invoiced yet.
+  @override
+  Future<void> setDeliveryDate(Order order, String? date) async {
+    if (order.serverOrderId != null) {
+      await _apiService.setDeliveryDate(order.serverOrderId!, {'delivery_date': date});
+    }
+    if (order.localOrderId != null) await offlineOrderDao.setDeliveryDate(order.localOrderId!, date);
+  }
+
+  @override
+  Future<Map<String, List<String>>> deliveryDays(String today, {bool company = false}) async {
+    if (!company) return offlineOrderDao.deliveryDays(today);
+    return {
+      for (final d in (await _apiService.getDeliveryDays()) as List)
+        d['delivery_date'] as String: ((d['shops'] as String?) ?? '').split(', ').where((s) => s.isNotEmpty).toList(),
+    };
+  }
+
   @override
   Future<void> cancelOrder(int orderId, String reason) async {
     await _apiService.cancelOrder(orderId, {'reason': reason});

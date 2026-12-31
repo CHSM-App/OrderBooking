@@ -74,6 +74,16 @@ class Order {
   @JsonKey(name: 'price_list_id')
   final int? priceListId;
 
+  /// A future order's delivery day, 'YYYY-MM-DD'; null = none. Sent, and
+  /// changed later by the admin or the SO (POST api/orders/:id/delivery-date).
+  @JsonKey(name: 'delivery_date')
+  final String? deliveryDate;
+
+  /// This phone only: the local id of a shop added offline, while [shopId]
+  /// is 0 (the queue sets [shopId] once the shop syncs).
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  final String? shopLocalId;
+
   // ── From the server only ──────────────────────────────────────────────────
   /// Before discounts and tax.
   @JsonKey(includeToJson: false)
@@ -92,13 +102,17 @@ class Order {
   @JsonKey(name: 'invoice_id', includeToJson: false)
   final int? invoiceId;
 
+  /// Its invoice's total (rounded off; less for short supply), once invoiced.
+  @JsonKey(name: 'invoice_total', includeToJson: false)
+  final double? invoiceTotal;
+
   /// Paid with the order or at delivery (receipts naming it); the rest is
   /// on the shop's account as credit.
   @JsonKey(name: 'paid_amount', includeToJson: false)
   final double? paidAmount;
 
-  /// field (the app), portal (the shop's link) or quotation (Phase 8).
-  @JsonKey(includeToJson: false)
+  /// field (the app), phone (taken over a call, no visit), portal (the
+  /// shop's link) or quotation (Phase 8). Sent: phone or null (field).
   final String? source;
 
   /// Why it waits for approval, then the admin's note (Phase 9).
@@ -107,16 +121,23 @@ class Order {
 
   bool get isCancelled => status == 'cancelled';
 
+  /// What the shop owes for it: the invoice's total once invoiced (it is
+  /// rounded off, the order is not), else the order's.
+  double get payable => invoiceTotal ?? totalPrice;
+
   Order({
     this.notes,
     this.discountPct = 0,
     this.discountAmount = 0,
     this.priceListId,
+    this.deliveryDate,
+    this.shopLocalId,
     this.subtotal,
     this.discountTotal,
     this.taxAmount,
     this.cancelReason,
     this.invoiceId,
+    this.invoiceTotal,
     this.source,
     this.approvalReason,
     this.paidAmount,

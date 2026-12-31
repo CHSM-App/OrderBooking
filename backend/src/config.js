@@ -54,6 +54,20 @@ function load() {
   if (demoMobiles.some(m => !/^\d{10}$/.test(m))) problems.push('DEMO_MOBILES must be 10-digit numbers');
   if (demoMobiles.length && !/^\d{6}$/.test(env.DEMO_OTP || '')) problems.push('DEMO_OTP must be 6 digits when DEMO_MOBILES is set');
 
+  // Firebase service-account key (push): the key's JSON itself, or its file's
+  // path. Optional: without it there are no pushes.
+  let firebase = null;
+  const sa = (env.FIREBASE_SERVICE_ACCOUNT || '').trim();
+  if (sa) {
+    try {
+      firebase = JSON.parse(sa.startsWith('{') ? sa : require('fs').readFileSync(sa, 'utf8'));
+      if (!firebase.project_id || !firebase.client_email || !firebase.private_key) throw new Error();
+    } catch {
+      firebase = null;
+      problems.push('FIREBASE_SERVICE_ACCOUNT must be a Firebase service-account key: its JSON on one line, or its file path');
+    }
+  }
+
   return {
     problems,
     config: {
@@ -100,6 +114,7 @@ function load() {
       },
       // Store-review demo accounts: fixed OTP, no WhatsApp message sent.
       demo: { mobiles: demoMobiles, otp: env.DEMO_OTP },
+      firebase,
       googleMapsKey: env.GOOGLE_MAP_DIRECTIONS_API_KEY,
       sentryDsn: env.SENTRY_DSN,
       logDir: env.LOG_DIR || require('path').join(__dirname, '..', 'logs'),

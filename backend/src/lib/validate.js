@@ -73,4 +73,10 @@ function idParam(v, name = 'id') {
 
 const blankToNull = v => (isBlank(v) ? null : typeof v === 'string' ? v.trim() : v);
 
-module.exports = { str, num, int, oneOf, arr, money, lat, lng, mobile, email, clientId, id, assert, idParam, blankToNull, isBlank };
+// A name as stored: trimmed, each word's first letter capital, the rest as
+// typed ("abc traders" -> "Abc Traders", "ABC" stays). Blank -> null.
+const titleCase = v => (isBlank(v) ? null : String(v).trim().replace(/(^|\s)(\p{Ll})/gu, (_, sp, c) => sp + c.toUpperCase()));
+
+module.exports = {
+  str, num, int, oneOf, arr, money, lat, lng, mobile, email, clientId, id, assert, idParam, blankToNull, titleCase, isBlank,
+};

@@ -10,6 +10,7 @@ import 'package:order_booking_app/domain/models/auth_session.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_signUp.dart';
 import 'package:order_booking_app/screens/login_screen.dart';
 import 'package:order_booking_app/screens/otp_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
 
@@ -27,6 +28,8 @@ void main() {
   late FakeLoginRepo repo;
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
+    // Whose offline data the phone holds (completeSignIn).
+    SharedPreferences.setMockInitialValues({});
     // No device DB in widget tests: fail sqflite at once (sign-in catches it)
     // instead of a reply that lands outside the test's fake clock and hangs.
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(

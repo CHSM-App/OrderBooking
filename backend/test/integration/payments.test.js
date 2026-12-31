@@ -84,3 +84,22 @@ test('an invoice lists the payments taken for its order', async () => {
   assert.deepEqual(got.payments.map(p => [Number(p.total), p.tenders[0].mode]), [[400, 'cash']]);
   await q("UPDATE order_book.company SET invoicing_enabled = 0 WHERE company_id = 'C00001'");
 });
+
+test('the admin list by stage: to deliver, credit (not paid in full), completed (paid in full)', async () => {
+  await pay('ord-4', [{ mode: 'cash', amount: 1000 }]).expect(201);
+  const o4 = (await order('ord-4').expect(201)).body.order_id;
+  await request(app).post('/api/orders/deliver').set(bearer(emp.accessToken))
+    .send([{ order_id: o4, delivered_on: `${today()} 11:00:00` }]).expect(200);
+  const o5 = (await order('ord-5').expect(201)).body.order_id;
+  await request(app).post(`/api/orders/${o5}/cancel`).set(bearer(emp.accessToken)).send({ reason: 'shop closed' }).expect(200);
+
+  const stage = async s => (await request(app).get('/api/orders').query({ stage: s, limit: 50 })
+    .set(bearer(admin.accessToken)).expect(200)).body.map(o => o.localOrderId);
+  const [open, credit, completed] = [await stage('open'), await stage('credit'), await stage('completed')];
+  assert.ok(open.includes('ord-2') && open.includes('ord-3'), 'not delivered yet (ord-3 invoiced)');
+  assert.ok(credit.includes('ord-1'), 'delivered, 500 of 1000 paid');
+  assert.ok(completed.includes('ord-4'), 'delivered, paid in full');
+  assert.ok(!open.includes('ord-1') && !open.includes('ord-4') && !credit.includes('ord-4') && !completed.includes('ord-1'));
+  assert.ok(![...open, ...credit, ...completed].includes('ord-5'), 'cancelled: on no tab');
+  assert.equal((await request(app).get('/api/orders').query({ stage: 'paid' }).set(bearer(admin.accessToken))).status, 400);
+});

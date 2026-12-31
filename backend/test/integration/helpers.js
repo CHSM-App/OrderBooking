@@ -20,8 +20,8 @@ async function reset() {
     UPDATE order_book.orders SET invoice_id = NULL, price_list_id = NULL; UPDATE dbo.shop_details SET price_list_id = NULL, distributor_id = NULL;
     DELETE FROM order_book.dispatch_invoices; DELETE FROM order_book.dispatches; DELETE FROM order_book.schemes;
     DELETE FROM order_book.target_products; DELETE FROM order_book.targets; DELETE FROM order_book.beat_shops; DELETE FROM order_book.beats;
-    DELETE FROM order_book.notifications; DELETE FROM order_book.terms_acceptances; DELETE FROM order_book.account_deletion_requests;
-    DELETE FROM order_book.expense_claims; DELETE FROM order_book.portal_orders; DELETE FROM order_book.quotations;
+    DELETE FROM order_book.notifications; DELETE FROM order_book.push_tokens; DELETE FROM order_book.terms_acceptances; DELETE FROM order_book.account_deletion_requests;
+    DELETE FROM order_book.expense_claims; DELETE FROM order_book.daily_expenses; DELETE FROM order_book.portal_orders; DELETE FROM order_book.quotations;
     DELETE FROM order_book.van_stock_movements; DELETE FROM order_book.stock_movements; DELETE FROM order_book.stock_batches;
     DELETE FROM order_book.purchase_bill_items; DELETE FROM order_book.purchase_bills;
     DELETE FROM order_book.credit_note_items; DELETE FROM order_book.credit_notes;

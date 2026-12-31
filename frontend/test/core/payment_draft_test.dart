@@ -1,6 +1,8 @@
 // How a shop pays an order (screens/payment_sheet.dart): a Credit row takes
 // whatever is not paid and sends nothing; without one the methods must add
 // up to what is due.
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:order_booking_app/domain/models/invoice.dart';
 import 'package:order_booking_app/domain/models/ledger.dart';
@@ -78,5 +80,33 @@ void main() {
     await ModeUsage.record([TenderDraft('credit')]);
     expect(ModeUsage.sorted({'credit': 'Credit', ...tenderModes}).map((e) => e.key),
         ['upi', 'credit', 'cash', 'card', 'cheque', 'bank', 'other']);
+  });
+
+  testWidgets('the payment sheet opens paid in full by the first mode, not on Credit', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    List<Map<String, dynamic>>? sent;
+    // In a ProviderScope, as in the app: a UPI row reads the company's UPI ID.
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => sent = await showPaymentSheet(context, title: 'Pay', summary: '', due: 250, action: 'Save'),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    // The list's first mode: this phone's most used (another test here made it UPI), else Cash.
+    final first = ModeUsage.sorted(tenderModes).first;
+    expect(find.text(first.value), findsOneWidget);
+    expect(find.text('Credit'), findsNothing);
+    expect(find.text('250.00'), findsOneWidget);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(sent, [
+      {'mode': first.key, 'amount': 250.0},
+    ]);
   });
 }

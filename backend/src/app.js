@@ -93,6 +93,7 @@ app.use('/api/stock', requireRole('admin'), require('./routes/stock'));
 app.use('/api/van-stock', require('./routes/vanStock')); // admin per route; a field user reads and moves their own van
 app.use('/api/purchases', requireRole('admin'), require('./routes/purchases'));
 app.use('/api/expenses', require('./routes/expenses'));
+app.use('/api/daily-expenses', require('./routes/dailyExpenses'));
 app.use('/api', require('./routes/reports')); // /api/reports/*, /api/gst/*, /api/audit (admin, per route)
 app.use('/api/files', require('./routes/files'));
 

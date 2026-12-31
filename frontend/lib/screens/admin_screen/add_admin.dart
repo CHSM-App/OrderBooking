@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/once.dart';
 import 'package:order_booking_app/domain/models/login_details.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 
@@ -114,6 +115,7 @@ Future<void> _submit() async {
               /// Name
               TextFormField(
                 controller: _nameController,
+                textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(labelText: "Full Name"),
                 validator: (v) =>
                     v == null || v.isEmpty ? "Enter name" : null,
@@ -163,7 +165,7 @@ Future<void> _submit() async {
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton(
-                  onPressed: state.isLoading ? null : _submit,
+                  onPressed: state.isLoading ? null : () => once(_submit),
                   child: state.isLoading
                       ? const CircularProgressIndicator(color: Colors.white)
                       : Text(isEdit ? "Update Admin" : "Add Admin"),

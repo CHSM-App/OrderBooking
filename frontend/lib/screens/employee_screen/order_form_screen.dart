@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/constant.dart';
 import 'package:order_booking_app/core/money.dart';
 import 'package:order_booking_app/core/numbering.dart';
+import 'package:order_booking_app/core/once.dart';
+import 'package:order_booking_app/widgets/delivery_date.dart';
 import 'package:order_booking_app/core/schemes.dart';
 import 'package:order_booking_app/data/local/offline_invoice_dao.dart';
 import 'package:order_booking_app/domain/models/invoice.dart';
@@ -14,12 +16,14 @@ import 'package:order_booking_app/domain/models/order_item.dart';
 import 'package:order_booking_app/domain/models/price_list.dart';
 import 'package:order_booking_app/domain/models/shop_details.dart';
 import 'package:order_booking_app/domain/models/visite.dart';
+import 'package:order_booking_app/presentation/controllers/sync_controller.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/screens/employee_screen/main_navigation_screen.dart';
 import 'package:order_booking_app/screens/quotations_screen.dart';
 import 'package:order_booking_app/screens/payment_sheet.dart';
 import 'package:order_booking_app/domain/models/ledger.dart';
 import 'package:order_booking_app/core/network/api_exception.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 class _AppColors {
@@ -162,9 +166,11 @@ class _TempOrderItem {
 
 class OrderFormScreen extends ConsumerStatefulWidget {
   final ShopDetails shop;
-  final VisitPayload visit;
+  /// The visit at the shop; null for an order taken over a call (booked
+  /// only, source 'phone', no visit recorded).
+  final VisitPayload? visit;
 
-  const OrderFormScreen({Key? key, required this.shop, required this.visit})
+  const OrderFormScreen({Key? key, required this.shop, this.visit})
       : super(key: key);
 
   @override
@@ -173,7 +179,6 @@ class OrderFormScreen extends ConsumerStatefulWidget {
 
 class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   final TextEditingController _searchController = TextEditingController();
-  late VisitPayload _visit;
 
   /// The count box of each product row built so far.
   final Map<String, TextEditingController> _counts = {};
@@ -182,6 +187,9 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   final Map<String, _TempOrderItem> _orderItems = {};
   List<_ProductVariant> _allVariants = [];
   List<_ProductVariant> _filteredVariants = [];
+  /// The list [_allVariants] was built from. The form opens on the last copy
+  /// and its refresh (stock, e.g. a van loaded since) replaces it.
+  List<Product>? _catalogue;
 
   /// Products (type counts) or This sale (pieces, price, what is given now).
   bool _showProductList = true;
@@ -190,6 +198,8 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   final _orderDiscountController = TextEditingController();
   bool _orderDiscountIsPct = true;
   final _notesController = TextEditingController();
+  /// A future order's delivery day ('YYYY-MM-DD'); null = none.
+  String? _deliveryDate;
   /// The shop's balance from the server; null offline or without a credit limit.
   double? _balance;
   /// The shop's orders still to deliver (items held at earlier visits),
@@ -204,7 +214,6 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   @override
   void initState() {
     super.initState();
-    _visit = widget.visit;
     Future.microtask(() {
       ref.read(productViewModelProvider.notifier).fetchProductList(
             ref.read(adminloginViewModelProvider).companyId ?? '',
@@ -222,7 +231,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
             );
       }
       // Items held for this shop at earlier visits (from the phone: offline too).
-      if (ref.read(settingsProvider).vanSalesEnabled && shopId != 0) {
+      if (_vanSales && shopId != 0) {
         ref.read(ordersViewModelProvider.notifier).openOrdersForShop(shopId).then(
               (o) => mounted ? setState(() => _held = o) : null,
               onError: (_) {},
@@ -239,7 +248,8 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   /// Staff may not edit prices (company setting): list prices, no discounts.
   bool get _fixedPrice => !ref.read(settingsProvider).staffCanEditPrice;
 
-  bool get _vanSales => ref.read(settingsProvider).vanSalesEnabled;
+  /// Selling from the van: at the shop only. A call is booked for later.
+  bool get _vanSales => widget.visit != null && ref.read(settingsProvider).vanSalesEnabled;
 
   /// What the form totals: what is given now on a van sale, else everything.
   _Part get _shown => _vanSales ? _Part.now : _Part.all;
@@ -410,15 +420,15 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
   }
 
   void _filterVariants(String query) {
-    setState(() {
-      _filteredVariants = query.isEmpty
-          ? _allVariants
-          : _allVariants
-              .where((v) =>
-                  v.displayLabel.toLowerCase().contains(query.toLowerCase()))
-              .toList();
-    });
+    setState(() => _filteredVariants = _matching(query));
   }
+
+  List<_ProductVariant> _matching(String query) => query.isEmpty
+      ? _allVariants
+      : _allVariants
+          .where((v) =>
+              v.displayLabel.toLowerCase().contains(query.toLowerCase()))
+          .toList();
 
   void _removeItem(String key) {
     setState(() {
@@ -613,6 +623,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
               looseQty: m.looseQty,
               qtyPerBox: give[i].variant.quantityPerBox,
               price: m.price.toDouble(),
+              listPrice: give[i].listPrice,
               discountAmount: toRupees(priced.lines[i].lineDiscount + priced.lines[i].orderDiscount),
               taxRate: settings.gstEnabled ? give[i].variant.product.taxRate : null,
               hsnCode: settings.gstEnabled ? give[i].variant.product.hsnCode : null,
@@ -631,6 +642,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
             looseQty: 0,
             qtyPerBox: f.qtyPerBox,
             price: 0,
+            listPrice: _variantOf(f) == null ? null : _listPriceFor(_variantOf(f)!),
             discountAmount: 0,
             taxRate: settings.gstEnabled ? _variantOf(f)?.product.taxRate : null,
             hsnCode: settings.gstEnabled ? _variantOf(f)?.product.hsnCode : null,
@@ -701,6 +713,8 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
       shopNamep: widget.shop.shopName,
       employeeId: ref.read(adminloginViewModelProvider).userId,
       shopId: widget.shop.shopId ?? 0,
+      // Added offline, not synced yet: the queue sets shopId once it is.
+      shopLocalId: (widget.shop.shopId ?? 0) == 0 ? widget.shop.localId : null,
       orderDate: DateTime.now().toLocal().toIso8601String(),
       items: [
         for (var i = 0; i < lines.length; i++)
@@ -733,46 +747,65 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
       discountPct: fixed || !_orderDiscountIsPct ? 0 : orderDiscount,
       discountAmount: fixed || _orderDiscountIsPct || part == _Part.held ? 0 : orderDiscount,
       priceListId: _priceListId,
+      deliveryDate: _deliveryDate,
       notes: notes == null || notes.isEmpty ? null : notes,
+      source: widget.visit == null ? 'phone' : null,
     );
   }
 
+  Future<void> _pickDeliveryDate() async {
+    final picked = await pickDeliveryDate(context, _deliveryDate);
+    if (picked != null) setState(() => _deliveryDate = picked);
+  }
+
   /// Books the order for delivery later (Book only / Submit order), with
-  /// whatever the shop pays now.
+  /// whatever the shop pays now as an advance (the rest is due on delivery).
+  /// It needs a delivery date.
   Future<void> _submitOrder() async {
     if (!_linesOk()) return;
-    final order = _orderOf(_Part.all, notes: _notesController.text.trim());
+    if (_deliveryDate == null) await _pickDeliveryDate();
+    if (_deliveryDate == null || !mounted) return;
+    var order = _orderOf(_Part.all, notes: _notesController.text.trim());
     final n = order.items.length;
+    final date = ValueNotifier(_deliveryDate!);
     final tenders = await showPaymentSheet(
       context,
       title: 'Book order for ${widget.shop.shopName ?? 'the shop'}',
-      summary: 'Order ₹${order.totalPrice.toStringAsFixed(2)} · $n item${n == 1 ? '' : 's'}, delivered later',
+      summary: 'Order ₹${order.totalPrice.toStringAsFixed(2)} · $n item${n == 1 ? '' : 's'}',
       due: order.totalPrice,
       action: 'Book order',
+      advance: true,
+      deliveryDate: date,
     );
     if (tenders == null || !mounted) return;
+    // The date may have been changed on the sheet.
+    setState(() => _deliveryDate = date.value);
+    order = _orderOf(_Part.all, notes: _notesController.text.trim());
     if (await _record(tenders, order.localOrderId!) == null) return;
     await ref.read(ordersViewModelProvider.notifier).addOrderLineItem(order);
+    if (order.deliveryDate != null) await rescheduleDeliveryReminders(ref.read, admin: false);
     await _finish(order.totalPrice);
   }
 
   /// Closes the visit, says what was saved and goes back to the shops for
   /// the next one.
   Future<void> _finish(double total, {String? invoiceNo}) async {
-    final now = DateTime.now().toLocal().toIso8601String();
-    _visit = VisitPayload(
-      localId: _visit.localId,
-      shopId: _visit.shopId,
-      employeeId: _visit.employeeId,
-      lat: _visit.lat,
-      lng: _visit.lng,
-      accuracy: _visit.accuracy,
-      capturedAt: _visit.capturedAt,
-      punchIn: _visit.capturedAt!.toIso8601String(),
-      punchOut: now,
-    );
-
-    await ref.read(visitViewModelProvider.notifier).addVisit(_visit);
+    final visit = widget.visit;
+    // A call has no visit to close.
+    if (visit != null) {
+      await ref.read(visitViewModelProvider.notifier).addVisit(VisitPayload(
+        localId: visit.localId,
+        shopId: visit.shopId,
+        shopLocalId: visit.shopLocalId,
+        employeeId: visit.employeeId,
+        lat: visit.lat,
+        lng: visit.lng,
+        accuracy: visit.accuracy,
+        capturedAt: visit.capturedAt,
+        punchIn: visit.capturedAt!.toIso8601String(),
+        punchOut: DateTime.now().toLocal().toIso8601String(),
+      ));
+    }
     await ref.read(ordersViewModelProvider.notifier).countTodayOrders();
 
     if (!mounted) return;
@@ -837,11 +870,18 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
             onPressed: () => Navigator.maybePop(context),
           ),
           title: Text(
-            widget.shop.shopName ?? 'New sale',
+            '${widget.shop.shopName ?? 'New sale'}${widget.visit == null ? ' · By call' : ''}',
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(color: _AppColors.textDark, fontSize: 18, fontWeight: FontWeight.w600),
           ),
           actions: [
+            // An order by call: ring the shop from here.
+            if (widget.visit == null && (widget.shop.mobileNo ?? '').isNotEmpty)
+              IconButton(
+                tooltip: 'Call the shop',
+                icon: const Icon(Icons.call_outlined, color: _AppColors.textDark),
+                onPressed: () => launchUrl(Uri(scheme: 'tel', path: widget.shop.mobileNo)),
+              ),
             if (showUnfinishedFeatures)
               IconButton(
                 tooltip: 'Save as quotation',
@@ -876,9 +916,10 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
             ? const _Loader()
             : state.productList!.when(
                 data: (products) {
-                  if (_allVariants.isEmpty) {
+                  if (!identical(products, _catalogue)) {
+                    _catalogue = products;
                     _allVariants = _buildVariants(products);
-                    _filteredVariants = _allVariants;
+                    _filteredVariants = _matching(_searchController.text);
                   }
                   final priced = _priced(_shown);
                   return Column(children: [
@@ -1095,6 +1136,22 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
               isDense: true,
             ),
           ),
+          // A future order: the day to deliver (a 9 am reminder that day).
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            leading: const Icon(Icons.event_outlined, color: _AppColors.orange),
+            title: Text(_deliveryDate == null ? 'Delivery date' : 'Deliver on ${deliveryDateLabel(_deliveryDate!)}',
+                style: const TextStyle(fontSize: 13, color: _AppColors.textDark)),
+            trailing: _deliveryDate == null
+                ? const Icon(Icons.chevron_right, color: _AppColors.iconGray)
+                : IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    tooltip: 'No delivery date',
+                    onPressed: () => setState(() => _deliveryDate = null),
+                  ),
+            onTap: _pickDeliveryDate,
+          ),
           _buildSummary(priced),
         ],
       ),
@@ -1201,6 +1258,12 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
     final van = _vanSales;
     final count = _lines.length;
     final empty = count == 0;
+    var boxes = 0, pieces = 0;
+    for (final i in _linesOf(_shown)) {
+      final m = i.toMoneyLine(fixedPrice: false, part: _shown);
+      boxes += m.quantity;
+      pieces += m.looseQty;
+    }
     final total = van ? priced.total + roundOff(priced.total, ref.read(settingsProvider).roundOffEnabled) : priced.total;
     final held = van ? _linesOf(_Part.held) : const <_TempOrderItem>[];
     const buttonText = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
@@ -1220,7 +1283,8 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('$count item${count == 1 ? '' : 's'}', style: const TextStyle(fontSize: 12, color: _AppColors.textGray)),
+                  Text('$count item${count == 1 ? '' : 's'} · Qty $boxes${pieces > 0 ? ' + $pieces pcs' : ''}',
+                      style: const TextStyle(fontSize: 12, color: _AppColors.textGray)),
                   Text(
                     '₹${toRupees(total).toStringAsFixed(2)}',
                     style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: _AppColors.textDark),
@@ -1235,7 +1299,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
             // Held items added from the banner are booked already: no Book only.
             if (van && _closing.isEmpty) ...[
               OutlinedButton(
-                onPressed: empty ? null : _submitOrder,
+                onPressed: empty ? null : () => once(_submitOrder),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: _AppColors.orange,
                   side: const BorderSide(color: _AppColors.orange),
@@ -1249,7 +1313,7 @@ class _OrderFormScreenState extends ConsumerState<OrderFormScreen> {
             ],
             Expanded(
               child: ElevatedButton(
-                onPressed: empty ? null : (van ? _deliver : _submitOrder),
+                onPressed: empty ? null : () => once(van ? _deliver : _submitOrder),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _AppColors.orange,
                   foregroundColor: Colors.white,
@@ -1642,6 +1706,8 @@ class _CompactInputField extends StatelessWidget {
       keyboardType: keyboardType,
       inputFormatters: inputFormatters,
       onChanged: onChanged,
+      // A tap selects the value, so typing replaces it (no backspacing).
+      onTap: () => controller.selection = TextSelection(baseOffset: 0, extentOffset: controller.text.length),
       textAlign: TextAlign.center,
       style: const TextStyle(fontSize: 13, color: _AppColors.textDark),
       decoration: InputDecoration(

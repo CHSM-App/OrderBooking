@@ -101,6 +101,28 @@ router.post('/', requireRole('admin'), async (req, res) => {
 // client_invoice_id. The number comes from the device's series.
 router.post('/van', requireField, async (req, res) => {
   const b = req.body;
+  // With order_id: the SO's own booked order, invoiced from its lines at delivery.
+  if (b.order_id != null) {
+    v.assert(
+      v.clientId(b.client_invoice_id, 'client_invoice_id', { required: true }),
+      v.str(b.invoice_no, 'invoice_no', { required: true, max: 16 }),
+      v.str(b.invoice_date, 'invoice_date', { required: true, ...DATE }),
+      v.str(b.device_id, 'device_id', { max: 64 }),
+      v.id(b.order_id, 'order_id', { required: true }),
+      v.money(b.client_total, 'client_total'),
+    );
+    const ageDays = (Date.now() - Date.parse(`${b.invoice_date}T00:00:00+05:30`)) / 864e5;
+    v.assert((ageDays > 31 || ageDays < -1) && 'invoice_date must be within the last 30 days');
+    const r = await invoices.createVanFromOrder(req.user, {
+      client_invoice_id: b.client_invoice_id, invoice_no: b.invoice_no, invoice_date: b.invoice_date,
+      device_id: v.blankToNull(b.device_id), order_id: Number(b.order_id),
+      client_total: v.isBlank(b.client_total) ? null : Number(b.client_total),
+    });
+    return res.status(r.created ? 201 : 200).json({
+      success: true, invoice_id: r.invoiceId, total: r.total, total_mismatch: r.totalMismatch,
+      message: r.created ? 'Invoice saved' : 'Invoice already saved',
+    });
+  }
   const items = b.items;
   v.assert(
     v.clientId(b.client_invoice_id, 'client_invoice_id', { required: true }),

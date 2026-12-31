@@ -53,6 +53,9 @@ class OrderUsecase {
       ordersRepository.markDeliveredNow(orderIds);
 
   Future<void> cancelOrder(int orderId, String reason) => ordersRepository.cancelOrder(orderId, reason);
+  Future<void> setDeliveryDate(Order order, String? date) => ordersRepository.setDeliveryDate(order, date);
+  Future<Map<String, List<String>>> deliveryDays(String today, {bool company = false}) =>
+      ordersRepository.deliveryDays(today, company: company);
 
   Future<List<Order>> openOrdersForShop(int shopId) => ordersRepository.openOrdersForShop(shopId);
 

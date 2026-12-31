@@ -9,6 +9,7 @@ part of 'visite.dart';
 VisitPayload _$VisitPayloadFromJson(Map<String, dynamic> json) => VisitPayload(
   localId: json['localId'] as String?,
   shopId: (json['shop_id'] as num?)?.toInt(),
+  shopLocalId: json['shop_local_id'] as String?,
   lat: (json['lat'] as num?)?.toDouble(),
   lng: (json['lng'] as num?)?.toDouble(),
   punchIn: json['punch_in'] as String,
@@ -30,6 +31,7 @@ Map<String, dynamic> _$VisitPayloadToJson(VisitPayload instance) =>
     <String, dynamic>{
       'localId': instance.localId,
       'shop_id': instance.shopId,
+      'shop_local_id': instance.shopLocalId,
       'lat': instance.lat,
       'lng': instance.lng,
       'punch_in': instance.punchIn,

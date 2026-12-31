@@ -103,7 +103,7 @@ class ThermalPdf {
                     if (i.isFree) pw.Text(i.freeLabel, style: r.style(r.small, bold: true)),
                   ]),
                   r.cell(i.quantityLabel.replaceAll(' + ', '\n+')),
-                  r.cell(i.isFree ? 'FREE' : _amt(i.price), bold: i.isFree),
+                  r.cell(i.rate == null ? 'FREE' : _amt(i.rate!), bold: i.rate == null),
                   if (gstCol) r.cell(_rate(i.taxRate)),
                   r.cell(_amt(i.totalPrice)),
                 ],

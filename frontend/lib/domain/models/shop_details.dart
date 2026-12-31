@@ -57,6 +57,10 @@ class ShopDetails {
   @JsonKey(name: 'is_deleted')
   final bool? isDeleted;
 
+  /// This phone's copy only: why the server refused the queued shop.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  final String? syncError;
+
   @JsonKey(name: 'type')
   final int? type;
 
@@ -113,6 +117,7 @@ class ShopDetails {
     this.openingBalanceDate,
     this.isDeleted,
     this.syncAction,
+    this.syncError,
     this.localId,
     this.shopId,
     this.shopName,

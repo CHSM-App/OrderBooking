@@ -283,12 +283,8 @@ class _DispatchDetailScreenState extends ConsumerState<DispatchDetailScreen> {
         if ((int.tryParse(e.value.$1.text) ?? 0) + (int.tryParse(e.value.$2.text) ?? 0) > 0)
           {'invoice_item_id': e.key, 'quantity': int.tryParse(e.value.$1.text) ?? 0, 'loose_qty': int.tryParse(e.value.$2.text) ?? 0},
     ];
+    // No dispose(): the dialog still rebuilds its fields while animating out.
     final text = note.text.trim();
-    note.dispose();
-    for (final c in back.values) {
-      c.$1.dispose();
-      c.$2.dispose();
-    }
     if (ok != true || !mounted) return;
     if (status == 'partial' && returns.isEmpty) return _say(context, 'Enter what came back.', bad: true);
     final here = await _here();

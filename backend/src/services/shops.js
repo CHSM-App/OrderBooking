@@ -99,14 +99,20 @@ async function assertDistributor(pool, companyId, shopId, distributorId) {
   if (stype === 2) throw badRequest('A distributor is not supplied by another distributor here.');
 }
 
-// Admin edit (PUT /api/shops/:id): replaces the editable fields.
+// Edit (PUT /api/shops/:id): replaces the editable fields.
 // distributor_id left out keeps its value (older apps do not send it).
-async function update(user, shopId, b) {
+// admin false (field staff): a shop of their outlet type, and region, price
+// list, distributor and credit keep what the admin set.
+async function update(user, shopId, b, { admin = true } = {}) {
   const pool = await getPool();
-  if (b.distributor_id) await assertDistributor(pool, user.company_id, shopId, b.distributor_id);
-  if (b.region_id) await assertOwned(pool, 'region', b.region_id, user.company_id, 'region');
-  if (b.price_list_id) await priceLists.assertActive(pool, user.company_id, b.price_list_id);
-  const r = await billingInputs(pool.request(), b)
+  if (admin) {
+    if (b.distributor_id) await assertDistributor(pool, user.company_id, shopId, b.distributor_id);
+    if (b.region_id) await assertOwned(pool, 'region', b.region_id, user.company_id, 'region');
+    if (b.price_list_id) await priceLists.assertActive(pool, user.company_id, b.price_list_id);
+  } else {
+    await assertShopFor(pool, user, shopId);
+  }
+  const r = await billingInputs(pool.request(), b).input('admin', sql.Bit, admin ? 1 : 0)
     .input('id', sql.Int, shopId).input('cid', sql.NVarChar(30), user.company_id)
     .input('list', sql.Int, b.price_list_id ?? null)
     .input('name', sql.NVarChar(50), b.shop_name).input('owner', sql.NVarChar(50), b.owner_name)
@@ -114,10 +120,14 @@ async function update(user, shopId, b) {
     .input('email', sql.NVarChar(50), b.email).input('region', sql.Int, b.region_id)
     .input('distSet', sql.Bit, b.distributor_id !== undefined).input('dist', sql.Int, b.distributor_id ?? null)
     .query(`UPDATE dbo.shop_details SET shop_name = @name, owner_name = @owner, address = @addr, mobile_no = @m,
-              email = @email, region_id = @region, gstin = @gstin, state_code = @state, pincode = @pin,
-              credit_limit = @limit, opening_balance = @ob, opening_balance_date = @obd, price_list_id = @list,
+              email = @email, gstin = @gstin, state_code = @state, pincode = @pin,
               whatsapp_no = @wa, fssai_no = @fssai, licence_no = @lic,
-              distributor_id = CASE WHEN @distSet = 1 THEN @dist ELSE distributor_id END
+              region_id = CASE WHEN @admin = 1 THEN @region ELSE region_id END,
+              credit_limit = CASE WHEN @admin = 1 THEN @limit ELSE credit_limit END,
+              opening_balance = CASE WHEN @admin = 1 THEN @ob ELSE opening_balance END,
+              opening_balance_date = CASE WHEN @admin = 1 THEN @obd ELSE opening_balance_date END,
+              price_list_id = CASE WHEN @admin = 1 THEN @list ELSE price_list_id END,
+              distributor_id = CASE WHEN @admin = 1 AND @distSet = 1 THEN @dist ELSE distributor_id END
             WHERE shop_id = @id AND company_id = @cid AND active_status = 0`);
   if (r.rowsAffected[0] !== 1) throw notFound('Shop not found');
   await audit(user, 'shop.update', { entityId: shopId, label: b.shop_name, newValues: b });

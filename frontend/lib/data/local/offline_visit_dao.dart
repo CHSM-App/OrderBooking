@@ -30,6 +30,17 @@ class OfflineVisitDao {
     );
   }
 
+  /// A run cut short (offline, app closed) left rows 'syncing': back in the queue.
+  Future<void> requeueSyncing() async {
+    final db = await AppDatabase.database;
+    await db.update('offline_visits', {'status': 'pending'}, where: 'status = ?', whereArgs: ['syncing']);
+  }
+
+  Future<void> markPending(int id) async {
+    final db = await AppDatabase.database;
+    await db.update('offline_visits', {'status': 'pending'}, where: 'id = ?', whereArgs: [id]);
+  }
+
   Future<void> markSyncing(int id) async {
     final db = await AppDatabase.database;
     await db.update(

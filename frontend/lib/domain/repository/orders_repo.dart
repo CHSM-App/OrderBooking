@@ -27,6 +27,13 @@ abstract class OrdersRepository {
   /// Online only; the server refuses a delivered or invoiced order.
   Future<void> cancelOrder(int orderId, String reason);
 
+  /// A queued order changes on the phone (sent with it); a synced one online, then here.
+  Future<void> setDeliveryDate(Order order, String? date);
+
+  /// Open orders to deliver from [today]: day -> shop names. [company]: the
+  /// admin's, from the server; else this phone's own orders (offline too).
+  Future<Map<String, List<String>>> deliveryDays(String today, {bool company = false});
+
   /// The shop's orders still to deliver, from the device (works offline).
   Future<List<Order>> openOrdersForShop(int shopId);
 

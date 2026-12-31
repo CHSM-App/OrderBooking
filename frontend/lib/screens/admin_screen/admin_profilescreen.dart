@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:order_booking_app/widgets/sync_gate.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/core/constant.dart';
@@ -898,7 +899,10 @@ class _AdminProfilePageState extends ConsumerState<AdminProfilePage> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: InkWell(
-        onTap: () => _showLogoutDialog(context),
+        // Field work queues van sales and payments: none may be left unsent.
+        onTap: () async {
+          if (await syncedBefore(context, ref, 'log out') && context.mounted) _showLogoutDialog(context);
+        },
         borderRadius: BorderRadius.circular(12),
         child: Container(
           padding: const EdgeInsets.all(16),

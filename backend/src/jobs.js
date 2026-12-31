@@ -4,7 +4,8 @@
 const cron = require('node-cron');
 const { logger } = require('./logger');
 const attendance = require('./services/attendance');
-const { getPool } = require('./db');
+const { sql, getPool } = require('./db');
+const { nowIst } = require('./lib/dates');
 const { notify } = require('./lib/notify');
 
 function start() {
@@ -58,6 +59,15 @@ function start() {
     }
   }, { timezone: 'Asia/Kolkata' });
 
+  // 09:00: today's deliveries, pushed to each SO and the admins.
+  cron.schedule('0 9 * * *', async () => {
+    try {
+      await deliveriesToday();
+    } catch (err) {
+      logger.error({ err }, 'deliveries-today reminder failed');
+    }
+  }, { timezone: 'Asia/Kolkata' });
+
   // Housekeeping: expired refresh tokens, stale OTP rows, old tracking pings.
   cron.schedule('15 3 * * *', async () => {
     try {
@@ -73,4 +83,21 @@ function start() {
   }, { timezone: 'Asia/Kolkata' });
 }
 
-module.exports = { start };
+// 09:00: open orders to deliver today (IST), as an inbox row and a push. Each
+// SO gets their own; the company's admins get the company's.
+async function deliveriesToday() {
+  const pool = await getPool();
+  const r = await pool.request().input('today', sql.Date, nowIst().toISOString().slice(0, 10)).query(`
+    SELECT o.company_id, o.employee_id, GROUPING(o.employee_id) AS company_wide, COUNT(*) AS n,
+           STRING_AGG(CAST(ISNULL(s.shop_name, N'') AS NVARCHAR(MAX)), N', ') AS shops
+    FROM order_book.orders o LEFT JOIN dbo.shop_details s ON s.shop_id = o.shop_id
+    WHERE o.delivery_date = @today AND o.cancelled_at IS NULL AND ISNULL(o.is_delivered, 0) = 0
+    GROUP BY GROUPING SETS ((o.company_id), (o.company_id, o.employee_id))`);
+  for (const d of r.recordset) {
+    if (!d.company_wide && !d.employee_id) continue;
+    await notify({ company_id: d.company_id, to: d.company_wide ? 'admin' : { kind: 'employee', id: d.employee_id },
+      type: 'delivery.today', title: `${d.n} deliver${d.n === 1 ? 'y' : 'ies'} today`, body: d.shops });
+  }
+}
+
+module.exports = { start, deliveriesToday };

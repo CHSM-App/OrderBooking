@@ -1,3 +1,4 @@
+import 'package:order_booking_app/core/text.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -65,6 +66,7 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
 
   // ✅ Only store the selected regionId, not the Region object
   bool _isSaving = false;
+  bool _sameWhatsapp = false; // WhatsApp on the calling number
 
   File? _selfieFile;
   String? _selfieFileName;
@@ -100,6 +102,7 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
       _ownerNameController.text = shop.ownerName ?? '';
       _phoneController.text = shop.mobileNo ?? '';
       _whatsappController.text = shop.whatsappNo ?? '';
+      _sameWhatsapp = shop.whatsappNo != null && shop.whatsappNo == shop.mobileNo;
       _fssaiController.text = shop.fssaiNo ?? '';
       _licenceController.text = shop.licenceNo ?? '';
       _existingSelfiePath = shop.shopSelfie;
@@ -140,8 +143,8 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
     final selfiePath = _selfieFile?.path ?? _existingSelfiePath;
     String? blankToNull(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
 
-    final shopName = _capitalizeFirst(_shopNameController.text);
-    final ownerName = _capitalizeFirst(_ownerNameController.text);
+    final shopName = titleCase(_shopNameController.text);
+    final ownerName = titleCase(_ownerNameController.text);
     final shop = ShopDetails(
       localId: const Uuid().v4(),
       shopName: shopName,
@@ -160,17 +163,14 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
       // The server checks the GSTIN's checksum and takes the state from it.
       pincode: _pincodeController.text.trim().isEmpty ? null : _pincodeController.text.trim(),
       gstin: _gstinController.text.trim().isEmpty ? null : _gstinController.text.trim().toUpperCase(),
-      whatsappNo: blankToNull(_whatsappController),
+      whatsappNo: blankToNull(_sameWhatsapp ? _phoneController : _whatsappController),
       fssaiNo: blankToNull(_fssaiController),
       licenceNo: blankToNull(_licenceController),
     );
 
     try {
-      if (widget.initialShop == null) {
-        await ref.read(shopViewModelProvider.notifier).addShop(shop);
-      } else {
-        // await ref.read(shopViewModelProvider.notifier).updateShop(shop);
-      }
+      // Edits go through AdminShopEditScreen (admin: false for field staff).
+      if (widget.initialShop == null) await ref.read(shopViewModelProvider.notifier).addShop(shop);
       final state = ref.read(shopViewModelProvider);
       if (!mounted) return;
 
@@ -379,11 +379,6 @@ class _AddShopScreenState extends ConsumerState<AddShopScreen> {
     );
   }
 
-  String _capitalizeFirst(String input) {
-    final trimmed = input.trim();
-    if (trimmed.isEmpty) return trimmed;
-    return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
-  }
 
   void _showErrorSnackbar(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -701,14 +696,24 @@ Future<void> _pickSelfieFromCamera() async {
                           keyboardType: TextInputType.number,
                           maxLength: 10,
                         ),
-                        const SizedBox(height: 14),
-                        _buildTextField(
-                          controller: _whatsappController,
-                          label: "WhatsApp Number",
-                          keyboardType: TextInputType.number,
-                          maxLength: 10,
-                          optionalCheck: (v) => v.length < 10 ? "Enter valid WhatsApp number" : null,
+                        CheckboxListTile(
+                          value: _sameWhatsapp,
+                          onChanged: (v) => setState(() => _sameWhatsapp = v ?? false),
+                          title: const Text("Same number on WhatsApp"),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
                         ),
+                        if (!_sameWhatsapp) ...[
+                          const SizedBox(height: 6),
+                          _buildTextField(
+                            controller: _whatsappController,
+                            label: "WhatsApp Number",
+                            keyboardType: TextInputType.number,
+                            maxLength: 10,
+                            optionalCheck: (v) => v.length < 10 ? "Enter valid WhatsApp number" : null,
+                          ),
+                        ],
                         // const SizedBox(height: 10),
                         // Align(
                         //   alignment: Alignment.centerRight,
@@ -985,11 +990,16 @@ Future<void> _pickSelfieFromCamera() async {
       maxLines: maxLines,
       keyboardType: keyboardType,
       maxLength: maxLength,
-      textCapitalization: label == "GSTIN" ? TextCapitalization.characters : TextCapitalization.none,
+      textCapitalization: label == "GSTIN"
+          ? TextCapitalization.characters
+          : label.endsWith(" Name")
+              ? TextCapitalization.words
+              : TextCapitalization.none,
+      // Phones are 10 digits; an FSSAI licence is 14.
       inputFormatters: label == "Calling Number" || label == "WhatsApp Number" || label == "FSSAI Number"
           ? [
               FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(10),
+              LengthLimitingTextInputFormatter(label == "FSSAI Number" ? 14 : 10),
             ]
           : null,
       validator: (value) {

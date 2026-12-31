@@ -1,3 +1,5 @@
+import 'package:order_booking_app/core/once.dart';
+import 'package:order_booking_app/core/text.dart';
 import 'dart:io';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:file_picker/file_picker.dart';
@@ -648,7 +650,7 @@ class _AddEmployeeFormState extends ConsumerState<AddEmployeeForm> {
 
     if (!_formKey.currentState!.validate()) return;
     _formKey.currentState!.save();
-    name = _capitalizeFirst(name);
+    name = titleCase(name);
     mobile = mobileController.text.trim();
 
     final employeeToSave = widget.isEdit
@@ -711,11 +713,6 @@ class _AddEmployeeFormState extends ConsumerState<AddEmployeeForm> {
     }
   }
 
-  String _capitalizeFirst(String input) {
-    final trimmed = input.trim();
-    if (trimmed.isEmpty) return trimmed;
-    return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1320,7 +1317,7 @@ class _AddEmployeeFormState extends ConsumerState<AddEmployeeForm> {
                 child: ElevatedButton(
                   onPressed: employeeState.isPhoneNoExists == true
                       ? null
-                      : submitForm,
+                      : () => once(submitForm),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: MinimalTheme.primaryOrange,
                     foregroundColor: Colors.white,
@@ -1400,6 +1397,7 @@ class _AddEmployeeFormState extends ConsumerState<AddEmployeeForm> {
             child: TextFormField(
               controller: controller,
               keyboardType: keyboard,
+              textCapitalization: label.endsWith('Name') ? TextCapitalization.words : TextCapitalization.none,
               maxLines: maxLines,
               maxLength: maxLength,
               inputFormatters: formatter != null ? [formatter] : null,

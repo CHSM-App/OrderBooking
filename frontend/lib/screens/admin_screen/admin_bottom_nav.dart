@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:order_booking_app/core/network/dio_provider.dart';
+import 'package:order_booking_app/presentation/controllers/sync_controller.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_notifications.dart';
 import 'package:order_booking_app/screens/admin_screen/admin_catalog_page.dart';
@@ -27,7 +28,10 @@ class AdminDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
-  int _selectedIndex = 0;
+  // Tabs as opened, Home first: back walks them back to Home, and opening Home
+  // starts over, so back on Home always leaves the app.
+  final List<int> _tabs = [0];
+  int get _selectedIndex => _tabs.last;
   int _ordersFilterRequestId = 0;
   OrdersFilterType? _ordersInitialFilter;
   int? _ordersInitialOrderType;
@@ -55,6 +59,9 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       final notifier = ref.read(adminloginViewModelProvider.notifier);
       // The profile is already loaded: every way in (splash, sign-in, field mode) loads it first.
       ref.read(settingsProvider.notifier).load(ref.read(adminloginViewModelProvider).companyId ?? '');
+
+      // The company's 9 am "deliveries today" reminders on this phone.
+      rescheduleDeliveryReminders(ref.read, admin: true);
 
       final mobileNo = ref.read(adminloginViewModelProvider).mobileNo;
       if (mobileNo != null && mobileNo.isNotEmpty) {
@@ -100,7 +107,12 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         _ordersInitialOrderType = 2;
         _ordersFilterRequestId++;
       }
-      _selectedIndex = index;
+      if (index == 0) {
+        _tabs.clear();
+      } else {
+        _tabs.remove(index);
+      }
+      _tabs.add(index);
     });
   }
 
@@ -119,13 +131,12 @@ final adminName = ref.watch(
     // Admin brand color
     const Color adminColor = Color(0xFFF57C00);
 
-    return WillPopScope(
-      onWillPop: () async {
-        if (_selectedIndex != 0) {
-          setState(() => _selectedIndex = 0);
-          return false;
-        }
-        return true;
+    // PopScope, not WillPopScope: Android 16's predictive back closes the app
+    // without asking a WillPopScope on the first page.
+    return PopScope(
+      canPop: _tabs.length == 1,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _tabs.length > 1) setState(() => _tabs.removeLast());
       },
       child: Scaffold(
       // ================= APP BAR =================

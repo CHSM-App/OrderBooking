@@ -25,7 +25,7 @@ function staffBody(b) {
     v.str(b.designation, 'designation', { max: 50 }),
     v.mobile(b.mobile, 'mobile'),
   );
-  return { staff_name: b.staff_name.trim(), designation: v.blankToNull(b.designation), mobile: v.blankToNull(b.mobile) };
+  return { staff_name: v.titleCase(b.staff_name), designation: v.blankToNull(b.designation), mobile: v.blankToNull(b.mobile) };
 }
 
 // Query: date (default today) -> { date, rows: [{ staff_id, staff_name, designation, mobile, active, status }] }.

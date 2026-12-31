@@ -7,12 +7,14 @@ import 'package:order_booking_app/presentation/viewModels/orders_viewmodel.dart'
 import 'package:order_booking_app/presentation/viewModels/shop_visit.dart';
 import 'package:order_booking_app/screens/employee_screen/add_shop_screen.dart';
 import 'package:order_booking_app/screens/employee_screen/attendence.dart';
+import 'package:order_booking_app/screens/daily_expenses_screen.dart';
 import 'package:order_booking_app/screens/employee_screen/expenses_screen.dart';
 import 'package:order_booking_app/screens/shop_account.dart';
 import 'package:order_booking_app/screens/admin_screen/distribution_screens.dart';
 import 'package:order_booking_app/screens/admin_screen/invoices_screen.dart';
 import 'package:order_booking_app/screens/admin_screen/stock_screens.dart';
 import 'package:order_booking_app/screens/dispatch_screens.dart';
+import 'package:order_booking_app/screens/field_mode.dart';
 import 'package:order_booking_app/screens/quick_actions.dart';
 import 'package:order_booking_app/screens/quotations_screen.dart';
 
@@ -244,6 +246,10 @@ class _HomePageState extends ConsumerState<HomePage>
     }
 
     return QuickActionsGrid(accent: const Color(0xFF7C6FDC), actions: [
+      // The owner doing field work: back to the owner's screens.
+      if (ref.watch(tokenProvider).fieldMode)
+        QuickAction(Icons.admin_panel_settings_outlined, 'Back to owner', const Color(0xFF37474F),
+            () => endFieldWork(context, ref)),
       QuickAction(Icons.add_shopping_cart_rounded, s.vanSalesEnabled ? 'Order or sell' : 'Take order',
           const Color(0xFF6C63FF), () => toShops(s.vanSalesEnabled ? 'take the order or sell' : 'take the order')),
       QuickAction(Icons.payments_outlined, 'Collect payment', const Color(0xFF00897B), () => toShops('collect the payment')),
@@ -261,6 +267,7 @@ class _HomePageState extends ConsumerState<HomePage>
         QuickAction(Icons.receipt_long_outlined, 'Invoices', const Color(0xFF1E88E5), () => open(const InvoicesScreen())),
       QuickAction(Icons.calendar_month_rounded, 'Attendance', const Color(0xFF8E24AA),
           () => open(AttendanceCalendarPage(empId: login.userId, joiningDate: login.joiningDate))),
+      QuickAction(Icons.currency_rupee_rounded, 'Daily expenses', const Color(0xFF546E7A), () => open(const DailyExpensesScreen())),
       if (showUnfinishedFeatures && s.invoicingEnabled)
         QuickAction(Icons.local_shipping_outlined, 'My deliveries', const Color(0xFF6D4C41), () => open(const DispatchesScreen())),
       if (showUnfinishedFeatures)

@@ -6,6 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:order_booking_app/core/location/location_tracker.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
+import 'package:order_booking_app/core/once.dart';
+import 'package:order_booking_app/presentation/controllers/sync_controller.dart';
+import 'package:order_booking_app/screens/field_mode.dart';
+import 'package:order_booking_app/widgets/sync_gate.dart';
 import 'package:order_booking_app/screens/employee_screen/orders_page.dart';
 
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
@@ -26,17 +30,31 @@ class MainNavigationScreen extends ConsumerStatefulWidget {
   @override
   ConsumerState<MainNavigationScreen> createState() =>
       _MainNavigationScreenState();
+
+  /// Checks out as the app bar's button does, from a screen inside this one
+  /// (field mode's "Back to owner"). True once checked out.
+  static Future<bool> checkOut(BuildContext context) async {
+    final s = context.findAncestorStateOfType<_MainNavigationScreenState>();
+    if (s == null) return false;
+    if (s.ref.read(checkInViewModelProvider).isCheckedIn) await s._toggleCheckIn();
+    return !s.ref.read(checkInViewModelProvider).isCheckedIn;
+  }
 }
 
 class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
-  late int _currentIndex;
+  // Tabs as opened, Home first: back walks them back to Home, and opening Home
+  // starts over, so back on Home always leaves the app.
+  late final List<int> _tabs = [0, if (widget.initialIndex != 0) widget.initialIndex];
+  int get _currentIndex => _tabs.last;
   bool _isLocating = false;
+  static const int _ordersIndex = 2;
   static const int _profileIndex = 4;
+  final _orders = GlobalKey<OrdersListPageState>();
 
   late final List<Widget> _pages = [
     HomePage(onOpenTab: _onTabTapped),
     const ShopListPage(),
-    const OrdersListPage(),
+    OrdersListPage(key: _orders),
     const CatalogPage(),
     const ProfilePage(),
   ];
@@ -78,7 +96,6 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex;
 
     Future.microtask(() async {
       if (!mounted) return;
@@ -102,10 +119,13 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
       await ref
           .read(visitViewModelProvider.notifier)
           .fetchEmployeeVisits(userId);
+      // Anything still queued from before (offline, or the app closed) goes
+      // up now; then the 9 am delivery reminders are set.
+      if (mounted) ref.read(syncAllProvider)();
     });
   }
 
-  void _toggleCheckIn() async {
+  Future<void> _toggleCheckIn() async {
     final loginState = ref.read(adminloginViewModelProvider);
     final checkInState = ref.read(checkInViewModelProvider);
     final userId = loginState.userId;
@@ -128,6 +148,8 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
         }
         return;
       }
+      // The day ends only with everything taken today on the server.
+      if (checkInState.isCheckedIn && (!mounted || !await syncedBefore(context, ref, 'check out'))) return;
 
       if (mounted) {
         setState(() => _isLocating = true);
@@ -239,7 +261,14 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
 
   void _onTabTapped(int index) {
     HapticFeedback.lightImpact();
-    setState(() => _currentIndex = index);
+    setState(() {
+      if (index == 0) {
+        _tabs.clear();
+      } else {
+        _tabs.remove(index);
+      }
+      _tabs.add(index);
+    });
   }
 
   @override
@@ -261,13 +290,15 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     final employeeName = loginState.name ?? "Employee";
     final isCheckedIn = checkInState.isCheckedIn;
 
-    return WillPopScope(
-      onWillPop: () async {
-        if (_currentIndex != 0) {
-          setState(() => _currentIndex = 0);
-          return false;
-        }
-        return true;
+    // PopScope, not WillPopScope: Android 16's predictive back closes the app
+    // without asking a WillPopScope on the first page.
+    return PopScope(
+      canPop: _tabs.length == 1,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _tabs.length == 1) return;
+        // An Orders selection takes this back press itself.
+        if (_currentIndex == _ordersIndex && (_orders.currentState?.isSelecting ?? false)) return;
+        setState(() => _tabs.removeLast());
       },
       child: Scaffold(
         backgroundColor: AppTheme.backgroundColor,
@@ -333,7 +364,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
                   child: InkWell(
                     onTap: (checkInState.isLoading || _isLocating)
                         ? null
-                        : _toggleCheckIn,
+                        : () => once(_toggleCheckIn),
                     borderRadius: BorderRadius.circular(16),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -402,14 +433,14 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
             if (!isCheckedIn && _currentIndex != _profileIndex)
               Container(
                 color: Colors.black.withValues(alpha: 0.45),
-                child: const Center(
+                child: Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.lock_outline,
+                      const Icon(Icons.lock_outline,
                           size: 50, color: Colors.white),
-                      SizedBox(height: 10),
-                      Text(
+                      const SizedBox(height: 10),
+                      const Text(
                         "Please Check In to Continue",
                         style: TextStyle(
                           color: Colors.white,
@@ -417,6 +448,15 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
+                      // The owner after field work: Home's "Back to owner" is behind this.
+                      if (ref.watch(tokenProvider).fieldMode) ...[
+                        const SizedBox(height: 16),
+                        ElevatedButton.icon(
+                          onPressed: () => endFieldWork(context, ref),
+                          icon: const Icon(Icons.admin_panel_settings_outlined),
+                          label: const Text('Back to owner'),
+                        ),
+                      ],
                     ],
                   ),
                 ),

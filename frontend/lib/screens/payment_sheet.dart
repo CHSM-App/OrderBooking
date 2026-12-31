@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:order_booking_app/core/money.dart';
 import 'package:order_booking_app/core/numbering.dart';
 import 'package:order_booking_app/core/network/token_provider.dart';
 import 'package:order_booking_app/data/local/offline_invoice_dao.dart';
@@ -10,6 +11,8 @@ import 'package:order_booking_app/core/network/api_exception.dart';
 import 'package:order_booking_app/domain/models/ledger.dart';
 import 'package:order_booking_app/domain/models/orders.dart';
 import 'package:order_booking_app/presentation/providers/viewModel_provider.dart';
+import 'package:order_booking_app/screens/platform.dart';
+import 'package:order_booking_app/widgets/delivery_date.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -76,12 +79,14 @@ abstract final class ModeUsage {
 }
 
 /// The methods of a payment, one row each, with "Split: add another mode".
-/// Paying what is [due], a Credit row puts the rest on the shop's account.
+/// Paying what is [due], a Credit row puts the rest on the shop's account;
+/// with [advance] (a booked order) that row is the rest due on delivery.
 class TenderEditor extends StatefulWidget {
   final List<TenderDraft> tenders;
   final double? due;
+  final bool advance;
   final VoidCallback onChanged;
-  const TenderEditor({super.key, required this.tenders, this.due, required this.onChanged});
+  const TenderEditor({super.key, required this.tenders, this.due, this.advance = false, required this.onChanged});
 
   @override
   State<TenderEditor> createState() => _TenderEditorState();
@@ -137,7 +142,7 @@ class _TenderEditorState extends State<TenderEditor> {
                     items: [
                       for (final e in ModeUsage.sorted({
                         // One Credit row at most.
-                        if (widget.due != null && (t.mode == 'credit' || !hasCredit)) 'credit': 'Credit',
+                        if (widget.due != null && (t.mode == 'credit' || !hasCredit)) 'credit': widget.advance ? 'Due on delivery' : 'Credit',
                         ...tenderModes,
                       }))
                         DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
@@ -153,7 +158,10 @@ class _TenderEditorState extends State<TenderEditor> {
                 Expanded(
                   child: t.mode == 'credit'
                       ? InputDecorator(
-                          decoration: const InputDecoration(labelText: 'On credit ₹', isDense: true, border: OutlineInputBorder()),
+                          decoration: InputDecoration(
+                              labelText: widget.advance ? 'Due on delivery ₹' : 'On credit ₹',
+                              isDense: true,
+                              border: const OutlineInputBorder()),
                           child: Text(_rest.toStringAsFixed(2)),
                         )
                       : TextField(
@@ -186,6 +194,20 @@ class _TenderEditorState extends State<TenderEditor> {
                       ),
                     ),
                   ),
+                  // The company's QR asking for this row's amount, once it has a UPI ID.
+                  if (t.mode == 'upi')
+                    Consumer(builder: (context, ref, _) {
+                      final co = ref.watch(settingsProvider);
+                      if ((co.upiId ?? '').isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: TextButton.icon(
+                          icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                          label: const Text('Show QR'),
+                          onPressed: t.value > 0 ? () => showUpiQr(context, co, amount: t.value) : null,
+                        ),
+                      );
+                    }),
                   if (t.mode == 'cheque') ...[
                     const SizedBox(width: 8),
                     TextButton.icon(
@@ -238,11 +260,11 @@ class PaymentDraft extends ChangeNotifier {
   List<Map<String, dynamic>> get json => [for (final t in tenders) if (t.value > 0) t.toJson()];
 
   /// Why it can't be saved against [due], or null.
-  String? problem(double due) {
+  String? problem(double due, {bool advance = false}) {
     final paid = (total * 100).round(), owed = (due * 100).round();
     if (paid > owed) return 'Received is more than the ₹${due.toStringAsFixed(2)} due.';
     if (paid < owed && !tenders.any((t) => t.mode == 'credit')) {
-      return 'Payments must add up to ₹${due.toStringAsFixed(2)}, or add Credit for the rest.';
+      return 'Payments must add up to ₹${due.toStringAsFixed(2)}, or add ${advance ? 'Due on delivery' : 'Credit'} for the rest.';
     }
     return null;
   }
@@ -260,15 +282,16 @@ class PaymentDraft extends ChangeNotifier {
 class PaymentPicker extends StatelessWidget {
   final PaymentDraft draft;
   final double due;
-  const PaymentPicker({super.key, required this.draft, required this.due});
+  final bool advance;
+  const PaymentPicker({super.key, required this.draft, required this.due, this.advance = false});
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: draft,
       builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        TenderEditor(tenders: draft.tenders, due: due, onChanged: draft.changed),
-        Text('Received ₹${draft.total.toStringAsFixed(2)} of ₹${due.toStringAsFixed(2)}',
+        TenderEditor(tenders: draft.tenders, due: due, advance: advance, onChanged: draft.changed),
+        Text('${advance ? 'Advance' : 'Received'} ₹${draft.total.toStringAsFixed(2)} of ₹${due.toStringAsFixed(2)}',
             style: const TextStyle(fontSize: 12, color: Colors.black54)),
       ]),
     );
@@ -339,24 +362,51 @@ Future<Receipt> recordPayment(
   );
 }
 
-/// A sheet taking payment of [due]: [title], [summary], the methods (on
-/// Credit, or Cash for all of it when [startPaid]), then [action]. The
-/// tenders to record (none when it all goes on credit); null when dismissed.
+/// A sheet taking payment of [due]: [title], [summary], the methods, then
+/// [action]. It opens paid in full by the first mode of the list (this
+/// phone's most used, else Cash); Credit is in the list for credit or a part
+/// payment. The tenders to record (none when it all goes on credit); null
+/// when dismissed.
 Future<List<Map<String, dynamic>>?> showPaymentSheet(
   BuildContext context, {
   required String title,
   required String summary,
   required double due,
   required String action,
-  bool startPaid = false,
+  bool advance = false,
+  ValueNotifier<String>? deliveryDate,
+}) async {
+  // A double tap on the button that opens it opens it once.
+  if (_sheetOpen) return null;
+  _sheetOpen = true;
+  try {
+    return await _showPaymentSheet(context, title: title, summary: summary, due: due, action: action, advance: advance, deliveryDate: deliveryDate);
+  } finally {
+    _sheetOpen = false;
+  }
+}
+
+bool _sheetOpen = false;
+
+Future<List<Map<String, dynamic>>?> _showPaymentSheet(
+  BuildContext context, {
+  required String title,
+  required String summary,
+  required double due,
+  required String action,
+  bool advance = false,
+  ValueNotifier<String>? deliveryDate,
 }) async {
   final draft = PaymentDraft();
-  if (startPaid) {
+  await ModeUsage.load();
+  if (due > 0) {
     draft.tenders.first
-      ..mode = 'cash'
+      ..mode = ModeUsage.sorted(tenderModes).first.key
       ..amount.text = due.toStringAsFixed(2);
   }
+  if (!context.mounted) return null;
   String? problem;
+  var closing = false;
   final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
@@ -368,15 +418,30 @@ Future<List<Map<String, dynamic>>?> showPaymentSheet(
             Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Text(summary),
+            if (deliveryDate != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: const Icon(Icons.event_outlined),
+                title: Text('Deliver on ${deliveryDateLabel(deliveryDate.value)}'),
+                trailing: const Text('Change'),
+                onTap: () async {
+                  final picked = await pickDeliveryDate(sheet, deliveryDate.value);
+                  if (picked != null) set(() => deliveryDate.value = picked);
+                },
+              ),
             const SizedBox(height: 12),
-            if (due > 0) PaymentPicker(draft: draft, due: due) else const Text('Fully paid.', style: TextStyle(color: Colors.green)),
+            if (due > 0) PaymentPicker(draft: draft, due: due, advance: advance) else const Text('Fully paid.', style: TextStyle(color: Colors.green)),
             if (problem != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(problem!, style: const TextStyle(color: Colors.red))),
             const SizedBox(height: 12),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE8720C), padding: const EdgeInsets.symmetric(vertical: 14)),
               onPressed: () {
-                final p = due > 0 ? draft.problem(due) : null;
+                final p = due > 0 ? draft.problem(due, advance: advance) : null;
                 if (p != null) return set(() => problem = p);
+                // A second tap while it closes would pop the screen below.
+                if (closing) return;
+                closing = true;
                 Navigator.pop(sheet, true);
               },
               child: Text(action),
@@ -394,24 +459,40 @@ Future<List<Map<String, dynamic>>?> showPaymentSheet(
 
 /// One-tap delivery (SO, ASM or admin): shows what the order costs, what was
 /// paid with it and what is still due, takes any payment, then marks it
-/// delivered (offline-safe for field staff). True when delivered.
+/// delivered (offline-safe for field staff). True when delivered. A second
+/// tap while one runs for the same order does nothing (no double payment).
 Future<bool> deliverWithPayment(BuildContext context, WidgetRef ref, Order order) async {
+  final key = order.localOrderId ?? order.serverOrderId;
+  if (!_delivering.add(key)) return false;
+  try {
+    return await _deliverWithPayment(context, ref, order);
+  } finally {
+    _delivering.remove(key);
+  }
+}
+
+final _delivering = <Object?>{};
+
+Future<bool> _deliverWithPayment(BuildContext context, WidgetRef ref, Order order) async {
   void say(String text, {bool bad = false}) => ScaffoldMessenger.of(context)
       .showSnackBar(SnackBar(content: Text(text), backgroundColor: bad ? Colors.red : null));
-  if (ref.read(settingsProvider).invoicingEnabled && order.invoiceId == null) {
-    say('Invoice this order before delivering it.', bad: true);
-    return false;
-  }
   if (order.status == 'pending_approval') {
     say('This order is waiting for approval.', bad: true);
     return false;
   }
+  final settings = ref.read(settingsProvider);
+  if (settings.invoicingEnabled && order.invoiceId == null) {
+    // Field staff invoice it here, from their phone's series.
+    if (!_office(ref) && settings.vanSalesEnabled) return _invoiceAndDeliver(context, ref, order, say);
+    say('Invoice this order before delivering it.', bad: true);
+    return false;
+  }
   final paid = order.paidAmount ?? 0;
-  final due = (order.totalPrice - paid).clamp(0, order.totalPrice).toDouble();
+  final due = (order.payable - paid).clamp(0, order.payable).toDouble();
   final tenders = await showPaymentSheet(
     context,
     title: 'Deliver to ${order.shopNamep ?? 'the shop'}',
-    summary: 'Order ₹${order.totalPrice.toStringAsFixed(2)}'
+    summary: '${order.invoiceTotal != null ? 'Invoice' : 'Order'} ₹${order.payable.toStringAsFixed(2)}'
         '${paid > 0 ? ' · paid ₹${paid.toStringAsFixed(2)}' : ''} · due ₹${due.toStringAsFixed(2)}',
     due: due,
     action: 'Mark delivered',
@@ -430,6 +511,99 @@ Future<bool> deliverWithPayment(BuildContext context, WidgetRef ref, Order order
       await orders.getAllOrders(login.userId);
     }
     if (context.mounted) say(tenders.isEmpty ? 'Delivered' : 'Delivered and payment recorded');
+    return true;
+  } catch (e) {
+    if (context.mounted) say(e is StateError ? e.message : errorMessage(e), bad: true);
+    return false;
+  }
+}
+
+/// A booked order not yet invoiced, delivered by field staff: invoiced now
+/// with the next number of this phone's series (queued, offline-safe), then
+/// any payment of what the advance left due. Once the order is on the server
+/// the server invoices that same order from its booked lines and delivers it
+/// (no second order: the advance and this payment both stay on it). One still
+/// queued here is sold as a van sale of its lines instead, and never sent.
+Future<bool> _invoiceAndDeliver(BuildContext context, WidgetRef ref, Order order, void Function(String, {bool bad}) say) async {
+  final settings = ref.read(settingsProvider);
+  final paid = order.paidAmount ?? 0;
+  final totalPaise = toPaise(order.totalPrice);
+  final total = toRupees(totalPaise + roundOff(totalPaise, settings.roundOffEnabled));
+  final due = (total - paid).clamp(0, total).toDouble();
+  final tenders = await showPaymentSheet(
+    context,
+    title: 'Invoice & deliver to ${order.shopNamep ?? 'the shop'}',
+    summary: 'Invoice ₹${total.toStringAsFixed(2)}'
+        '${paid > 0 ? ' · advance ₹${paid.toStringAsFixed(2)}' : ''} · due ₹${due.toStringAsFixed(2)}',
+    due: due,
+    action: 'Create invoice & deliver',
+  );
+  if (tenders == null || !context.mounted) return false;
+  final invoices = ref.read(invoiceProvider.notifier);
+  final orders = ref.read(ordersViewModelProvider.notifier);
+  try {
+    final invoiceNo = await invoices.takeNextNumber();
+    final clientInvoiceId = const Uuid().v4();
+    // After any sync running now: the order may just have reached the server.
+    final closing = await orders.heldToClose([order]);
+    final serverId = closing.serverIds.firstOrNull;
+    if (tenders.isNotEmpty) {
+      await recordPayment(ref, shopId: order.shopId, shopName: order.shopNamep, tenders: tenders,
+          // A van sale's own order carries client_invoice_id as its client_order_id.
+          clientOrderId: serverId != null ? order.localOrderId : clientInvoiceId);
+    }
+    final date = nowIst().toIso8601String().substring(0, 10);
+    await invoices.queueVanSale(QueuedInvoice(
+      localId: clientInvoiceId,
+      invoiceNo: invoiceNo,
+      shopName: order.shopNamep,
+      invoiceDate: date,
+      total: total,
+      status: 'pending',
+      payload: {
+        'client_invoice_id': clientInvoiceId,
+        'invoice_no': invoiceNo,
+        'invoice_date': date,
+        'client_total': total,
+        if (serverId != null)
+          'order_id': serverId
+        else ...{
+          'sold_at': DateTime.now().toUtc().toIso8601String(),
+          'shop_id': order.shopId,
+          'discount_pct': order.discountPct,
+          'discount_amount': order.discountPct > 0 ? 0 : order.discountAmount,
+          'price_list_id': order.priceListId ?? 0,
+          'notes': ?order.notes,
+          'items': [
+            // A scheme's free lines are added again by the server.
+            for (final i in order.items)
+              if (!(i.isFree && i.schemeId != null))
+                {
+                  'product_id': i.productId,
+                  'sub_item_id': i.subItemId == 0 ? null : i.subItemId,
+                  'quantity': i.quantity,
+                  'loose_qty': i.looseQty,
+                  'price': i.price,
+                  'discount_pct': i.discountPct,
+                  'discount_amount': i.discountPct > 0 ? 0 : i.discountAmount,
+                  if (settings.gstEnabled) 'tax_rate': i.taxRate,
+                  if (settings.gstEnabled) 'hsn_code': i.hsnCode,
+                },
+          ],
+        },
+      },
+    ));
+    // Still queued here: never sent, this sale delivered it.
+    for (final localId in closing.queued) {
+      await orders.deleteQueued(localId);
+    }
+    // Delivered on this phone now (the server's copy says so once the sale
+    // syncs); no delivery to send, the sale delivers it.
+    if (serverId != null) await orders.markDeliveredByLocalIds([?order.localOrderId], const []);
+    // Sent before the list refresh, which would otherwise undo the mark.
+    await invoices.syncVanSales();
+    await orders.getAllOrders(ref.read(adminloginViewModelProvider).userId);
+    if (context.mounted) say('Invoice $invoiceNo · delivered${tenders.isEmpty ? '' : ' and payment recorded'}');
     return true;
   } catch (e) {
     if (context.mounted) say(e is StateError ? e.message : errorMessage(e), bad: true);
