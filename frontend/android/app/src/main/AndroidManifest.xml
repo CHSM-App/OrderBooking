@@ -2,11 +2,13 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
     <!-- Live location while punched in (lib/core/location/location_tracker.dart):
          geolocator runs a foreground service of type "location" with a visible
          notification. FOREGROUND_SERVICE_LOCATION is required on Android 14+;
-         POST_NOTIFICATIONS lets the notification show on Android 13+. -->
+         POST_NOTIFICATIONS lets the notification show on Android 13+.
+         "While in use" is enough for a foreground service, so no
+         ACCESS_BACKGROUND_LOCATION (and no Play background-location review).
+         Play Console needs the Foreground service declaration (App content). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -15,7 +17,8 @@
          set again after a reboot. Inexact alarms: no exact-alarm permission. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- No CAMERA: image_picker opens the camera app (IMAGE_CAPTURE below),
+         which needs no permission; declaring it would force a runtime prompt. -->
     <!-- USB OTG thermal printers (MainActivity usbPrint); phones without USB host still install. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
 
