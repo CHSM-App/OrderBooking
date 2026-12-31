@@ -68,7 +68,10 @@ describe('shop billing fields', () => {
     await request(app).post('/api/shops').set(bearer(emp.accessToken))
       .field('shop_name', 'Bad').field('type', '1').field('gstin', '27AAPFU0939F1ZX').expect(400);
 
-    await request(app).put(`/api/shops/${shopId}`).set(bearer(emp.accessToken)).send({ shop_name: 'X' }).expect(403);
+    // Field staff edit the details (field.test.js); the credit limit stays the admin's.
+    await request(app).put(`/api/shops/${shopId}`).set(bearer(emp.accessToken)).send({ shop_name: 'X', credit_limit: 9999 }).expect(200);
+    shop = (await request(app).get('/api/shops').set(bearer(admin.accessToken))).body.find(s => s.shop_id === shopId);
+    assert.equal(shop.credit_limit, null);
     await request(app).put(`/api/shops/${shopId}`).set(bearer(admin.accessToken))
       .send({ shop_name: 'GST Shop', gstin: '', credit_limit: 25000, opening_balance: 1200.5, opening_balance_date: '2026-04-01' })
       .expect(200);
