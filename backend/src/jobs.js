@@ -87,14 +87,18 @@ function start() {
 // SO gets their own; the company's admins get the company's.
 async function deliveriesToday() {
   const pool = await getPool();
+  // Two plain GROUP BYs, not GROUPING SETS: SQL Server refuses STRING_AGG there.
   const r = await pool.request().input('today', sql.Date, nowIst().toISOString().slice(0, 10)).query(`
-    SELECT o.company_id, o.employee_id, GROUPING(o.employee_id) AS company_wide, COUNT(*) AS n,
-           STRING_AGG(CAST(ISNULL(s.shop_name, N'') AS NVARCHAR(MAX)), N', ') AS shops
-    FROM order_book.orders o LEFT JOIN dbo.shop_details s ON s.shop_id = o.shop_id
-    WHERE o.delivery_date = @today AND o.cancelled_at IS NULL AND ISNULL(o.is_delivered, 0) = 0
-    GROUP BY GROUPING SETS ((o.company_id), (o.company_id, o.employee_id))`);
+    WITH due AS (
+      SELECT o.company_id, o.employee_id, CAST(ISNULL(s.shop_name, N'') AS NVARCHAR(MAX)) AS shop
+      FROM order_book.orders o LEFT JOIN dbo.shop_details s ON s.shop_id = o.shop_id
+      WHERE o.delivery_date = @today AND o.cancelled_at IS NULL AND ISNULL(o.is_delivered, 0) = 0)
+    SELECT company_id, NULL AS employee_id, 1 AS company_wide, COUNT(*) AS n, STRING_AGG(shop, N', ') AS shops
+    FROM due GROUP BY company_id
+    UNION ALL
+    SELECT company_id, employee_id, 0, COUNT(*), STRING_AGG(shop, N', ')
+    FROM due WHERE employee_id IS NOT NULL GROUP BY company_id, employee_id`);
   for (const d of r.recordset) {
-    if (!d.company_wide && !d.employee_id) continue;
     await notify({ company_id: d.company_id, to: d.company_wide ? 'admin' : { kind: 'employee', id: d.employee_id },
       type: 'delivery.today', title: `${d.n} deliver${d.n === 1 ? 'y' : 'ies'} today`, body: d.shops });
   }
