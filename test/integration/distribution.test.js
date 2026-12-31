@@ -23,7 +23,7 @@ after(close);
 
 const order = (quantity = 10, price = 100) => request(app).post('/api/orders').set(bearer(emp.accessToken))
   .send({ shop_id: id.shopA, items: [{ product_id: id.productA, sub_item_id: id.subA, quantity, price }] });
-const lines = orderId => q(`SELECT price, quantity, discount_pct, scheme_id, total_price FROM order_book.order_items
+const lines = orderId => q(`SELECT price, list_price, quantity, discount_pct, scheme_id, total_price FROM order_book.order_items
   WHERE order_id = ${orderId} ORDER BY order_item_id`).then(r => r.recordset);
 
 test('schemes: a % slab and free goods are applied by the server; the SO cannot change them', async () => {
@@ -46,6 +46,8 @@ test('schemes: a % slab and free goods are applied by the server; the SO cannot 
   assert.equal(l.length, 2);
   assert.deepEqual([Number(l[0].discount_pct), l[0].scheme_id, Number(l[0].total_price)], [2, pct, 980]);
   assert.deepEqual([Number(l[1].price), l[1].quantity, l[1].scheme_id, Number(l[1].total_price)], [0, 1, free, 0]);
+  const unit = (await q(`SELECT price FROM dbo.product_subitems WHERE sub_item_id = ${id.subA}`)).recordset[0].price;
+  assert.equal(Number(l[1].list_price), Number(unit), 'the free line keeps its rate for the bill');
   const total = (await q(`SELECT total_price FROM order_book.orders WHERE order_id = ${o}`)).recordset[0].total_price;
   assert.equal(Number(total), 980);
 

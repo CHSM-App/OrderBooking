@@ -158,6 +158,61 @@ const INVOICE_ITEM_COLUMNS = [
 
 const units = (quantity, loose, qpb) => (qpb ? quantity * qpb + loose : quantity);
 
+// A booked order to invoice, locked, with its lines as the invoice takes
+// them (booked prices and discounts) and priced. spec: the office's
+// changes, see createFromOrder. Returns { o, shop, lines, priced }.
+async function orderForInvoice(tx, user, co, orderId, spec = null) {
+  const o = (await tx.request().input('id', sql.Int, orderId).input('cid', sql.NVarChar(30), user.company_id).query(`
+    SELECT order_id, shop_id, employee_id, cancelled_at, invoice_id, order_discount_pct, order_discount_amount, approval_status
+    FROM order_book.orders WITH (UPDLOCK, ROWLOCK) WHERE order_id = @id AND company_id = @cid`)).recordset[0];
+  if (!o) throw notFound('Order not found');
+  if (o.cancelled_at) throw conflict('This order is cancelled.', 'ORDER_CANCELLED');
+  if (o.approval_status === 'pending') throw conflict('This order is waiting for approval.', 'APPROVAL_PENDING');
+  if (o.invoice_id) throw conflict('This order already has an invoice.', 'ORDER_INVOICED');
+  const shop = await shopFor(tx, user.company_id, o.shop_id);
+  const items = (await tx.request().input('id', sql.Int, o.order_id).query(`
+    SELECT oi.order_item_id, oi.product_id, oi.sub_item_id, oi.product_name, oi.measuring_unit, oi.available_unit,
+           oi.quantity, oi.loose_qty, oi.qty_per_box, oi.price, oi.list_price, oi.discount_pct, oi.line_discount_amount,
+           oi.tax_rate, oi.hsn_code, p.tax_rate AS cur_tax_rate, p.hsn_code AS cur_hsn, p.price_inclusive_tax, ps.mrp,
+           oi.scheme_id
+    FROM order_book.order_items oi
+    LEFT JOIN dbo.products p ON p.product_id = oi.product_id
+    LEFT JOIN dbo.product_subitems ps ON ps.sub_item_id = oi.sub_item_id
+    WHERE oi.order_id = @id ORDER BY oi.order_item_id`)).recordset;
+
+  const lines = [];
+  for (const it of items) {
+    const s = spec ? spec.get(it.order_item_id) : null;
+    if (spec && !s) continue; // dropped (short supply)
+    const quantity = s?.quantity ?? it.quantity;
+    const loose = s?.loose_qty ?? it.loose_qty;
+    if (loose && (!it.qty_per_box || loose >= it.qty_per_box)) {
+      throw badRequest(`${it.product_name}: pieces must be fewer than a box`);
+    }
+    if (units(quantity, loose, it.qty_per_box) > units(it.quantity, it.loose_qty, it.qty_per_box)) {
+      throw badRequest(`${it.product_name}: an invoice can't have more than was ordered`);
+    }
+    if (units(quantity, loose, it.qty_per_box) === 0) continue;
+    lines.push({
+      order_item_id: it.order_item_id, product_id: it.product_id, sub_item_id: it.sub_item_id,
+      product_name: it.product_name, measuring_unit: it.measuring_unit, available_unit: it.available_unit, mrp: it.mrp,
+      quantity, loose_qty: loose, qty_per_box: it.qty_per_box,
+      price: s?.price ?? it.price, list_price: it.list_price,
+      discount_pct: it.discount_pct, discount_amount: it.line_discount_amount, scheme_id: it.scheme_id,
+      // The order's rate; an order taken while GST was off takes today's catalogue rate.
+      tax_rate: co.gst_enabled ? it.tax_rate ?? it.cur_tax_rate : null,
+      hsn_code: it.hsn_code ?? it.cur_hsn,
+      inclusive: it.price_inclusive_tax,
+    });
+  }
+  if (!lines.length) throw badRequest('An invoice needs at least one line');
+
+  const priced = priceOrder(lines, {
+    gst: co.gst_enabled, discount_pct: o.order_discount_pct, discount_amount: o.order_discount_amount,
+  });
+  return { o, shop, lines, priced };
+}
+
 // Office: invoice a booked order. b: { order_id, lines?: [{ order_item_id,
 // quantity, loose_qty, price }], supply_type?, charges? }. lines left out of
 // b.lines are dropped; quantities may only go down. Returns the invoice id.
@@ -165,55 +220,8 @@ async function createFromOrder(user, b) {
   const invoiceId = await withTransaction(async tx => {
     const co = await companyFor(tx, user.company_id, true);
     if (!co.invoicing_enabled) throw conflict('Invoicing is off for this company. Turn it on in Company settings.', 'INVOICING_OFF');
-    const o = (await tx.request().input('id', sql.Int, b.order_id).input('cid', sql.NVarChar(30), user.company_id).query(`
-      SELECT order_id, shop_id, employee_id, cancelled_at, invoice_id, order_discount_pct, order_discount_amount, approval_status
-      FROM order_book.orders WITH (UPDLOCK, ROWLOCK) WHERE order_id = @id AND company_id = @cid`)).recordset[0];
-    if (!o) throw notFound('Order not found');
-    if (o.cancelled_at) throw conflict('This order is cancelled.', 'ORDER_CANCELLED');
-    if (o.approval_status === 'pending') throw conflict('This order is waiting for approval.', 'APPROVAL_PENDING');
-    if (o.invoice_id) throw conflict('This order already has an invoice.', 'ORDER_INVOICED');
-    const shop = await shopFor(tx, user.company_id, o.shop_id);
-    const items = (await tx.request().input('id', sql.Int, o.order_id).query(`
-      SELECT oi.order_item_id, oi.product_id, oi.sub_item_id, oi.product_name, oi.measuring_unit, oi.available_unit,
-             oi.quantity, oi.loose_qty, oi.qty_per_box, oi.price, oi.list_price, oi.discount_pct, oi.line_discount_amount,
-             oi.tax_rate, oi.hsn_code, p.tax_rate AS cur_tax_rate, p.hsn_code AS cur_hsn, p.price_inclusive_tax, ps.mrp,
-             oi.scheme_id
-      FROM order_book.order_items oi
-      LEFT JOIN dbo.products p ON p.product_id = oi.product_id
-      LEFT JOIN dbo.product_subitems ps ON ps.sub_item_id = oi.sub_item_id
-      WHERE oi.order_id = @id ORDER BY oi.order_item_id`)).recordset;
-
-    const spec = b.lines ? new Map(b.lines.map(l => [l.order_item_id, l])) : null;
-    const lines = [];
-    for (const it of items) {
-      const s = spec ? spec.get(it.order_item_id) : null;
-      if (spec && !s) continue; // dropped (short supply)
-      const quantity = s?.quantity ?? it.quantity;
-      const loose = s?.loose_qty ?? it.loose_qty;
-      if (loose && (!it.qty_per_box || loose >= it.qty_per_box)) {
-        throw badRequest(`${it.product_name}: pieces must be fewer than a box`);
-      }
-      if (units(quantity, loose, it.qty_per_box) > units(it.quantity, it.loose_qty, it.qty_per_box)) {
-        throw badRequest(`${it.product_name}: an invoice can't have more than was ordered`);
-      }
-      if (units(quantity, loose, it.qty_per_box) === 0) continue;
-      lines.push({
-        order_item_id: it.order_item_id, product_id: it.product_id, sub_item_id: it.sub_item_id,
-        product_name: it.product_name, measuring_unit: it.measuring_unit, available_unit: it.available_unit, mrp: it.mrp,
-        quantity, loose_qty: loose, qty_per_box: it.qty_per_box,
-        price: s?.price ?? it.price, list_price: it.list_price,
-        discount_pct: it.discount_pct, discount_amount: it.line_discount_amount, scheme_id: it.scheme_id,
-        // The order's rate; an order taken while GST was off takes today's catalogue rate.
-        tax_rate: co.gst_enabled ? it.tax_rate ?? it.cur_tax_rate : null,
-        hsn_code: it.hsn_code ?? it.cur_hsn,
-        inclusive: it.price_inclusive_tax,
-      });
-    }
-    if (!lines.length) throw badRequest('An invoice needs at least one line');
-
-    const priced = priceOrder(lines, {
-      gst: co.gst_enabled, discount_pct: o.order_discount_pct, discount_amount: o.order_discount_amount,
-    });
+    const { o, shop, lines, priced } = await orderForInvoice(tx, user, co, b.order_id,
+      b.lines ? new Map(b.lines.map(l => [l.order_item_id, l])) : null);
     const date = todayIst();
     const fy = numbering.fyOf(date);
     const last = await tx.request().input('cid', sql.NVarChar(30), user.company_id).input('fy', sql.SmallInt, fy)
@@ -245,6 +253,65 @@ async function findByClientId(requester, companyId, clientInvoiceId) {
   return r.recordset[0] || null;
 }
 
+// A van sale's number, checked: van sales on, and the SO's series for the invoice date.
+async function vanNo(pool, user, b) {
+  const co = await companyFor(pool, user.company_id);
+  if (!co.van_sales_enabled) throw forbidden('Van sales are off for this company.', 'VAN_SALES_OFF');
+  const no = numbering.parseVanNo(b.invoice_no);
+  if (!no || no.series !== numbering.vanSeries(user.id) || no.fy !== numbering.fyOf(b.invoice_date)) {
+    throw badRequest('The invoice number does not match your van series and the invoice date.', 'INVOICE_NO_INVALID');
+  }
+  return no;
+}
+
+// Van sale of the SO's own booked order at delivery (offline safe on
+// client_invoice_id): that order is invoiced from its booked lines with the
+// next number of their series and delivered; no second order is made, so
+// the advance and the payment at delivery both stay on it. b: {
+// client_invoice_id, invoice_no, invoice_date, device_id, order_id,
+// client_total }. Returns as createVanSale.
+async function createVanFromOrder(user, b) {
+  const pool = await getPool();
+  const existing = await findByClientId(pool, user.company_id, b.client_invoice_id);
+  if (existing) return { invoiceId: existing.invoice_id, created: false, total: existing.total, totalMismatch: false };
+  const no = await vanNo(pool, user, b);
+
+  let result;
+  try {
+    result = await withTransaction(async tx => {
+      const co = await companyFor(tx, user.company_id, true);
+      const { o, shop, lines, priced } = await orderForInvoice(tx, user, co, b.order_id);
+      if (o.employee_id !== user.id) throw notFound('Order not found');
+      await assertShopFor(tx, user, o.shop_id);
+      const inv = await insertInvoice(tx, user, {
+        co, shop, orderId: o.order_id, employeeId: user.id,
+        series: no.series, fy: no.fy, seq: no.seq, invoiceNo: b.invoice_no, date: b.invoice_date,
+        lines, priced, charges: [], supplyType: shop.gstin ? 'B2B' : 'B2C',
+        clientInvoiceId: b.client_invoice_id, deviceId: b.device_id, clientTotal: b.client_total,
+        allowNegative: true, // offline, as createVanSale
+      });
+      await vanStock.sell(tx, user, inv.invoiceId, lines, b.invoice_date);
+      await tx.request().input('id', sql.Int, o.order_id).input('on', sql.DateTime2, b.invoice_date)
+        .query('UPDATE order_book.orders SET is_delivered = 1, delivered_on = @on WHERE order_id = @id');
+      return inv;
+    });
+  } catch (err) {
+    if (!isDuplicate(err)) throw err;
+    const again = await findByClientId(pool, user.company_id, b.client_invoice_id);
+    if (again) return { invoiceId: again.invoice_id, created: false, total: again.total, totalMismatch: false };
+    throw conflict(`Invoice number ${b.invoice_no} is already used.`, 'INVOICE_NO_TAKEN');
+  }
+  const total = toRupees(result.total);
+  const totalMismatch = b.client_total != null && toPaise(b.client_total) !== result.total;
+  await audit(user, 'invoice.create', {
+    entityId: result.invoiceId, label: b.invoice_no,
+    newValues: { van_sale: true, order_id: b.order_id, total, ...(totalMismatch ? { device_total: b.client_total } : {}) },
+  });
+  await notify({ company_id: user.company_id, to: 'admin', type: 'invoice.van', ref_type: 'invoice', ref_id: result.invoiceId,
+    title: `Van sale ${b.invoice_no}`, body: `Rs.${total.toFixed(2)} · order #${b.order_id} delivered` });
+  return { invoiceId: result.invoiceId, created: true, total, totalMismatch };
+}
+
 // Van sale (offline safe). b: { client_invoice_id, invoice_no, invoice_date,
 // sold_at, device_id, shop_id, items, discount_pct, discount_amount, notes,
 // client_total, price_list_id, close_order_ids? }. close_order_ids: the SO's
@@ -255,12 +322,7 @@ async function createVanSale(user, b) {
   const existing = await findByClientId(pool, user.company_id, b.client_invoice_id);
   if (existing) return { invoiceId: existing.invoice_id, created: false, total: existing.total, totalMismatch: false };
 
-  const co = await companyFor(pool, user.company_id);
-  if (!co.van_sales_enabled) throw forbidden('Van sales are off for this company.', 'VAN_SALES_OFF');
-  const no = numbering.parseVanNo(b.invoice_no);
-  if (!no || no.series !== numbering.vanSeries(user.id) || no.fy !== numbering.fyOf(b.invoice_date)) {
-    throw badRequest('The invoice number does not match your van series and the invoice date.', 'INVOICE_NO_INVALID');
-  }
+  const no = await vanNo(pool, user, b);
 
   let result;
   try {
@@ -530,6 +592,6 @@ async function markPrinted(user, invoiceId) {
 }
 
 module.exports = {
-  createFromOrder, createVanSale, series, releaseSeries, claimSeries, list, get, cancel, markPrinted, receiptToken, byToken,
+  createFromOrder, createVanSale, createVanFromOrder, series, releaseSeries, claimSeries, list, get, cancel, markPrinted, receiptToken, byToken,
   companyFor, shopFor, nextOfficeSeq, isDuplicate, todayIst, units,
 };

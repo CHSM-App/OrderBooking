@@ -61,6 +61,17 @@ describe('orders', () => {
       .send([{ order_id: 999999, delivered_on: '2026-12-01' }]).expect(404);
   });
 
+  test('source: phone from the app for a call order, else field; the server-only ones are refused', async () => {
+    const place = source => request(app).post('/api/orders').set(bearer(emp.accessToken))
+      .send({ shop_id: id.shopA, source, items: [{ product_id: id.productA, sub_item_id: id.subA, quantity: 1, price: 10 }] });
+    const phone = (await place('phone').expect(201)).body.order_id;
+    const field = (await place(undefined).expect(201)).body.order_id;
+    await place('portal').expect(400);
+    const mine = (await request(app).get('/api/orders/mine').set(bearer(emp.accessToken))).body;
+    assert.equal(mine.find(o => o.order_id === phone).source, 'phone');
+    assert.equal(mine.find(o => o.order_id === field).source, 'field');
+  });
+
   test('deleting the last product unit keeps the order readable', async () => {
     await request(app).delete('/api/products/subtypes').set(bearer(admin.accessToken)).send([id.subA]).expect(200);
     const products = await request(app).get('/api/products').set(bearer(admin.accessToken)).expect(200);

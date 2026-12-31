@@ -361,7 +361,7 @@ async function register(signupToken, body) {
         .query(`INSERT INTO order_book.company (company_id, company_name, gstin_no, address, is_verified, active_status)
                 VALUES (@cid, @name, @gst, @addr, 1, 0)`);
       const admin = await tx.request()
-        .input('name', sql.NVarChar(50), body.admin_name.trim())
+        .input('name', sql.NVarChar(50), v.titleCase(body.admin_name))
         .input('m', sql.NVarChar(50), mobile)
         .input('email', sql.NVarChar(50), v.blankToNull(body.email))
         .input('cid', sql.NVarChar(30), companyId)

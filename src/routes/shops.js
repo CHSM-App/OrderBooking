@@ -77,8 +77,8 @@ router.post('/', limits.upload, uploads.single('shop_images'), async (req, res) 
     assertOutletType(req.user, b.type);
     await uploads.verifyStored(req.file);
     const { shopId, created, shopImage } = await shops.create(req.user, {
-      shop_name: b.shop_name.trim(),
-      owner_name: v.blankToNull(b.owner_name),
+      shop_name: v.titleCase(b.shop_name),
+      owner_name: v.titleCase(b.owner_name),
       address: v.blankToNull(b.address),
       mobile_no: v.blankToNull(b.mobile_no),
       email: v.blankToNull(b.email),
@@ -101,12 +101,14 @@ router.post('/', limits.upload, uploads.single('shop_images'), async (req, res) 
   }
 });
 
-// Admin edits a shop's details (JSON). The fields not listed here (type,
+// Edits a shop's details (JSON). The fields not listed here (type,
 // location, photo) have their own flows. The whole set is replaced: the
-// app's form sends every field, so a blank one clears it.
-router.put('/:id', requireRole('admin'), async (req, res) => {
+// app's form sends every field, so a blank one clears it. Field staff edit
+// the details only: region, price list, distributor and credit stay the admin's.
+router.put('/:id', async (req, res) => {
   const shopId = v.idParam(req.params.id, 'shop_id');
   const b = req.body;
+  const admin = req.user.kind === 'admin';
   v.assert(
     v.str(b.shop_name, 'shop_name', { required: true, max: 50 }),
     v.str(b.owner_name, 'owner_name', { max: 50 }),
@@ -118,16 +120,16 @@ router.put('/:id', requireRole('admin'), async (req, res) => {
     v.id(b.distributor_id, 'distributor_id'),
   );
   await shops.update(req.user, shopId, {
-    shop_name: b.shop_name.trim(),
-    owner_name: v.blankToNull(b.owner_name),
+    shop_name: v.titleCase(b.shop_name),
+    owner_name: v.titleCase(b.owner_name),
     address: v.blankToNull(b.address),
     mobile_no: v.blankToNull(b.mobile_no),
     email: v.blankToNull(b.email),
     region_id: v.isBlank(b.region_id) ? null : Number(b.region_id),
     price_list_id: v.isBlank(b.price_list_id) ? null : Number(b.price_list_id),
     distributor_id: b.distributor_id === undefined ? undefined : (v.isBlank(b.distributor_id) ? null : Number(b.distributor_id)),
-    ...billingFields(b, { admin: true }),
-  });
+    ...billingFields(b, { admin }),
+  }, { admin });
   res.json({ success: true, shop_id: shopId, message: 'Shop updated successfully' });
 });
 

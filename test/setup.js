@@ -7,6 +7,7 @@ process.env.WHATSAPP_PHONE_NUMBER_ID = '';
 process.env.WHATSAPP_OTP_TEMPLATE = '';
 process.env.GOOGLE_MAP_DIRECTIONS_API_KEY = '';
 process.env.SENTRY_DSN = '';
+process.env.FIREBASE_SERVICE_ACCOUNT = '';
 process.env.JWT_SECRET_KEY = 'test-secret-that-is-long-enough-0123456789abcdef';
 process.env.SUPERADMIN_ID = 'superadmin';
 // bcrypt hash of "test-password" (cost 4, tests only).

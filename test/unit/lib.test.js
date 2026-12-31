@@ -27,6 +27,16 @@ test('validate: text, numbers, enums, money', () => {
   assert.equal(v.idParam('42'), 42);
 });
 
+test('validate: names are stored Title Case, the rest as typed', () => {
+  assert.equal(v.titleCase('  ramesh kumar '), 'Ramesh Kumar');
+  assert.equal(v.titleCase('ABC traders'), 'ABC Traders');
+  assert.equal(v.titleCase('shree ganesh  kirana'), 'Shree Ganesh  Kirana');
+  assert.equal(v.titleCase('éclair'), 'Éclair');
+  assert.equal(v.titleCase('7up stores'), '7up Stores');
+  assert.equal(v.titleCase(''), null);
+  assert.equal(v.titleCase(null), null);
+});
+
 test('money: totals are exact and ignore float drift', () => {
   const total = lines => toRupees(priceOrder(lines).total);
   assert.equal(total([{ price: 0.1, quantity: 3 }]), 0.3);

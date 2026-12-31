@@ -21,7 +21,7 @@ function employeeBody(b, { creating }) {
     v.id(b.region_id, 'region_id'),
   );
   return {
-    emp_name: v.blankToNull(b.emp_name),
+    emp_name: v.titleCase(b.emp_name),
     emp_mobile: v.blankToNull(b.emp_mobile),
     role_id: v.isBlank(b.role_id) ? null : Number(b.role_id),
     emp_address: v.blankToNull(b.emp_address),

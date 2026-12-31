@@ -12,7 +12,7 @@ function managerBody(b) {
     v.mobile(b.mobile_no, 'mobile_no', { required: true }),
     v.email(b.email, 'email'),
   );
-  return { admin_name: b.admin_name.trim(), mobile_no: b.mobile_no, email: v.blankToNull(b.email) };
+  return { admin_name: v.titleCase(b.admin_name), mobile_no: b.mobile_no, email: v.blankToNull(b.email) };
 }
 
 router.get('/', async (req, res) => {
@@ -33,7 +33,7 @@ router.put('/me', async (req, res) => {
     v.str(b.address, 'address', { max: 250 }),
   );
   await admins.updateMe(req.user, {
-    admin_name: b.admin_name.trim(),
+    admin_name: v.titleCase(b.admin_name),
     email: v.blankToNull(b.email),
     company_name: v.blankToNull(b.company_name),
     gstin_no: v.blankToNull(b.gstin_no)?.toUpperCase() ?? null,

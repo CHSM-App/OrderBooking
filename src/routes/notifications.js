@@ -1,5 +1,6 @@
 // The inbox and the live feed (FEATURE_PLAN.md Phase 7). Mounted on /api.
 const express = require('express');
+const config = require('../config');
 const { sql, getPool } = require('../db');
 const live = require('../lib/live');
 const v = require('../lib/validate');
@@ -33,6 +34,19 @@ router.post('/notifications/read', async (req, res) => {
   await r.query(`UPDATE order_book.notifications SET read_at = SYSUTCDATETIME()
                  WHERE ${MINE} AND read_at IS NULL ${list?.length ? `AND notification_id IN (${list.map((_, i) => `@n${i}`).join(', ')})` : ''}`);
   res.json({ success: true });
+});
+
+// Body: { token } (this phone's FCM token): pushes go to whoever signed in on
+// it last. { push: false }: the server can't push, the app keeps its own reminders.
+router.post('/notifications/token', async (req, res) => {
+  v.assert(v.str(req.body.token, 'token', { required: true, max: 400, pattern: /^[\w:.-]+$/ }));
+  const pool = await getPool();
+  await pool.request().input('t', sql.VarChar(400), req.body.token).input('cid', sql.NVarChar(30), req.user.company_id)
+    .input('kind', sql.NVarChar(10), req.user.kind).input('id', sql.Int, req.user.id).query(`
+      UPDATE order_book.push_tokens SET company_id = @cid, recipient_kind = @kind, recipient_id = @id, updated_at = SYSUTCDATETIME()
+      WHERE token = @t;
+      IF @@ROWCOUNT = 0 INSERT INTO order_book.push_tokens (token, company_id, recipient_kind, recipient_id) VALUES (@t, @cid, @kind, @id);`);
+  res.json({ push: Boolean(config.firebase) });
 });
 
 // Server-Sent Events: { type } nudges while the screen is open. A comment
