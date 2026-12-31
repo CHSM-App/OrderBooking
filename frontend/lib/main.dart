@@ -1,13 +1,15 @@
 
 import 'dart:io';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:order_booking_app/presentation/controllers/sync_controller.dart';
 import 'package:order_booking_app/screens/splash_screen.dart';
 import 'package:order_booking_app/screens/theme.dart';
- 
+import 'package:order_booking_app/services/delivery_reminders.dart';
+
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();//Global navigator access
 final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey =GlobalKey<ScaffoldMessengerState>();//Global scaffold messenger access
 
@@ -17,6 +19,14 @@ void main() async {
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+  }
+  // Update pushes that land while the app is closed (Firebase console; platform.dart).
+  if (Platform.isAndroid || Platform.isIOS) {
+    try {
+      FirebaseMessaging.onBackgroundMessage(updatePushInBackground);
+    } catch (e) {
+      debugPrint('No background pushes: $e');
+    }
   }
 
   // Tokens load in the splash screen, inside the app's own ProviderScope.

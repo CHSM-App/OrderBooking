@@ -4,8 +4,26 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:order_booking_app/main.dart' show navigatorKey;
+import 'package:order_booking_app/screens/platform.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+
+/// A push that arrives while the app is closed (FirebaseMessaging.onBackgroundMessage
+/// in main.dart): an update push is kept, so the next open shows its dialog even
+/// when the notification was swiped away.
+/// ponytail: Android only in practice; iOS runs this only for content-available
+/// pushes, which the console doesn't send (there an ignored push waits for a tap).
+@pragma('vm:entry-point')
+Future<void> updatePushInBackground(RemoteMessage m) async {
+  if (m.data['type'] != 'app_update') return;
+  try {
+    await Firebase.initializeApp();
+    await rememberUpdatePush(m.data);
+  } catch (e) {
+    debugPrint('update push not kept: $e');
+  }
+}
 
 /// The phone's 9 am "deliveries today" reminders for future orders: one
 /// notification per delivery day, set from the orders this phone knows (an
@@ -83,8 +101,14 @@ class DeliveryReminders {
       if (!_listening) {
         await _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
             ?.createNotificationChannel(_inbox);
+        // An update push (Firebase console): the update dialog, not a notification.
+        FirebaseMessaging.onMessageOpenedApp.listen(_onUpdatePush);
         // The system shows no push while the app is open: show it here.
         FirebaseMessaging.onMessage.listen((m) {
+          if (m.data['type'] == 'app_update') {
+            _onUpdatePush(m);
+            return;
+          }
           final n = m.notification;
           if (n == null) return;
           _plugin.show(id: m.hashCode, title: n.title, body: n.body,
@@ -104,6 +128,12 @@ class DeliveryReminders {
       debugPrint('Push not available: $e');
       return null;
     }
+  }
+
+  static Future<void> _onUpdatePush(RemoteMessage m) async {
+    await rememberUpdatePush(m.data);
+    final context = navigatorKey.currentContext;
+    if (context != null && context.mounted) await checkForUpdate(context);
   }
 
   /// Sign-out: this phone's reminders go, and its token, so the server's pushes stop.

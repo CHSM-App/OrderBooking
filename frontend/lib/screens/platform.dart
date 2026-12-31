@@ -16,6 +16,7 @@ import 'package:order_booking_app/services/print/invoice_pdf.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 // Platform pieces (FEATURE_PLAN Phase 7): the update gate, terms acceptance,
@@ -35,43 +36,91 @@ bool isOlder(String a, String? b) {
   return false;
 }
 
-/// Asks GET /api/app/version (public). Below the minimum: a dialog that only
-/// leads to the store. Below the latest: a dismissible one. Offline: nothing.
+const _kPushedUpdate = 'pushed_update';
+const _kPlayStore = 'https://play.google.com/store/apps/details?id=com.vengurlatech.retail_pulse';
+
+/// An update push from the Firebase console (custom data: type = app_update,
+/// mode = force | optional, version, store_url?), kept on the phone so a
+/// forced one blocks on every open until the app is updated.
+Future<void> rememberUpdatePush(Map<String, dynamic> data) async {
+  final version = data['version'] as String?;
+  if (data['type'] != 'app_update' || !isOlder(appVersion, version)) return;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kPushedUpdate);
+    final prev = raw == null ? null : jsonDecode(raw) as Map;
+    // An optional push for a later version keeps a forced one this phone still lacks.
+    final stillForced = prev?['mode'] == 'force' && isOlder(appVersion, prev?['version'] as String?);
+    await prefs.setString(_kPushedUpdate, jsonEncode({
+      'mode': stillForced ? 'force' : data['mode'],
+      'version': version,
+      'store_url': data['store_url'],
+    }));
+  } catch (_) {}
+}
+
+/// What the dialog shows: forced (no way out) or not, the newest version, the
+/// store link. From the server's gate ([server]: GET /api/app/version) and the
+/// last update push ([pushed]); null when [current] is up to date.
+({bool forced, String? latest, String storeUrl})? updateNeed(String current, Map server, Map? pushed) {
+  final pv = pushed?['version'] as String?;
+  final forced = isOlder(current, server['minVersion'] as String?) ||
+      (pushed?['mode'] == 'force' && isOlder(current, pv));
+  final serverLatest = server['latestVersion'] as String?;
+  final latest = isOlder(serverLatest ?? '', pv) ? pv : serverLatest;
+  if (!forced && !isOlder(current, latest)) return null;
+  // Never a forced dialog without a way to the store.
+  final store = (server['storeUrl'] ?? pushed?['store_url']) as String?;
+  return (forced: forced, latest: latest, storeUrl: (store == null || store.isEmpty) ? _kPlayStore : store);
+}
+
+bool _updateDialogOpen = false;
+
+/// Asks GET /api/app/version (public) and reads the last update push. Below a
+/// minimum (or a forced push's version): a dialog that only leads to the store.
+/// Below the latest: a dismissible one. Offline: the push alone.
 Future<void> checkForUpdate(BuildContext context) async {
-  Map<String, dynamic> v;
+  if (_updateDialogOpen) return; // the splash check and a push at once
+  Map<String, dynamic> v = const {};
   try {
     final res = await Dio(BaseOptions(baseUrl: baseUrl, connectTimeout: const Duration(seconds: 8)))
         .get<Map<String, dynamic>>('api/app/version');
     v = res.data ?? const {};
-  } catch (_) {
-    return;
-  }
-  final forced = isOlder(appVersion, v['minVersion'] as String?);
-  final optional = isOlder(appVersion, v['latestVersion'] as String?);
-  if ((!forced && !optional) || !context.mounted) return;
-  final store = v['storeUrl'] as String?;
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: !forced,
-    builder: (d) => PopScope(
-      canPop: !forced,
-      child: AlertDialog(
-        title: Text(forced ? 'Update required' : 'Update available'),
-        content: Text(forced
-            ? 'This version ($appVersion) is no longer supported. Please update to continue.'
-            : 'A newer version (${v['latestVersion']}) is available.'),
-        actions: [
-          if (!forced) TextButton(onPressed: () => Navigator.pop(d), child: const Text('Later')),
-          if (store != null)
+  } catch (_) {}
+  Map? pushed;
+  try {
+    final raw = (await SharedPreferences.getInstance()).getString(_kPushedUpdate);
+    if (raw != null) pushed = jsonDecode(raw) as Map;
+  } catch (_) {}
+  final need = updateNeed(appVersion, v, pushed);
+  if (need == null || !context.mounted || _updateDialogOpen) return;
+  final forced = need.forced;
+  _updateDialogOpen = true;
+  try {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !forced,
+      builder: (d) => PopScope(
+        canPop: !forced,
+        child: AlertDialog(
+          title: Text(forced ? 'Update required' : 'Update available'),
+          content: Text(forced
+              ? 'This version ($appVersion) is no longer supported. Please update to continue.'
+              : 'A newer version (${need.latest}) is available.'),
+          actions: [
+            if (!forced) TextButton(onPressed: () => Navigator.pop(d), child: const Text('Later')),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: _kOrange),
-              onPressed: () => launchUrl(Uri.parse(store), mode: LaunchMode.externalApplication),
+              onPressed: () => launchUrl(Uri.parse(need.storeUrl), mode: LaunchMode.externalApplication),
               child: const Text('Update'),
             ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  } finally {
+    _updateDialogOpen = false;
+  }
 }
 
 /// After sign-in: until the current terms version is accepted, a screen that
